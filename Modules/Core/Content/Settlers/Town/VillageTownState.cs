@@ -661,13 +661,17 @@ public sealed class VillageTownState
             }
         }
 
-        uint disElapsed = DisenchantElapsed;
-        uint disTotal = DisenchantTotal;
+        // The disenchanting pair is two countdowns in hundredths of a second (see
+        // VillageDisenchantingService.BuildDisenchantTimer): the client prints the first as the whole queue's time and
+        // the second on the active item.
+        uint disQueueRemaining = DisenchantElapsed;
+        uint disItemRemaining = DisenchantTotal;
         if (DisenchantQueue.Count > 0)
         {
             var first = DisenchantQueue[0];
-            disTotal = (uint)Math.Max(1, Math.Round(first.DurationSeconds * 100.0));
-            disElapsed = (uint)Math.Clamp(Math.Round(first.ElapsedSeconds * 100.0), 0, disTotal);
+            uint remaining = (uint)Math.Max(0, Math.Round((first.DurationSeconds - first.ElapsedSeconds) * 100.0));
+            disQueueRemaining = remaining;
+            disItemRemaining = remaining;
         }
 
         ulong stateTs = LastSimulatedUtc > 0 ? (ulong)LastSimulatedUtc : serverNowSeconds;
@@ -679,7 +683,7 @@ public sealed class VillageTownState
             FarmPlotCropResource: [.. FarmPlotCropResource],
             ShipTimers: shipTimers,
             MapDevices: mapStates,
-            DisenchantTimer: new(disElapsed, disTotal),
+            DisenchantTimer: new(disQueueRemaining, disItemRemaining),
             NibbleLo: NibbleLo,
             NibbleHi: NibbleHi,
             StateTimestamp: stateTs,

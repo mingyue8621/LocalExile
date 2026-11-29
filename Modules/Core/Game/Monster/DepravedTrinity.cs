@@ -11,6 +11,10 @@ public static class DepravedTrinity
 {
     public const string Area = "2_9_10_2", Boss = "Metadata/Monsters/UnholyTrio/UnholyTrio";
     const string Art = "Metadata/Effects/Spells/monsters_effects/act9/The_Trio/";
+    // blood_vortex/rig.ao is a rig asset; the client builds a decal entry for it, leaves fields unset
+    // and dereferences a null row when the effect expires (client RVA 0x1c6c4f2, null + 0xC).
+    // bubble1.ao is a plain effect that is created and removed dozens of times per fight without issue.
+    const string EvacuationFx = "Metadata/Effects/Spells/monsters_effects/act8/Doedre/room_red/bubble1.ao";
     const string PhaseKey = "DepravedTrinity";
     static readonly int[] PhaseThresholds = [66, 33];
     public static readonly string[] Souls = ["Metadata/Monsters/Doedre/DoedreSoul", "Metadata/Monsters/Maligaro/MaligaroSoul", "Metadata/Monsters/Shavronne/ShavronneSoul"];
@@ -434,7 +438,7 @@ public static class DepravedTrinity
                 hits.Clear(); pools.Clear();
                 if (double.IsNaN(deathAt)) { deathAt = now; Console.WriteLine("[Rotting Core] Trinity defeated; blood evacuation starts"); }
                 if (double.IsNaN(evacuationAt) && now >= deathAt + 3)
-                { await Fx(c, centre, Art + "blood_vortex/rig.ao", now + 8); evacuationAt = now + 2.5; }
+                { await Fx(c, centre, EvacuationFx, now + 8); evacuationAt = now + 2.5; }
                 if (!returned && now >= evacuationAt && Landing(c) is { } landing)
                 {
                     await CarryLoot(c, centre, landing);
@@ -637,7 +641,7 @@ public static class DepravedTrinity
             if (Stopped || !CurrentGameWork || p.Closed || p.LeavingArea || p.PlayerLife == 0) return;
             Interlocked.Increment(ref p.ActionCount); p.Walk.Teleport(to.X, to.Y, ProjectileWorldTime(p));
             await SendWorldRecord(p, p.Id, InstanceProtocol.Teleport(p.Id, to.X, to.Y), $"[Rotting Core] blood carried {CharacterName(p)} to Lilly at {to}");
-            await Fx(p, to, Art + "blood_vortex/rig.ao", AreaTime(p) + 4, 1);
+            await Fx(p, to, EvacuationFx, AreaTime(p) + 4, 1);
         }
     }
 }

@@ -88,14 +88,20 @@ public sealed class VillageDisenchantingService(IOperationsHost host)
         return Math.Max(1L, (long)Math.Round(retailDust * Math.Max(0.0, dustYieldMultiplier)));
     }
 
+    /// <summary>
+    /// The disenchanting pair <c>0x02c9</c> subtag <c>0x04</c> carries ends with (queue remaining, item remaining), both
+    /// in hundredths of a second and both counting <b>down</b>: the client prints the first as "Time to Disenchant all
+    /// Items" and the second on the queued item's own timer (live 2026-11-29: sending the elapsed/total pair printed a
+    /// frozen 02:15.03 on the item and 00:00.0x underneath, i.e. the full length and the near-zero progress swapped
+    /// against what the panel reads). Only the active item is tracked here, so both fields carry its remaining time.
+    /// </summary>
     public static InstanceVillage.TimerState BuildDisenchantTimer(VillageStore.TownSnapshot snap)
     {
         var active = snap.DisenchantQueue.FirstOrDefault();
         if (active is null || active.DurationSeconds <= 0)
             return new InstanceVillage.TimerState(0, 0);
-        uint total = (uint)Math.Max(1, Math.Round(active.DurationSeconds * 100));
-        uint elapsed = (uint)Math.Clamp(Math.Round(active.ElapsedSeconds * 100), 0, total);
-        return new InstanceVillage.TimerState(elapsed, total);
+        uint remaining = (uint)Math.Max(0, Math.Round((active.DurationSeconds - active.ElapsedSeconds) * 100));
+        return new InstanceVillage.TimerState(remaining, remaining);
     }
 
     public string? ValidatePlacement(Player player, Item item) => CheckEligibility(item, ItemsFor(player));
@@ -133,6 +139,9 @@ public sealed class VillageDisenchantingService(IOperationsHost host)
         var disenchanters = host.GetWorkersForJob(account, league, OperationsData.JobDisenchanting);
         if (disenchanters.Count == 0) return false;
 
+        // Crew speed is folded into the queued item's duration below, so the timer the client prints is the real time
+        // left: one rank-0 disenchanter (12/63) turns a 135 s item into ~11.8 minutes, and the panel counts that down at
+        // one second per second instead of crawling at 19% of it (live 2026-11-29: the item read a frozen 02:15.03).
         int teamPower = disenchanters.Sum(w => OperationsData.WorkerPowerForRank(w.DisenchantRank));
         double speedFactor = Math.Max(0.1, (teamPower / 63.0) * Math.Max(0.01, settings.DisenchantingSpeedMultiplier));
 
@@ -167,14 +176,14 @@ public sealed class VillageDisenchantingService(IOperationsHost host)
                 long dust = ComputeDustValue(firstEligible.Item, catalog, hardMode, settings.DustYieldMultiplier);
                 if (dust <= 0) dust = 1;
                 double baseDurationSec = Math.Clamp(90.0 + Math.Sqrt(dust) * 3.5, 60.0, 1500.0);
-                var created = new VillageStore.DisenchantQueueRow(0, firstEligible.Id, dust, 0, baseDurationSec, 0.0);
+                double durationSec = Math.Max(1.0, baseDurationSec / speedFactor);
+                var created = new VillageStore.DisenchantQueueRow(0, firstEligible.Id, dust, 0, durationSec, 0.0);
                 return (snap with { DisenchantQueue = [created] }, created);
             }, persistNow: true);
 
             if (active is null) break;
 
-            double effectiveDt = remaining * speedFactor;
-            double nextElapsed = active.ElapsedSeconds + effectiveDt;
+            double nextElapsed = active.ElapsedSeconds + remaining;
             anyChanged = true;
 
             if (nextElapsed < active.DurationSeconds)
@@ -190,7 +199,7 @@ public sealed class VillageDisenchantingService(IOperationsHost host)
             }
 
             // Item finished disenchanting! Consume it and grant Thaumaturgic Dust (persisted immediately).
-            double neededWallSec = Math.Max(0.0, (active.DurationSeconds - active.ElapsedSeconds) / speedFactor);
+            double neededWallSec = Math.Max(0.0, active.DurationSeconds - active.ElapsedSeconds);
             remaining = Math.Max(0.0, remaining - neededWallSec);
 
             if (inv.Remove(PlayerInventories.KalguurDisenchanting, (uint)active.ItemId) is { } consumed)

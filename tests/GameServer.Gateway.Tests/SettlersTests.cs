@@ -357,4 +357,28 @@ public sealed class SettlersTests
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    /// <summary>
+    /// The disenchanting pair is two countdowns in hundredths of a second (live 2026-11-29: the panel printed the item's
+    /// full length as a frozen timer and the near-zero progress as "Time to Disenchant all Items").
+    /// </summary>
+    [Fact]
+    public void DisenchantTimer_reports_remaining_time_as_two_countdowns()
+    {
+        OperationsData.EnsureLoaded();
+        var snap = StandaloneOperationsHost.CreateDefaultSnapshot("timer_bob", "Standard");
+        var queue = new List<VillageStore.DisenchantQueueRow>
+        {
+            new(0, 1234, 165, 0, 711.5, 100.25),
+        };
+
+        var timer = VillageDisenchantingService.BuildDisenchantTimer(snap with { DisenchantQueue = queue });
+
+        Assert.Equal(61_125u, timer.Elapsed);
+        Assert.Equal(61_125u, timer.Total);
+
+        var empty = VillageDisenchantingService.BuildDisenchantTimer(snap);
+        Assert.Equal(0u, empty.Elapsed);
+        Assert.Equal(0u, empty.Total);
+    }
 }
