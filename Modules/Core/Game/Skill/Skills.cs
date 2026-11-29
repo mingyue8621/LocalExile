@@ -1473,12 +1473,17 @@ public static partial class Game
         if (GolemStat(gem.Stats, Stat.CannotCastCurses) != 0) return "this curse is triggered by Hextouch";
         if (!triggered && CurseCatalog.Hex(SkillsFor(player).EffectId(effect)) && IsBaneLinkedHex(player, gem))
             return "this curse is triggered by Bane";
-        if (TravelSkillsExceptDashDisabled(player, effect, skillId) is { } travel) return travel;
+        if ((TravelSkillsExceptDashDisabled(player, effect, skillId) ?? TravelSkillsDisabledByMap(player, effect)) is { } travel) return travel;
         if (TriggeredSpell(player, gem)
             && !TriggeredSpellExecutable(player, skillId, gem)
             && !CooldownTriggerExecutable(player, gem)
             && !SnipeTriggeredAttackExecutable(player, skillId, gem)
             && !ManaforgedAttackExecutable(player, skillId, gem)) return "this trigger payload has no server executor";
+        if (SkillsFor(player).EffectId(effect) == EnergyBladeEffect)
+        {
+            if (triggered) return "Energy Blade must be used directly";
+            if (!CanUseEnergyBlade(player)) return "Energy Blade requires swords in the active weapon set";
+        }
         if (triggered && SkillsFor(player).EffectId(effect) == ThunderstormEffect)
             return "Thunderstorm must be used directly";
         if (!triggered && TriggerOnlyReason(player, gem) is { } trigger) return trigger;
@@ -1966,8 +1971,10 @@ public static partial class Game
         {
             player.Auras.Remove(aura.SkillId);
             EndReservationRuntimeLocked(player, aura);
-            CharacterSaves.SetAuraActive(CharacterName(player), aura.EffectId, false);
         }
+        foreach (var aura in ended.DistinctBy(a => a.EffectId))
+            if (!player.Auras.Values.Any(a => a.EffectId == aura.EffectId))
+                CharacterSaves.SetAuraActive(CharacterName(player), aura.EffectId, false);
         if (ended.Any(a => StanceCatalog.IsStance(a.EffectId)))
             ReconcileStanceSelectionLocked(player, persist: true);
         bool petrifiedEnded = player.PetrifiedBlood.Active && gone.Contains(player.PetrifiedBlood.SkillId);
@@ -1977,6 +1984,12 @@ public static partial class Game
             CharacterSaves.SetPetrifiedBlood(CharacterName(player), false);
         }
         ClearCooldownTriggersLocked(player, gone);
+        ClearInstantBuffSkillsLocked(player, gone);
+        if (CurrentEnergyBlade(player) is { } blade && gone.Contains(blade.Skill) && ClearEnergyBlade(player))
+        {
+            EnergyBladeChanged(player);
+            _ = PublishEnergyBlade(player);
+        }
         double now = AreaTime(player);
         foreach (var fighter in player.Summons.Fighters.Values.Where(g => gone.Contains(g.Source)).ToArray())
             RemoveSummonLocked(player, fighter, now);
@@ -1986,6 +1999,10 @@ public static partial class Game
         foreach (var placed in player.Placed.All.Values.Where(p => gone.Contains(p.Skill)).ToArray())
         {
             player.Placed.All.Remove(placed.Id);
+            RemoveEnemyMineAura(player.Area, placed.Id);
+            player.Area.Buffs.Clear(placed.Id, TrarthanRuin, placed.Id);
+            BladeTrapSpins.Remove(placed);
+            SpectralTrapHands.Remove(placed);
             if (!player.Placed.Grounds.Any(g => g.Object == placed.Id))
                 player.Minions.OutputQueue.Add(new(InstanceProtocol.RemoveObject(placed.Id), "placed skill source removed", WorldId: placed.Id, RemovesObject: true));
             player.Placed.Dirty = true;
