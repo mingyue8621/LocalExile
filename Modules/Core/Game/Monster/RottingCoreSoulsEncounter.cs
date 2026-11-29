@@ -60,9 +60,14 @@ public static class RottingCoreSoulsEncounter
     const int ShavMinions = 4963;            // ShavronneSummonLightningMinions
     const int ShavBrutusSlam = 8514;         // ShavronneGhostBrutusSlam
     const int ShavStormBurst = 6583;         // ShavronneStormBurst
-    const int ShavBallLightning = 8515;      // ShavronneBallLightning
+
+    // ShavronneBallLightning (<c>8515</c>) is deliberately not cast here. On 3.29.3c the client builds the ball's
+    // projectile art (<c>Metadata/Projectiles/ShavronneBallLightning</c>, Projectiles row 79) and then dereferences a
+    // null animation row: live <c>0xc0000005 @ 0x1b31276</c> in <c>Game.patched.exe</c>, twice in <c>2_9_10_2</c>, both
+    // at the 11.5 s ball-lightning cast. The attack keeps its charge-up and its three bolts as plain effects (they are
+    // spawned below); only the client-side projectile skill is gone, so the fight plays on Storm Burst's cast.
     static readonly int[] ShavronneEffects =
-        [ShavTeleport, ShavMinions, ShavBrutusSlam, ShavStormBurst, ShavBallLightning];
+        [ShavTeleport, ShavMinions, ShavBrutusSlam, ShavStormBurst];
 
     // Verified BuffDefinitions rows in client.db:
     const ushort VulnBuff = 79;              // curse_vulnerability
@@ -570,11 +575,12 @@ public static class RottingCoreSoulsEncounter
                 return;
             }
 
-            // ShavronneBallLightning[8515]: charged lightning ring burst.
+            // Charged lightning ring burst: the old ShavronneBallLightning[8515] cast, played on Storm Burst's cast because
+            // that skill's client projectile crashes 3.29.3c (see the note on ShavronneEffects).
             if (now >= nextBallLightning)
             {
                 nextBallLightning = now + 11.5;
-                if (await CastAction(runner, bossId, boss, ShavronneEffects, ShavBallLightning, aim, now, DamageType.Lightning, 1.35, 14, "ShavronneSoul", forceSpell: true) is { } ball)
+                if (await CastAction(runner, bossId, boss, ShavronneEffects, ShavStormBurst, aim, now, DamageType.Lightning, 1.35, 14, "ShavronneSoul", forceSpell: true) is { } ball)
                 {
                     await SpawnTimedEffect(runner, effects, pos, ShavBallChargeArt, now + 1.6, scale: 1.25f);
                     double facing = Math.Atan2(aim.Y - pos.Y, aim.X - pos.X);
