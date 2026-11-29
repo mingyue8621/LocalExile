@@ -129,6 +129,9 @@
 - **Linked support gems.** Native compatibility, link groups, duplicate families and skill-bar support records
   are implemented; Cyclone with Increased Area of Effect was read successfully by the real client.
   Ordinary hit, area, speed, critical, cost and reservation calculations use linked support stats.
+  Scornful Herald suppresses the linked Herald's persistent buff and retains its reservation and secondary effect.
+  Gluttony builds stacks on self-cast projectile spells. Disgorge adds projectiles and fires them in a circle.
+  Bloodsoaked Banner applies periodic Corrupted Blood in the banner's area based on Valour spent.
   Barrage and Barrage of Volley Fire release ordered projectiles for direct attacks and Ballista Totem Support.
   Offline coverage checks the individual contacts and cancellation between shots.
   Overcharge, Bloodthirst and four more supports scale hits by their more damage ([20](../docs/protocol/20-damage.md)).
@@ -209,9 +212,10 @@
   20 degrees apart for Split Arrow in the same capture); the official rain rig stands at the caster's cell and plays
   its up-cast there, then its landing at the target, with the skill's arrow art riding `aux_projectile_attach`,
   documented in [25](../docs/protocol/25-gem-supports.md).
-  CWDT projectile spells execute; other trigger payloads refuse manual use ([25](../docs/protocol/25-gem-supports.md)).
+  CWDT, CoC, CwC, Cast on Melee Kill, Cast when Stunned, Manaforged Arrows, Hextouch and Mark on Hit execute linked
+  skills; Blasphemy, Blessings and Overexertion also execute, while unmodelled trigger payloads refuse manual use
+  ([25](../docs/protocol/25-gem-supports.md)).
   Server-drawn gem projectiles (triggers, totems) play their impact clip, such as Fireball's explosion.
-  Cast on Melee Kill releases linked spells on a linked melee attack's kill; it is not yet checked in the client.
   Special execution mechanics remain incomplete; see [25](../docs/protocol/25-gem-supports.md).
 
 - **斩杀（Culling Strike）。** 近战、范围与投射物命中会在生命 10% 时斩杀；Cull the Weak 按其自身份额斩杀普通与魔法敌人，

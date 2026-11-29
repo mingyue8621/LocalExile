@@ -41,8 +41,7 @@ public sealed class AtlasModule : IModule
         int total = ExpectedAtlasPassivePoints(player, data);
         if (total <= before) return 0;
         player.Character.AtlasPassivePoints = (ushort)total;
-        if (CharacterName(player) is { } character)
-            CharacterSaves.SetAtlasPassives(character, player.Character.AtlasPassives, player.Character.AtlasPassivePoints);
+        global::Game.SaveAccountAtlasPassives(player, player.Character.AtlasPassives, player.Character.AtlasPassivePoints);
         return total - before;
     }
 
@@ -51,7 +50,7 @@ public sealed class AtlasModule : IModule
     public static async Task<int> SyncAtlasPassivePoints(Player player, string label)
     {
         var modPlayer = PlayerOf(player);
-        var data = WorldOf(modPlayer).CharacterData;
+        var data = WorldOf(modPlayer).AccountData;
         int earned = ApplyBonusPoints(player, data);
         await PublishBonusPoints(player, modPlayer, earned, label);
         return earned;
@@ -90,7 +89,7 @@ public sealed class AtlasModule : IModule
             try
             {
                 var modPeer = PlayerOf(peer);
-                var data = WorldOf(modPeer).CharacterData;
+                var data = WorldOf(modPeer).AccountData;
                 var mapRun = global::Game.MapRunOf(peer);
                 bool completed = AtlasProgress.Complete(data, [node]);
                 EldritchInfluence.SyncKiracProgress(peer, data, mapRun?.Area.Tier);
@@ -253,7 +252,7 @@ public sealed class AtlasModule : IModule
                     await PlayerOf(player).Tell($"No Atlas map '{what}'. Usage: /atlas_complete <map name or AtlasNode id | all>");
                     return;
                 }
-                var data = WorldOf(player).CharacterData;
+                var data = WorldOf(player).AccountData;
                 AtlasProgress.Complete(data, nodes);
                 AtlasProgress.CompleteBonus(data, nodes);
                 EldritchInfluence.SyncKiracProgress(player, data);
@@ -266,7 +265,7 @@ public sealed class AtlasModule : IModule
             });
         GameEvents.Command(module.Manifest.Id, "atlas_reset", "/atlas_reset (dev: clear the Atlas's completed maps, its points and the tree)", async (player, args) =>
         {
-            var data = WorldOf(player).CharacterData;
+            var data = WorldOf(player).AccountData;
             AtlasProgress.Reset(data);
             MavenWitnessing.ClearWitnessedAreas(data);
             // The tree's budget and every preset go too: a character whose maps the login used to complete kept 100 points
@@ -493,14 +492,15 @@ public static class AtlasFeature
     }
 
     /// <summary>One 0x1a3 before 0x21: the sets replace without a completion event. 0x1a4 is only for a new completion.
-    /// Per-character tree flags are put on the connection here, before <c>PlayerForCreation</c> reads them.</summary>
+    /// Atlas tree unlock/active flags are put on the connection here, before <c>PlayerForCreation</c> reads them.</summary>
     internal static IEnumerable<(string Log, byte[] Message)> Restore(Player player)
     {
         // Unlocked5th/6thMapDeviceSlot: nothing earns them, so every character keeps them as on main (in memory, unsaved).
         player.Character.LeagueQuestFlags.UnionWith(DeviceSlotLeagueFlags);
+        global::Game.EnsureAccountAtlasMigrated(player);
         ApplyTreeFlags(player);
         var modPlayer = PlayerOf(player);
-        var data = WorldOf(modPlayer).CharacterData;
+        var data = WorldOf(modPlayer).AccountData;
         EldritchInfluence.SyncKiracProgress(player, data);
         var completed = AtlasProgress.Completed(data);
         var bonusCompleted = AtlasProgress.BonusCompleted(data);
@@ -537,16 +537,15 @@ public static class AtlasFeature
     public static bool TreeUnlocked(Player player, int tree) =>
         tree == 0 || (tree < TreeUnlockMaps.Length && tree < player.Character.AtlasPassives.Length
             && (player.Character.AtlasPassives[tree].Count > 0
-                || AtlasProgress.BonusCompleted(WorldOf(PlayerOf(player)).CharacterData).Count >= TreeUnlockMaps[tree]));
+                || AtlasProgress.BonusCompleted(WorldOf(PlayerOf(player)).AccountData).Count >= TreeUnlockMaps[tree]));
 
-    /// <summary>Sets per-character Atlas league flags (CompletedMap and trees II/III) on the connection (never saved to
-    /// the account: they follow each character's own maps and active preset, so a shared save would leak one character's
-    /// Atlas state to another). The client shows the tree selector when more than one tree is unlocked and starts on the
+    /// <summary>Sets Atlas UI flags (CompletedMap and trees II/III) on the connection from the account+league Atlas state.
+    /// The client shows the tree selector when more than one tree is unlocked and starts on the
     /// last tree with Unlocked and Active.</summary>
     public static bool ApplyTreeFlags(Player player)
     {
         bool changed = false;
-        var data = WorldOf(PlayerOf(player)).CharacterData;
+        var data = WorldOf(PlayerOf(player)).AccountData;
         int completedCount = AtlasProgress.Completed(data).Count;
         int bonusCount = AtlasProgress.BonusCompleted(data).Count;
         changed |= completedCount > 0
@@ -620,7 +619,7 @@ public static class AtlasFeature
         }
         var items = ItemsOf(player);
         string? character = CharacterName(player);
-        var data = WorldOf(PlayerOf(player)).CharacterData;
+        var data = WorldOf(PlayerOf(player)).AccountData;
         PlayerInventories.Consumption? taken = null;
         ushort nextPoints = player.Character.AtlasPassivePoints;
         ushort nextRespec = 0;
@@ -640,8 +639,7 @@ public static class AtlasFeature
             int withBook = Math.Max(before + book.PassivePoints, AtlasModule.ExpectedAtlasPassivePoints(player, data) + book.PassivePoints);
             nextPoints = (ushort)Math.Min(ushort.MaxValue, withBook);
             earned = Math.Max(0, nextPoints - before);
-            if (character is not null)
-                CharacterSaves.SetAtlasPassives(character, player.Character.AtlasPassives, nextPoints);
+            global::Game.SaveAccountAtlasPassives(player, player.Character.AtlasPassives, nextPoints);
             return true;
         });
         if (!ok || taken is null) return false;
@@ -760,7 +758,7 @@ public static class AtlasFeature
     internal static byte[]? VaultPassMessage(Player player)
     {
         if (ActiveBattlePassId.Length == 0) return null;
-        int bonus = AtlasProgress.BonusCompleted(WorldOf(PlayerOf(player)).CharacterData).Count;
+        int bonus = AtlasProgress.BonusCompleted(WorldOf(PlayerOf(player)).AccountData).Count;
         return InstanceMapDevice.AtlasVaultPass((ushort)Math.Clamp(bonus, 0, ushort.MaxValue), ActiveBattlePassId,
             purchased: false, active: true);
     }
@@ -819,7 +817,7 @@ public static class AtlasFeature
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x01a7 Atlas scry 0x{req.FromAreaHash:x4} -> 0x{req.ToAreaHash:x4} refused: unknown or identical map");
             return;
         }
-        var data = WorldOf(PlayerOf(player)).CharacterData;
+        var data = WorldOf(PlayerOf(player)).AccountData;
         if (!ScryOffers.TryGetValue(player, out var offer) || offer.Instance != player.Instance
             || offer.ObjectId != req.ObjectId || offer.Source != from.Id || !to.IsNormalMap || !from.IsNormalMap) return;
         const string usedKey = "Atlas.ScryUsed";
@@ -947,7 +945,7 @@ public static class AtlasFeature
             || AtlasProgress.FindByHash16(req.NodeHash16) is not { IsNormalMap: true } node) return;
         var items = ItemsOf(player);
         var stash = global::Game.StashOf(player);
-        var data = WorldOf(PlayerOf(player)).CharacterData;
+        var data = WorldOf(PlayerOf(player)).AccountData;
         AstrolabesAndVaults.NodeApplyOutcome applyOutcome = default;
         var inventoryUpdate = Saves.Atomically<byte[]?>(() =>
         {
@@ -1045,7 +1043,6 @@ public static class AtlasFeature
                 || !AtlasPassives.IsReached(nodes, id, links, AtlasPassives.StartGraphId));
             if (!stale) totalCost += perNode;
         }
-        var character = CharacterName(player);
         uint goldLeft = 0;
         var nextPresets = player.Character.AtlasPassives.Select((p, i) => i == preset ? new List<ushort>() : p).ToArray();
         string? error = Saves.Atomically(() =>
@@ -1056,8 +1053,7 @@ public static class AtlasFeature
                     return $"not enough gold ({totalCost} needed, {PersonalStashOf(player).Gold} held)";
                 goldLeft = left;
             }
-            if (character is not null)
-                CharacterSaves.SetAtlasPassives(character, nextPresets, player.Character.AtlasPassivePoints);
+            global::Game.SaveAccountAtlasPassives(player, nextPresets, player.Character.AtlasPassivePoints);
             return null;
         });
         if (error is not null)
@@ -1095,12 +1091,10 @@ public static class AtlasFeature
             await SendAtlasSlots(player, "Atlas free reset (empty)");
             return;
         }
-        var character = CharacterName(player);
         var nextPresets = player.Character.AtlasPassives.Select((p, i) => i == preset ? new List<ushort>() : p).ToArray();
         Saves.Atomically(() =>
         {
-            if (character is not null)
-                CharacterSaves.SetAtlasPassives(character, nextPresets, player.Character.AtlasPassivePoints);
+            global::Game.SaveAccountAtlasPassives(player, nextPresets, player.Character.AtlasPassivePoints);
             SetAtlasFreeReset(player, false);
         });
         int refunded = nodes.Count;
@@ -1127,7 +1121,6 @@ public static class AtlasFeature
         }
         player.Character.AtlasPreset = preset;
         var nodes = player.Character.AtlasPassives[preset];
-        var character = CharacterName(player);
         var links = AtlasPassiveNodes.Links;
         bool hardMode = LeagueFor(player).HardMode;
         ushort respec = AtlasRespecPoints(player);
@@ -1161,8 +1154,7 @@ public static class AtlasFeature
             var nextPresets = player.Character.AtlasPassives.Select((p, i) => i == preset ? updated : p).ToArray();
             Saves.Atomically(() =>
             {
-                if (character is not null)
-                    CharacterSaves.SetAtlasPassives(character, nextPresets, player.Character.AtlasPassivePoints);
+                global::Game.SaveAccountAtlasPassives(player, nextPresets, player.Character.AtlasPassivePoints);
                 if (HasAtlasFreeReset(player)) SetAtlasFreeReset(player, false);
             });
             nodes.Add((ushort)node);
@@ -1197,8 +1189,7 @@ public static class AtlasFeature
                     if (PersonalStashOf(player).TrySpendGold(goldCost) is not uint left)
                         return $"not enough gold ({goldCost} needed, {PersonalStashOf(player).Gold} held)";
                     goldLeft = left;
-                    if (character is not null)
-                        CharacterSaves.SetAtlasPassives(character, nextPresets, player.Character.AtlasPassivePoints);
+                    global::Game.SaveAccountAtlasPassives(player, nextPresets, player.Character.AtlasPassivePoints);
                     return null;
                 });
                 if (error is not null)
@@ -1213,8 +1204,7 @@ public static class AtlasFeature
                 ushort nextRespec = stale ? respec : (ushort)(respec - 1);
                 Saves.Atomically(() =>
                 {
-                    if (character is not null)
-                        CharacterSaves.SetAtlasPassives(character, nextPresets, player.Character.AtlasPassivePoints);
+                    global::Game.SaveAccountAtlasPassives(player, nextPresets, player.Character.AtlasPassivePoints);
                     if (!stale) SetAtlasRespecPoints(player, nextRespec);
                 });
                 respec = nextRespec;
@@ -1337,7 +1327,7 @@ public static class AtlasFeature
     internal static async Task Refresh(Player player)
     {
         var modPlayer = PlayerOf(player);
-        var data = WorldOf(modPlayer).CharacterData;
+        var data = WorldOf(modPlayer).AccountData;
         var completed = AtlasProgress.Completed(data);
         var bonusCompleted = AtlasProgress.BonusCompleted(data);
         var slots = SlotsOf(modPlayer);
