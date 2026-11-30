@@ -21,12 +21,17 @@ public sealed class SocialModule : IModule
     {
         LoadData();
         // The party of a connection, for the level-up announcement (Program.PartyMembers): this module owns the parties.
+        // Local hook (level-up announcement) — kept across upstream merges; upstream has no equivalent.
         Program.PartyMembers = player =>
         {
             var players = PartyRoster.Players(PartyRoster.PartyOf(player));
             return players.Length > 0 ? players : [player];
         };
-        GameEvents.BeforeEnterMessages.Add(module.Manifest.Id, player => { GuildFeature.SyncGuildLeagueFlagsInMemory(player); return []; });
+        GameEvents.BeforeEnterMessages.Add(module.Manifest.Id, player =>
+        {
+            GuildFeature.SyncGuildLeagueFlagsInMemory(player);
+            return GuildFeature.BeforeEnter(player);
+        });
         GameEvents.EnterMessages.Add(module.Manifest.Id, player => FriendsFeature.Enter(player).Concat(GuildFeature.Enter(player)));
         GameEvents.Packet(InstanceWaypoints.VisitGuildHideoutId).Add(module.Manifest.Id, async (player, _) =>
         {

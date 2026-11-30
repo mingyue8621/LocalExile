@@ -120,6 +120,7 @@ public static class AuraCatalog
         ["HeraldOfThunder"] = 346,
         ["HeraldOfPurity"] = 1173,
         ["HeraldOfAgony"] = 1177,
+        ["HeraldOfTheBreach"] = 348,
         ["SummonSkitterbots"] = 1390,
         // The planted banners: War 1221 (war_banner_physical_damage_+%_final_with_melee_skills and accuracy_rating_+%),
         // Defiance 1864 armour_evasion_banner_buff_aura, Dread 1222 puresteel_banner_buff_aura.
@@ -506,6 +507,10 @@ public static class AuraCatalog
                     case "HeraldOfAgony":
                         Add(Stat.BaseChanceToPoisonOnHitPct, Stat.SkillBuffGrantsChanceToPoisonPct);
                         Add(Stat.HeraldOfAgonyPoisonDamagePlusPctFinal);
+                        break;
+                    case "HeraldOfTheBreach":
+                        Add(Stat.DamagePlusPctFinalPerHeraldSkillAffectingYou, Stat.SkillBuffGrantsDamagePlusPctFinalPerHeraldSkillAffectingYou);
+                        family[Stat.AffectedByHeraldOfTheBreach] = 1;
                         break;
                     case "Anger":
                         Add(Stat.AttackMinimumAddedFireDamage); Add(Stat.AttackMaximumAddedFireDamage);

@@ -200,22 +200,6 @@ public static partial class Game
                     continue;
                 }
                 Mark("disabled");
-                // A channelled skill already running and re-sent at the cursor: a predictive client says that with 0x197
-                // (handled above), and a second 0x25 is the same re-aim when it comes instead. Ending and starting the
-                // channel again restarted its whirl and dropped the walk (live 2026-11-21: a lockstep client's repeats
-                // arrive as 0x18e, and the player turned on the spot).
-                if (cast && gem.Name is not null && player.ChannelSkill == use.SkillId
-                    && Supports.Of(gem.Effect)?.Types.Contains(47) == true
-                    && AreaTime(player) - player.LastChannelUpdateAt <= ChannelSilenceSeconds
-                    && !PlayerActionBlocked(player, at, AreaTime(player)))
-                {
-                    using (ProjectileMutation(player))
-                    {
-                        ChannelAimedAt(player, use.X, use.Y, at);
-                        player.LastChannelUpdateAt = AreaTime(player);
-                    }
-                    continue;
-                }
                 // The ordinary bow or wand shot owns its release after any approach to the ground aim.
                 // Both bows and wands create their native Projectiles.dat object at the weapon's attack contact.
                 if (use.SkillId == SkillCatalog.FirstSkillId
@@ -347,6 +331,7 @@ public static partial class Game
                 var moveEffect = cast && gem.Name is not null && chargeBonus == 0 ? SkillsFor(player).EffectId(gem.Effect) : null;
                 bool ambush = moveEffect == AmbushEffect;
                 bool ravenous = moveEffect == RavenousEffect;
+                bool illusoryWarp = moveEffect == IllusoryWarpEffect;
                 AmbushTarget? ambushTarget = null;
                 bool flameDash = IsFlameDashEffect(moveEffect);
                 bool resolvedTravel = flameDash || moveEffect == MistyReflectionEffect;
@@ -427,13 +412,15 @@ public static partial class Game
                         CooldownForSkill(player, use.SkillId),
                         false, StartAction, out cooldownUse, reserve: !ambush, requestedAt: at,
                         admit: flicker ? FlickerAdmit : ambush ? AmbushAdmit
-                            : ravenous ? () => FindRavenousCorpseLocked(player, (use.X, use.Y), 0) is not null : null))
+                            : ravenous ? () => FindRavenousCorpseLocked(player, (use.X, use.Y), 0) is not null
+                            : illusoryWarp ? () => IllusoryWarpLanding(player, player.Walk.Position(ProjectileWorldTime(player)),
+                                (use.X, use.Y)) is not null
+                            : null))
                     {
                         if (noFlickerTarget) await FlickerRefused(player, gem.Name);
                         else if (ambush) await SendPlayerMana(player, "Ambush: skill refused, cost back");
                         else if (ravenous) await SendPlayerMana(player, "Ravenous: skill refused, cost back");
-                        else Console.WriteLine($"[gateway] {player.Connection.Remote} skill 0x{use.SkillId:x4} {gem.Name}: refused before payment "
-                            + $"(cooldown reservation at t={at:0.000}; action {player.ActionCount}, life {player.PlayerLife}, mana {player.PlayerMana})");
+                        else if (illusoryWarp) await SendPlayerMana(player, "Illusory Warp: skill refused, cost back");
                         continue;
                     }
                 }
@@ -743,12 +730,11 @@ public static partial class Game
                 await UseItemOn(player, InstanceItems.ReadUseItemOn(bytes), Convert.ToHexString(bytes));
             else if (id == InstanceItems.UseItemTypeOnId)
             {
-                // Shift held: the currency stays on the cursor and is named by type; use a stack of it from the inventories,
-                // the main inventory first.
+                // Shift held: empty the most recently added matching stack in the inventory before moving to another.
                 var again = InstanceItems.ReadUseItemTypeOn(bytes);
                 var items = ItemsOf(player);
                 byte[] rows = [PlayerInventories.MainInventory, .. Enumerable.Range(0, InstanceInventories.PlayerDefaults.Length).Select(r => (byte)r)];
-                var stack = rows.Select(r => (Row: r, Item: items.Items(r).FirstOrDefault(i => i.Item.TypeHash == again.TypeHash))).FirstOrDefault(s => s.Item is not null);
+                var stack = rows.Select(r => (Row: r, Item: items.Items(r).LastOrDefault(i => i.Item.TypeHash == again.TypeHash))).FirstOrDefault(s => s.Item is not null);
                 // None in the inventories: the currency was taken from the open stash, so use a stack of it from a stash tab.
                 var stash = StashOf(player);
                 (int Tab, InventoryItem Item)? inStash = null;
@@ -1123,7 +1109,6 @@ public static partial class Game
                     if (!ReferenceEquals(arrivalLayout, player.Layout)) player.Use(arrivalLayout);
                     if (arrivalNote is not null) Console.WriteLine($"[gateway] {player.Connection.Remote} {arrivalNote}");
                     Sirus.ConfigureArrival(player);
-                    DoedreSewers.ConfigureArrival(player);
                     // An area with a Trial of Ascendancy gives the Lord's Labyrinth quest, before the player object carries the flags.
                     if (LabyrinthTrials.For(player.Layout.Id) is not null && !player.Character.HasQuestFlag(Quests.LabyrinthQuestReceived))
                         await SetQuestFlags(player, [Quests.LabyrinthQuestReceived]);
@@ -1165,10 +1150,6 @@ public static partial class Game
                     {
                         if (!player.Closed && !player.LeavingArea) Program.ActivatePlayerUpdates(player);
                     });
-                    // The area's population stays in this handler: its monster creations and the frame pass hold the
-                    // combat lock long enough that a packet builder waiting for that lock while holding the send gate
-                    // stalls every cast and walk echo (live 2026-11-17: two 400-500 ms freezes behind a 596 ms empty
-                    // send, and a 559 ms lock hold).
                     await PopulateArea(player);
                     // The map overlay's "X monsters remain" (S→C 0x1a0), once the whole area is placed and long after S→C
                     // 0x21 activated it (SendPlayer, above): a new instance's byte is 0xff, so without this the line
@@ -1297,14 +1278,14 @@ public static partial class Game
             }
             else if (PlayerInventories.Row(preferredInventoryId) is byte prefRow
                 && (prefRow == PlayerInventories.MainInventory || (expandedAllowed && prefRow == PlayerInventories.ExpandedInventory))
-                && items.Items(prefRow).FirstOrDefault(i => i.Item.TypeHash == typeHash) is { } prefInvHit)
+                && items.Items(prefRow).LastOrDefault(i => i.Item.TypeHash == typeHash) is { } prefInvHit)
                 return (preferredInventoryId, prefInvHit.Id);
         }
         byte[] rows = expandedAllowed
             ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
             : [PlayerInventories.MainInventory];
         foreach (byte row in rows)
-            if (items.Items(row).FirstOrDefault(i => i.Item.TypeHash == typeHash) is { } hit)
+            if (items.Items(row).LastOrDefault(i => i.Item.TypeHash == typeHash) is { } hit)
                 return (PlayerInventories.InventoryId(row), hit.Id);
         if (stashAllowed)
             for (int t = 0; t < stash.Count; t++)

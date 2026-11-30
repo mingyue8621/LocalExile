@@ -122,7 +122,9 @@ public static partial class Game
         var recipientEffects = monster.Effects;
         int casterIncreased = CasterCurseEffect(effect, definition.Mark, playerStats, curseStats) + addedEffect;
         int increased = casterIncreased + recipientEffects[Stat.CurseEffectOnSelfPlusPct];
-        double casterMore = CurseSupportEffect(curseStats);
+        // Doedre's Skin supplies this modifier globally or through its legacy socketed Hex support.
+        double casterMore = CurseSupportEffect(curseStats)
+            * Math.Max(0, 1 + Get(Stat.CursePillarCurseEffectPlusPctFinal) / 100d);
         double more = casterMore
             * Math.Max(0, 1 + recipientEffects[Stat.CurseEffectOnSelfPlusPctFinal] / 100.0)
             * Math.Max(0, 1 + recipientEffects[Stat.MapMonstersCurseEffectOnSelfPlusPctFinal] / 100.0)
@@ -274,13 +276,15 @@ public static partial class Game
         times[row] = (area, now);
 
         var recipient = PlayerStatValues(player);
-        var stats = PlayerHexStats(effect, curseStats, PlayerHexMultiplier(curseStats, recipient, casterIncreased, casterMore));
+        var stats = PlayerHexStats(effect, curseStats, 1);
+        double effectiveMore = casterMore * Math.Max(0, 1 + curseStats.GetValueOrDefault(Stat.CurseEffectPlusPctFinalVsPlayers) / 100d);
         double duration = Math.Max(0, 1 + recipient.GetValueOrDefault(Stat.SelfCurseDurationPlusPct) / 100d);
         if (duration == 0) return;
 
         var lifetime = CombatLifetime;
         _ = player.Frames.Run(() => CurrentGameWork && ReferenceEquals(lifetime, CombatLifetime) && ReferenceEquals(area, player.Area)
-            ? AddPlayerDebuff(player, row, player.Id, stats, seconds * duration, endsOnDeath: true)
+            ? AddPlayerDebuff(player, row, player.Id, stats, seconds * duration, endsOnDeath: true,
+                casterIncreased: casterIncreased, casterMore: effectiveMore)
             : Task.CompletedTask);
     }
 
@@ -384,6 +388,7 @@ public static partial class Game
                 hitStats.GetValueOrDefault(Stat.CurseOnHitPctTemporalChains), random);
             ItemCursesOnHitLocked(player, target, hitStats, now, ownHit);
         }
+        if (ownHit) ApplySocketedHitHexesLocked(player, target, now, hitStats, random);
         bool markOnHit = ownHit && !spell && target.Rarity is MonsterRarity.Rare or MonsterRarity.Unique;
         bool mayHextouch = sourceSkill != 0
             && (sourceStats is null || GolemStat(sourceStats, Stat.ApplyLinkedCursesOnHitPct) > 0);
@@ -428,6 +433,7 @@ public static partial class Game
         if (source is not { Active: true }) return false;
         double release = AreaTime(player) + (CastMs(player, gem.Effect, skill) ?? 1000) / 1000d;
         var lifetime = CombatLifetime;
+        TriggerGloveCurses(player, skill, aim, target, current);
         while (true)
         {
             if (!CurrentGameWork || !ReferenceEquals(lifetime, CombatLifetime) || !current() || player.Closed || player.LeavingArea
