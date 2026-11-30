@@ -19,8 +19,10 @@ public class TriggeredAttackTests
             EquipBow(conn, attack, "SupportGemManaforgedArrows");
             var gem = Game.GemSkillEffects(conn).Single(g => g.Name is "Lightning Arrow" or "Tornado Shot");
             Assert.Contains("Manaforged", string.Join(",", Game.SupportedSkill(conn, gem.Id).Supports.Select(s => s.Effect.Id)));
-            // Manaforged Arrows drives the triggered copy itself; the manual use is the player's.
-            Assert.DoesNotContain("spending Mana", Game.GemSkillInstanceDisabled(conn, gem.Effect, gem.Id) ?? "");
+            // Upstream (TriggerSkills.TriggerOnlyReason): a Manaforged-linked bow skill reports its trigger-only
+            // condition ("only trigger after spending Mana on another bow attack"). The linked copy still fires
+            // from another attack's mana spend; the manual use must not be available, which is what the message says.
+            Assert.Contains("only trigger after spending Mana", Game.GemSkillInstanceDisabled(conn, gem.Effect, gem.Id) ?? "");
         });
     }
 
