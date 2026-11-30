@@ -162,7 +162,8 @@ public static partial class Game
         // of them from network stats: quivers need a bow's 9 in the main hand, and without is_dual_wielding it held 1,
         // which greyed out Shield Charge beside a one-handed weapon (13-items.md "Client weapon-type stats").
         var mainHand = ActiveMainHand(player);
-        int mainType = WeaponTypeStats.Of(mainHand?.Type?.Class), offType = WeaponTypeStats.Of(ActiveOffHand(player)?.Type?.Class);
+        int mainType = WeaponTypeStats.Of(mainHand?.Type?.Class);
+        int offType = WeaponTypeStats.Of(OffHandForAttack(mainHand, ActiveOffHand(player), ItemsFor(player))?.Type?.Class);
         if (Stat.MainHandWeaponType is var mainTypeKey) stats.TryAdd(mainTypeKey, mainType);
         if (Stat.OffHandWeaponType is var offTypeKey) stats.TryAdd(offTypeKey, offType);
         if (Stat.IsDualWielding is var dualKey)
@@ -347,18 +348,20 @@ public static partial class Game
 
     static DamagePacket AttackHitConverted(SkillCatalog.Unarmed weapon, IReadOnlyDictionary<uint, int> stats,
         bool melee, GameServer.Core.World.DamageConversion? conversion, AttackAccuracyProfile accuracy, long additionalIncreased,
-        DamageRange addedPhysical)
+        DamageRange addedPhysical, TargetStateEffects targetEffects = default)
     {
         var Get = WeaponAttributeDamage.Read(WeaponAttributeDamage.Armed(weapon), name => RageStat(stats, name));
-        var raw = SupportedAttackDamage.Raw(weapon, Get, accuracy, melee: melee);
+        var raw = targetEffects.AddHitOnlyTo(
+            targetEffects.AddBaseTo(SupportedAttackDamage.Raw(weapon, Get, accuracy, melee: melee), 1.0), 1.0);
         if (!addedPhysical.IsZero) raw = raw.Add(DamageType.Physical, addedPhysical);
+        var effectiveConversion = targetEffects.ApplyConversionGain(conversion ?? new());
         var hit = PlayerHitDamage.Resolve(raw, SupportedAttackDamage.HitModifiers(weapon, Get, accuracy.Rating),
-            conversion ?? new(), spell: false, melee: melee, projectile: !melee, wieldingBow: weapon.Bow, wieldingWand: weapon.WieldingWand,
-            additionalIncreased: additionalIncreased + SupportedAttackDamage.WeaponIncrease(weapon, Get),
-            additional: WeaponTypeDamage.Of(weapon, Get));
+            effectiveConversion, spell: false, melee: melee, projectile: !melee, wieldingBow: weapon.Bow, wieldingWand: weapon.WieldingWand,
+            additionalIncreased: additionalIncreased + targetEffects.HitIncreased + SupportedAttackDamage.WeaponIncrease(weapon, Get),
+            additional: targetEffects.CombineIncreases(WeaponTypeDamage.Of(weapon, Get)));
         if (melee) hit = WithVaalWarchiefBuff(hit, Get);
         hit = GameEvents.WithAttackHit(RageStats.ApplyAttack(hit, Get), Get);
-        return ApplyRoilingTempest(hit, Get).Scale(HitRollsFor(stats).DamageFactor);
+        return ApplyRoilingTempest(hit, Get).Scale(HitRollsFor(stats).DamageFactor * targetEffects.GeneralMoreFactor);
     }
 
     public static double AddedEffectiveness(Player player, int effect, int level) => SkillsFor(player).DamageEffectiveness(effect, level) is int value and > 0 ? value / 10000.0 : 1;
@@ -1607,8 +1610,8 @@ public static partial class Game
         var main = ActiveMainHand(player);
         if (IsSwordstorm(effectId))
         {
-            var off = ActiveOffHand(player);
-            return WeaponIn(player, main) is { Melee: true } && WeaponIn(player, off) is { Melee: true }
+            var off = OffHandForAttack(main, ActiveOffHand(player), ItemsFor(player));
+            return WeaponIn(player, main) is { Melee: true } && OffhandWeaponFor(player) is { Melee: true }
                 && Fits(main, null) && Fits(off, null) ? null : "Swordstorm requires dual wielding melee weapons";
         }
         if (effectId == "Eviscerate" && ActiveOffHand(player)?.Type?.Class != "Shield")

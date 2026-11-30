@@ -11,6 +11,10 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
     public int NecromancerAuraMorePct { get; init; }
     bool AlwaysDoubleDamage { get; init; }
     public bool DoubleDamageToChilled { get; init; }
+    public bool ZeroChaosResistance { get; init; }
+    public bool IgnoreLightningResistance { get; init; }
+    public int DoubleDamageVsBleedingChance { get; init; }
+    int DoubleStrikeDoubleDamageVsBleedingChance { get; init; }
 
     public static HitRollModifiers From(Func<uint, int> get) => new(
         get(Stat.BaseExtraDamageRolls), get(Stat.BaseEnemyExtraDamageRolls),
@@ -23,6 +27,10 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
         EnemyPhysicalExtraRolls = get(Stat.EnemiesExtraDamageRollsWithPhysicalDamage),
         DebilitateDamagePct = get(Stat.DebilitateDamagePlusPctFinal),
         SappedDamagePct = get(Stat.SappedDamagePlusPctFinal),
+        ZeroChaosResistance = get(Stat.ZeroChaosResistance) != 0,
+        IgnoreLightningResistance = get(Stat.LightningResistanceDoesNotApplyToLightingDamage) != 0,
+        DoubleDamageVsBleedingChance = get(Stat.ChanceToDealDoubleDamagePctVsBleedingEnemies),
+        DoubleStrikeDoubleDamageVsBleedingChance = get(Stat.DoubleStrikeChanceToDealDoubleDamagePctVsBleedingEnemies),
     };
 
     public int DebilitateDamagePct { get; init; }
@@ -33,7 +41,7 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
     /// spell_echo_plus_chance_double_damage_%_final. A skill's guarantee, including the socketed trigger support,
     /// is independent of chance modifiers. Attribute-scaled skill stats use complete groups of ten.</summary>
     public HitRollModifiers ForSkill(Func<uint, int> skill, bool spell, bool finalRepeat = false, int intelligence = 0,
-        bool elementalSkill = false) => this with
+        bool elementalSkill = false, string? effectId = null) => this with
     {
         DamageExtraRolls = ActorScale.Saturate((long)DamageExtraRolls + skill(Stat.BaseExtraDamageRolls)),
         DoubleDamageChance = ActorScale.Saturate((long)DoubleDamageChance + skill(Stat.ChanceToDealDoubleDamagePct)
@@ -41,6 +49,12 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
             + (spell ? SpellDoubleDamageChance : 0)
             + (spell && finalRepeat ? skill(Stat.SpellEchoPlusChanceDoubleDamagePctFinal) : 0)),
         AlwaysDoubleDamage = AlwaysDoubleDamage || skill(Stat.AlwaysDealDoubleDamage) != 0,
+        DoubleDamageVsBleedingChance = ActorScale.Saturate((long)DoubleDamageVsBleedingChance
+            + skill(Stat.ChanceToDealDoubleDamagePctVsBleedingEnemies)
+            + (TargetStateModifiers.IsDoubleStrikeEffect(effectId)
+                ? (long)DoubleStrikeDoubleDamageVsBleedingChance
+                    + skill(Stat.DoubleStrikeChanceToDealDoubleDamagePctVsBleedingEnemies)
+                : 0)),
         TripleDamageChance = ElementalTripleDamage && elementalSkill ? 100 : TripleDamageChance,
     };
 
@@ -57,11 +71,13 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
         if (weaponLocal is null) return this;
         bool always = weaponLocal.GetValueOrDefault(Stat.LocalDoubleDamageWithAttacks) > 0;
         bool chilled = weaponLocal.GetValueOrDefault(Stat.LocalDoubleDamageToChilledEnemies) > 0;
-        if (!always && !chilled) return this;
+        bool invertElemental = weaponLocal.GetValueOrDefault(Stat.LocalTreatEnemyResistancesAsNegatedOnElementalDamageHit) > 0;
+        if (!always && !chilled && !invertElemental) return this;
         return this with
         {
             DoubleDamageChance = always ? 100 : DoubleDamageChance,
             DoubleDamageToChilled = DoubleDamageToChilled || chilled,
+            InvertElementalResistanceChance = invertElemental ? 100 : InvertElementalResistanceChance,
         };
     }
 
@@ -86,6 +102,8 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
         long extra = Game.HighImpactDoubleDamage(target, now);
         if (DoubleDamageToChilled && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0)
             extra += 100;
+        if (DoubleDamageVsBleedingChance > 0 && target.Bleeds.IgnitedAt(now))
+            extra += DoubleDamageVsBleedingChance;
         return extra > 0 ? WithExtraDoubleDamage(extra) : this;
     }
 
@@ -156,11 +174,15 @@ public readonly record struct HitRollModifiers(int DamageExtraRolls = 0, int Ene
         out bool ninety)
     {
         bool chosen = RandomRolls.Chance(EnemyHitsNinetyResistanceChance, 100, random);
+        bool ignoreLightning = IgnoreLightningResistance;
+        bool zeroChaos = ZeroChaosResistance;
         ninety = chosen;
         return hit.Select((type, range) =>
         {
             if (type == DamageType.Physical) return range; // physical armour/reduction is a separate caller stage
+            if (type == DamageType.Lightning && ignoreLightning) return range;
             var r = chosen && DamageTypes.IsElemental(type) ? new DamageModel.ResistanceValue(90, 90) : resistance(type);
+            if (type == DamageType.Chaos && zeroChaos) r = new DamageModel.ResistanceValue(0, r.Maximum);
             return new(DamageModel.Mitigate(range.Min, r.Value, r.Maximum), DamageModel.Mitigate(range.Max, r.Value, r.Maximum));
         });
     }

@@ -223,7 +223,7 @@ public static partial class Game
                 if (spider is null || !spider.HasTargetConditions && contact.AddedPhysical.IsZero)
                     return increase == 0 ? normalProfile : blindedProfile;
                 var woven = SpiderDamageProfile(spider, webs, increase != 0, ignited, bleeding, lowLife,
-                    maimed: false, contact: contact);
+                    maimed: false, contact: contact, random: AreaRng(player));
                 return new(woven.Hit, woven.Ignite, woven.Bleed, woven.Poison);
             };
         }
@@ -326,6 +326,8 @@ public static partial class Game
                 int chaosDamage = MonsterHitChaosDamage(m, mitigated, spell, now, damage,
                     new HitTakenRules(0, witheredElemental, false));
                 if (ApplyTypedMonsterHitLocked(player, m, damage, chaosDamage, critical: critical) is not { } hit) continue;
+                ApplyMonsterReflectToPlayerLocked(player, id, m, mitigated, damage, critical, now, playerStats,
+                    skill.Stats, new HitTakenRules(0, witheredElemental, false), spell);
                 if (critical && herald) player.RecentEvents.Record(StatConditions.CritWithHerald, now);
                 if (hit.StageStarts)
                 { CommitBossStage(player, id, m, now); hit = hit with { StageStarts = false }; }

@@ -12,13 +12,13 @@ public static partial class Game
     {
         if (MapRunOf(player) is not { } run) return null;
         if (player.Instance?.KeptAreaStats is not { Count: > 0 } stats) return run.Mods;
-        return MapModsByStats.GetValue(stats, s =>
+        return MapModsByStats.GetOrAdd(stats, static (s, run) =>
         {
             var byId = new Dictionary<uint, int>();
             foreach (var (key, value) in s)
                 if (key >= 1 && key <= Stats.Names.Count) byId[key] = byId.GetValueOrDefault(key) + value;
             return new MapMods(byId, run.Mods.Quality) { ContentFlags = run.Mods.ContentFlags };
-        });
+        }, run);
     }
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyDictionary<uint, int>, MapMods> MapModsByStats = new();
@@ -201,7 +201,7 @@ public static partial class Game
         {
             int mask = 0;
             var catalog = ItemsFor(player);
-            foreach (var entry in ItemsOf(player).Items(PlayerInventories.AtlasUpgrades))
+            foreach (var entry in MapBossFights.VoidstoneItems(ItemsOf(player), PersonalStashOf(player), catalog))
                 if (catalog.ByHash(entry.Item.TypeHash) is { } type && fights.StoneByItem(type.Id) is { } stone)
                     mask |= 1 << stone.Slot;
             voidstones = System.Numerics.BitOperations.PopCount((uint)mask);

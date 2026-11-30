@@ -209,6 +209,8 @@
   实机中玩家与传送点记录用的是同一个保存格。
 - Named scarabs: Domination/Cloister, guarded Ambush boxes, Essence release/Ascent/Calcification and Terrors bosses;
   box affixes, Essence corruption/skills/balance and other dedicated engines remain incomplete and log diagnostics (#505).
+- Ultimatum: four paid objectives, choice time stop, independent party votes/rewards, ten player debuffs and four Lightning Rune tiers; [limits](../docs/game/league-encounters.md#ultimatum).
+
 - **Settlers of Kalguur / Kingsmarch (`Modules/Core/Content/Settlers`, verified live in 3.29.3d):** Karui Shores
   Johan/Faustus intro & tutorial quests, native `kingsmarch.arm` `0x02bb` hub (349 objects, zero client patches),
   ruleset `0x9b` town/workers/production/shipping/mapping/disenchanting/dual-mode recombinator, all 6 map ore/dust

@@ -106,6 +106,16 @@ public static partial class Game
             || get(Stat.UnaffectedByVulnerabilityWhileAffectedByDetermination) != 0
                 && AffectingAuras(player).Any(a => AuraCatalog.Family(a.EffectId) == "Determination")))
             return true;
+        if (PlayerCurseRows.TryGetValue(row, out var curse) && curse.Key switch
+        {
+            "ElementalWeakness" => get(Stat.VirtualUnaffectedByElementalWeakness) != 0,
+            "Flammability" => get(Stat.VirtualUnaffectedByFlammability) != 0,
+            "Frostbite" => get(Stat.VirtualUnaffectedByFrostbite) != 0,
+            "Conductivity" => get(Stat.VirtualUnaffectedByConductivity) != 0,
+            "Enfeeble" => get(Stat.VirtualUnaffectedByEnfeeble) != 0,
+            _ => false,
+        })
+            return true;
         return false;
     }
 
@@ -595,7 +605,7 @@ public static partial class Game
             immune ??= PlayerImmunities(player);
             if (immune.Contains(type)) continue;
             int extraRes = type == DamageType.Chaos ? PlayerStat(player, Stat.AdditionalChaosResistanceAgainstDamageOverTimePct) : 0;
-            double resisted = type == DamageType.Physical ? 0 : Math.Min(MaxResistance(player, type), Resistance(player, type) + extraRes);
+            double resisted = type == DamageType.Physical ? 0 : Math.Min(MaxResistance(player, type), DamageTakenResistance(player, type) + extraRes);
             double rate = perMinute / 60 * (1 - resisted / 100.0);
             if (type == DamageType.Chaos && player.InCausticCloud)
                 rate *= Math.Max(0, 1 + PlayerStat(player, Stat.ChaosDamageTakenOverTimePlusPctWhileInCausticCloud) / 100.0);

@@ -2370,7 +2370,8 @@ public static partial class Game
             bool checkedAtGate = false;
             await SendWorldRecord(player, id, [], null, atGate: () =>
             {
-                if (!MonsterPresent(player, id, m) || player.Paused) return null;
+                // A hit already landed. Publish its recovery on the frozen clock so its input handler can finish.
+                if (!MonsterPresent(player, id, m)) return null;
                 checkedAtGate = true;
                 double now = AreaTime(player);
                 if (!HitReaction.TryFlinch(m, stun, now, AreaRng(player))) return null;
@@ -2596,7 +2597,7 @@ public static partial class Game
             // (141ba7c30 -> 141b6c630). Reacquiring here at release would turn a dodged shot toward the player.
             if (a.Projectile is { Variation: > 0, Lobbed: false }) projectileAim = playerAt;
             // A storm is aimed where the player stood when the cast began; its falls scatter around that cell.
-            if (a.Storm is not null) stormAim = playerAt;
+            if (a.Storm is not null) stormAim = a.AreaAtSelf ? from : playerAt;
             // An area skill lands where its action aims (a nova around its user), wherever the player goes meanwhile.
             areaAim = a.AreaAtSelf ? from : playerAt;
             seq = MonsterSwingSequence(player, m, walkUp, seq);
@@ -2605,8 +2606,10 @@ public static partial class Game
             // A summoning skill's action (ActionTypes SummonSpecificMonstersInFront) plays nothing on the client (live
             // 2026-11-01: the Immolator stayed shut): its actor's clip is played instead (0x1d1, SummonAnimation).
             if (a.Summon is not null) return InstanceProtocol.ActorAnimation(id, (float)seconds, SummonAnimation);
-            return walkUp ? InstanceProtocol.ActionStartedNow(id, from.X, from.Y, playerAt.X, playerAt.Y, a.SkillId, seq, 0, player.Id)
-                : InstanceProtocol.ActionStarted(id, from.X, from.Y, playerAt.X, playerAt.Y, a.SkillId, seq, player.MonsterOrderFlags, targetObjectId: player.Id);
+            var aim = a.AreaAtSelf ? from : playerAt;
+            uint aimedObject = a.AreaAtSelf ? id : player.Id;
+            return walkUp ? InstanceProtocol.ActionStartedNow(id, from.X, from.Y, aim.X, aim.Y, a.SkillId, seq, 0, aimedObject)
+                : InstanceProtocol.ActionStarted(id, from.X, from.Y, aim.X, aim.Y, a.SkillId, seq, player.MonsterOrderFlags, targetObjectId: aimedObject);
         }, ServerTrace.Combat || ServerTrace.Ai
             ? (a.Summon is not null ? $"0x01d1 monster 0x{id:x} ({m.Label}) summons, cast time {seconds:0.00} s"
                 : $"0x01ab monster 0x{id:x} ({m.Label}) attacks the player with {(a.Effect is int used ? SkillsFor(player).EffectId(used) : null) ?? "its attack"} 0x{a.SkillId:x4}, attack time {seconds:0.00} s")
@@ -3272,7 +3275,8 @@ public static partial class Game
             blockChance = stats.GetValueOrDefault(a.Spell ? Stat.SpellProjectileBlockPct : Stat.ProjectileAttackBlockPct, blockChance);
         if (attackHit && StatOf(Stat.BlockChancePctVsCursedEnemies) is not 0 and var cursedBlock && m.Curses.HasActive(now))
             blockChance = (int)Math.Clamp((long)blockChance + cursedBlock, 0, Math.Max(0, player.Pools.BlockChanceMax));
-        if (StatOf(Stat.NeverBlock) != 0 || map is not null && (map.Get(Stat.MapPlayerCannotBlock) != 0
+        if (StatOf(Stat.NeverBlock) != 0 || StatOf(a.Spell ? Stat.CannotBlockSpells : Stat.CannotBlockAttacks) != 0
+            || map is not null && (map.Get(Stat.MapPlayerCannotBlock) != 0
             || map.Get(a.Spell ? Stat.MapPlayerCannotBlockSpells : Stat.MapPlayerCannotBlockAttacks) != 0))
             blockChance = 0;
         bool blocked = !a.Secondary && DamageModel.Blocks(blockChance,
@@ -3438,12 +3442,15 @@ public static partial class Game
         var incomingAilments = MergeMonsterModAilments(a.Ailments, m.Effects);
         double dotAuraFactor = EnemyAuraDotDamageFactorLocked(player, m, here, now);
         var dotBaseHit = dotAuraFactor < 1 ? baseHit.Scale(dotAuraFactor) : baseHit;
-        ApplyPlayerAilmentsLocked(player, dotBaseHit, ailmentTaken.Select((_, r) =>
-            new(FortificationDamageTakenLocked(player, (int)r.Min, now, stats), FortificationDamageTakenLocked(player, (int)r.Max, now, stats))),
-            monsterCritical, blocked, now, stats, incomingAilments, source: id);
-        AlternateAilmentsOnPlayerLocked(player, m, ailmentTaken.Select((_, r) =>
-            new(FortificationDamageTakenLocked(player, (int)r.Min, now, stats), FortificationDamageTakenLocked(player, (int)r.Max, now, stats))),
-            blocked, now, stats, incomingAilments, critical: monsterCritical);
+        if (!BlockedByCursedEnemyAilmentImmunity(m, stats, now))
+        {
+            var takenForAilments = ailmentTaken.Select((_, r) =>
+                new(FortificationDamageTakenLocked(player, (int)r.Min, now, stats), FortificationDamageTakenLocked(player, (int)r.Max, now, stats)));
+            ApplyPlayerAilmentsLocked(player, dotBaseHit, takenForAilments,
+                monsterCritical, blocked, now, stats, incomingAilments, source: id);
+            AlternateAilmentsOnPlayerLocked(player, m, takenForAilments,
+                blocked, now, stats, incomingAilments, critical: monsterCritical);
+        }
         ApplyMonsterDamagingAilmentsLocked(player, id, m, dotBaseHit, blocked, now, attack: attackHit, prepared: stats,
             skillPoisonChance: a.PoisonChance, skillPoisonSeconds: a.PoisonSeconds, critical: monsterCritical,
             skillAlwaysBleeds: a.AlwaysBleedsOnHit);
@@ -3482,7 +3489,7 @@ public static partial class Game
         // Retail PoE melee thorns (*_damage_to_return_to_melee_attacker): reflected flat damage to melee attackers on hit,
         // including blocked hits; mitigated by monster PDR/resistances; cannot crit/leech/inflict ailments/re-reflect.
         if (attackHit && !a.Ranged && !projectile)
-            ApplyMeleeThornsLocked(player, id, m, stats, now);
+            ApplyMeleeThornsToMonsterLocked(player, id, m, stats, now);
         bool spirit = m.Rarity == MonsterRarity.Unique
             && SpiritChieftainsWhenHitLocked(player, stats, blocked, monsterCritical, Math.Max(0, lifeBefore - player.PlayerLife));
         PlayerRecoveryIntent? recovery = null;
@@ -3535,59 +3542,6 @@ public static partial class Game
         var hitDebuffs = !blocked && life > 0 ? CollectMonsterHitDebuffs(a, m.Effects, player.IncomingHitRandom) : null;
         return new(packet, life, player.PlayerMana, manaBefore, damage, rawDamage, blocked, monsterCritical, recovery, armour, spirit)
         { Debuffs = hitDebuffs is { Count: > 0 } ? (id, hitDebuffs) : null };
-    }
-
-    static readonly (DamageType Type, uint Min, uint Max)[] MeleeThornsStats =
-    [
-        (DamageType.Physical, Stat.MinimumPhysicalDamageToReturnToMeleeAttacker, Stat.MaximumPhysicalDamageToReturnToMeleeAttacker),
-        (DamageType.Fire, Stat.MinimumFireDamageToReturnToMeleeAttacker, Stat.MaximumFireDamageToReturnToMeleeAttacker),
-        (DamageType.Cold, Stat.MinimumColdDamageToReturnToMeleeAttacker, Stat.MaximumColdDamageToReturnToMeleeAttacker),
-        (DamageType.Lightning, Stat.MinimumLightningDamageToReturnToMeleeAttacker, Stat.MaximumLightningDamageToReturnToMeleeAttacker),
-        (DamageType.Chaos, Stat.MinimumChaosDamageToReturnToMeleeAttacker, Stat.MaximumChaosDamageToReturnToMeleeAttacker),
-    ];
-
-    static void ApplyMeleeThornsLocked(Player player, uint id, SpawnedMonster m, IReadOnlyDictionary<uint, int> stats, double now)
-    {
-        if (!m.Hostile || m.Dead || m.Life == 0 || m.Invulnerable
-            || m.Effects[Stat.BaseCannotBeDamaged] > 0 || m.Effects[Stat.ImmuneToReflectedDamage] != 0)
-            return;
-        var raw = DamagePacket.Empty;
-        bool any = false;
-        Random? rng = null;
-        for (int i = 0; i < MeleeThornsStats.Length; i++)
-        {
-            var (type, minStat, maxStat) = MeleeThornsStats[i];
-            int lo = stats.GetValueOrDefault(minStat);
-            int hi = stats.GetValueOrDefault(maxStat);
-            if (lo <= 0 && hi <= 0) continue;
-            int min = Math.Max(0, lo), max = Math.Max(min, hi);
-            int rolled = min == max ? min : min + (rng ??= AreaRng(player)).Next(max - min + 1);
-            if (rolled > 0) { raw = raw.Add(type, new(rolled, rolled)); any = true; }
-        }
-        if (!any) return;
-        // Reflected thorns damage: mitigated by monster resistances (no penetration), PDR/armour, and damage taken;
-        // does not crit, trigger leech, inflict ailments, or re-reflect.
-        var resisted = MitigateMonsterHit(m, raw, now, default);
-        int totalDamage = MonsterTakesMitigated(m, resisted, spell: false, now);
-        if (totalDamage <= 0) return;
-        int chaosDamage = MonsterHitChaosDamage(m, resisted, spell: false, now, totalDamage);
-        int afterShell = AbsorbSomaticShell(m, totalDamage, ref chaosDamage, now, bypassesShell: false);
-        int lifeDamage = AbsorbMonsterEnergyShieldLocked(player.Area, m, afterShell, chaosDamage, now);
-        if (lifeDamage <= 0) return;
-        uint before = m.Life;
-        (m.Life, bool stageStarts) = TakeOwnerDamageLocked(player, m, lifeDamage);
-        if (m.Kit.Count > 0) BossKits.TakeDamage(m, (long)before - m.Life);
-        if (stageStarts) CommitBossStage(player, id, m, now);
-        if (m.Life == 0)
-        {
-            m.Overkill = (int)Math.Clamp((long)lifeDamage - before, 0, int.MaxValue);
-            m.Aggro = false;
-            m.Dead = true;
-            CleanupDeadMonsterLocked(player.Area, id, m);
-            CollectVaalSoulAtDeathLocked(player, m);
-            SetStats(player, id, [(Stat.HideMiniLifeBar, 1)]);
-            player.KillShares.Enqueue(_ => MonsterKilled(player, id, m, byHit: false));
-        }
     }
 
     static PlayerRecoveryIntent? CommitIncomingPlayerHitRecoveryLocked(Player player, int stunDamage, double now,

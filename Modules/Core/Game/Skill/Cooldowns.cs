@@ -69,6 +69,16 @@ public static partial class Game
             ? GolemStat(player, Stat.TravelSkillCooldownSpeedPlusPct) + GolemStat(own, Stat.TravelSkillCooldownSpeedPlusPct)
             : 0;
 
+    internal static long WardCooldownRecoveryPct(Player player, IReadOnlyDictionary<uint, int> playerStats,
+        IReadOnlyDictionary<uint, int> own)
+    {
+        long per100 = (long)playerStats.GetValueOrDefault(Stat.CooldownRecoveryRatePlusPctPer100Ward)
+            + own.GetValueOrDefault(Stat.CooldownRecoveryRatePlusPctPer100Ward);
+        if (per100 == 0) return 0;
+        uint ward = player.Pools.Ward;
+        return ward < 100 ? 0 : per100 * (ward / 100u);
+    }
+
     static SingleUseCooldown? CooldownPlan(Player player, SupportedGem supported, IReadOnlyDictionary<uint, int> playerStats)
     {
         var skills = SkillsFor(player);
@@ -116,6 +126,7 @@ public static partial class Game
         if (focus) scoped += Bonus(Stat.FocusCooldownSpeedPlusPct);
         if (Bonus(Stat.PactCooldownSpeedPlusPct) is long pact and not 0 && skills.HasType(effect, "Pact"))
             scoped += pact;
+        scoped += WardCooldownRecoveryPct(player, playerStats, own);
         uint scopedRecovery = skills.IsGuard(effect) ? Stat.GuardSkillCooldownRecoveryPlusPct
             : retaliation ? Stat.CounterattacksCooldownRecoveryPlusPct : 0;
         if (scopedRecovery != 0 || scoped != 0)
@@ -170,8 +181,9 @@ public static partial class Game
         var mapped = WithMapCooldown(player, plan with { SharedGroup = shared });
         long more = retaliation ? Bonus(Stat.SupportExpertRetaliationCooldownSpeedPlusPctFinal) : 0;
         if (frozenLegion) more += Bonus(Stat.FrozenLegionAndGeneralsCryActiveSkillCooldownSpeedPlusPctFinalFromSkillSpecificStat);
-        if (more == 0 || mapped is not { } current) return mapped;
-        double rate = current.RecoveryRate * Math.Max(0, 1 + more / 100.0);
+        int ultimatum = GolemStat(playerStats, Stat.UltimatumCooldownSpeedPlusPctFinal);
+        if (more == 0 && ultimatum == 0 || mapped is not { } current) return mapped;
+        double rate = current.RecoveryRate * Math.Max(0, 1 + more / 100.0) * Math.Max(0, 1 + ultimatum / 100.0);
         int finalRecovery = (int)Math.Clamp(Math.Round((rate - 1) * 100), -100, int.MaxValue - 100);
         return current with { RecoveryPercent = finalRecovery };
     }
