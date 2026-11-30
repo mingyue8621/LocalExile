@@ -2268,6 +2268,9 @@ public static partial class Game
         // The player's inventories (id = row + 1), needed by UI built on entering (flask bar → row 11), with the character's items.
         var items = PlayerInventories.For(string.IsNullOrEmpty(name) ? "Exile" : name, ItemsFor(player));
         if (ItemsFor(player).Error is not null) Console.WriteLine($"[gateway] items: {ItemsFor(player).Error}");
+        // The client's cursor starts empty when it enters an area: an item the save left in the hand is put back into a bag
+        // before the inventories go out, or it would be invisible while blocking every pickup and unequip.
+        items.ReturnLoadedHeldToMain(ShapeOf);
         foreach (var row in InstanceInventories.PlayerDefaults)
         {
             var slot = GameEvents.ResolveInventorySlot(player, row);

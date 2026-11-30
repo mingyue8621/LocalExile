@@ -152,6 +152,19 @@ public sealed partial class PlayerInventories
     (byte Row, InventoryItem Item)[]? _equipmentSnapshot;
     long _equipmentSnapshotMutation = -1;
 
+    // Ids of the items the save had in the cursor (row 12). The client's cursor starts empty when it enters an area, so
+    // an item saved in the hand would be invisible on the next login while every pickup, gem move and unequip was refused
+    // with "something is held": ReturnLoadedHeldToMain puts it in a bag on the first area entered.
+    List<uint>? _loadedHeld;
+
+    // Item types a mod registers on the server only: this client's host has no contentRegistries support, so the type
+    // never reaches the client and an item of it is a hole in a bag that cannot be drawn, clicked, dropped or used.
+    // Loading drops such items from the save once, with a log line, instead of leaving them in the way.
+    internal static readonly HashSet<uint> ServerOnlyTypes = [0xf50607f2, 0x0a19e557]; // siphon-orb SiphonOrbEmpty / SiphonOrbCharged
+
+    // Items the load dropped from the save (id and type), for the log line and the save that follows.
+    List<(uint Id, uint Type)>? _discarded;
+
     /// <summary>How many saved changes the items had (each Persist): a reader that saw the count sees whether they changed.
     /// Unsaved gem experience is not counted.</summary>
     public long Changes => Interlocked.Read(ref _changes);
@@ -1601,6 +1614,13 @@ public sealed partial class PlayerInventories
                 inv.Persist();
                 if (inv.newTutorial is { } tutorial) CharacterSaves.SetTutorial(name, tutorial);
             });
+            // Items of a type this client cannot show were dropped from the load: write that now, never silently.
+            else if (inv._discarded is { Count: > 0 } discarded) Saves.Atomically(() =>
+            {
+                inv.Persist();
+                foreach (var (id, type) in discarded)
+                    Console.WriteLine($"[gateway] item {id} (type 0x{type:x8}) is a type this client cannot show: removed from the save");
+            });
             return inv;
         });
 
@@ -1612,12 +1632,61 @@ public sealed partial class PlayerInventories
         foreach (var (row, items) in save.Inventories)
             foreach (var p in items)
             {
-                inv.ItemsIn(row).Add(new InventoryItem(p.Id, p.X, p.Y, CharacterSaves.FromSaved(p.Item, catalog)));
+                // Checked before FromSaved: it throws for a type the catalog doesn't know, so a server-only type has to be
+                // caught here, while the mod that registered it is off.
+                if (ServerOnlyTypes.Contains(p.Item.Type))
+                {
+                    (inv._discarded ??= []).Add((p.Id, p.Item.Type));
+                    continue;
+                }
+                var loaded = CharacterSaves.FromSaved(p.Item, catalog);
+                inv.ItemsIn(row).Add(new InventoryItem(p.Id, p.X, p.Y, loaded));
+                if (row == Cursor) (inv._loadedHeld ??= []).Add(p.Id);
                 // Stash ids (AccountStash.FirstItemId up) are the account's; the character's own stay below them.
                 if (p.Id < AccountStash.FirstItemId) inv._nextItemId = Math.Max(inv._nextItemId, p.Id + 1);
             }
         if (save.StartWeapon is { } weapon) inv._startWeapon = CharacterSaves.FromSaved(weapon, catalog);
         return inv;
+    }
+
+    /// <summary>Moves what the save left in the cursor (row 12) into the main inventory, once, as the character enters its
+    /// first area: the client's cursor starts empty when it enters, so an item saved in the hand is invisible on screen
+    /// while the server refuses every pickup, gem move and unequip with "something is held". It goes to the last free
+    /// cells of the main inventory, away from the first ones a player drops things into; with no room it stays in the
+    /// cursor and the next login tries again (it is never deleted).</summary>
+    public void ReturnLoadedHeldToMain(Func<Item, Shape?> shapeOf)
+    {
+        if (_loadedHeld is not { Count: > 0 } loaded) return;
+        _loadedHeld = null;
+        bool moved = false;
+        lock (_lock)
+        {
+            var cursor = ItemsIn(Cursor);
+            var main = ItemsIn(MainInventory);
+            foreach (var id in loaded)
+            {
+                if (cursor.FirstOrDefault(i => i.Id == id) is not { } it) continue;
+                var shape = shapeOf(it.Item) ?? new Shape(1, 1, "");
+                if (LastFreeCellIn(MainInventory, main, shape.Width, shape.Height, shapeOf) is not { } cell) continue;
+                cursor.Remove(it);
+                main.Add(it with { X = cell.X, Y = cell.Y });
+                moved = true;
+                Console.WriteLine($"[gateway] item {id} (type 0x{it.Item.TypeHash:x8}) was saved in the cursor: moved to the main inventory cell ({cell.X}, {cell.Y})");
+            }
+        }
+        if (moved) Persist();
+    }
+
+    // The last free cells of a row, so a returned item never takes the first cell the player drops things into (an item
+    // dropped on top of it would be swapped back into the cursor).
+    static (byte X, byte Y)? LastFreeCellIn(byte row, List<InventoryItem> items, byte width, byte height, Func<Item, Shape?> shapeOf)
+    {
+        var slot = InstanceInventories.PlayerDefaults[row];
+        for (int x = slot.Width - width; x >= 0; x--)
+            for (int y = slot.Height - height; y >= 0; y--)
+                if (!items.Any(i => shapeOf(i.Item) is { } s && i.X < x + width && x < i.X + s.Width && i.Y < y + height && y < i.Y + s.Height))
+                    return ((byte)x, (byte)y);
+        return null;
     }
 
     /// <summary>The items offered for sale, each at its cell in the offer window (its inventory cell keeps its imprint).</summary>

@@ -270,6 +270,8 @@ public sealed partial class AccountStash
             var itemNotes = stash._moduleData.TryGetValue(ItemNotesModuleKey, out var notesJson)
                 ? JsonSerializer.Deserialize<Dictionary<uint, string>>(notesJson) ?? [] : new Dictionary<uint, string>();
             var headers = save?.Tabs ?? [.. starter];
+            // Tabs that held an item of a type only the server knew (dropped below): they are written back after loading.
+            HashSet<int> dropped = [];
             // A stash saved before a starter tab existed gets it at the end: a special tab type it has none of (Delve,
             // Blight, Unique …: 2026-10-22), or a normal tab "3" / "4" (the real game starts with four).
             var added = save is null ? [] : starter.Where(s => s.Type is not (0 or 1 or 2 or 7) ? headers.All(h => h.Type != s.Type)
@@ -288,6 +290,14 @@ public sealed partial class AccountStash
                 if (items is null && headers[i].Items.Count > 0) stash._itemsInHeader = true;
                 foreach (var p in items ?? headers[i].Items)
                 {
+                    // A type only the server ever knew (its mod is off, or its client half never reached this client) is
+                    // dropped here, before FromSaved throws for it; the tab is written back once loading is done.
+                    if (PlayerInventories.ServerOnlyTypes.Contains(p.Item.Type))
+                    {
+                        dropped.Add(i);
+                        Console.WriteLine($"[gateway] stash tab {i}: item {p.Id} (type 0x{p.Item.Type:x8}) is a type this client cannot show: removed from the save");
+                        continue;
+                    }
                     var loadedItem = CharacterSaves.FromSaved(p.Item, catalog);
                     if (loadedItem.Note is null && itemNotes.TryGetValue(p.Id, out var note))
                         loadedItem = loadedItem with { Note = note };
@@ -305,7 +315,8 @@ public sealed partial class AccountStash
             if (save?.Delve is { } legacy) stash._moduleData.TryAdd("delve", legacy.GetRawText());
             stash._unknown = save?.Unknown;
             if (save is null) stash.Persist([.. Enumerable.Range(0, stash._tabs.Count)]);
-            else if (added.Count > 0) stash.Persist([.. Enumerable.Range(stash._tabs.Count - added.Count, added.Count)]);
+            else if (added.Count > 0 || dropped.Count > 0)
+                stash.Persist([.. Enumerable.Range(stash._tabs.Count - added.Count, added.Count).Concat(dropped).Distinct()]);
             else if (stash.Repair(i => catalog.ByHash(i.TypeHash) is { } t ? new PlayerInventories.Shape(t.Width, t.Height, t.Class) : null) is { Count: > 0 } repaired)
                 stash.Persist([.. repaired]);
             // A map tab gets a page per tier (#477): the client shows a map only on a page of its own.
