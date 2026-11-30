@@ -86,7 +86,7 @@ public class DamageTakenTriggerTests
             {
                 var effect = Game.Supports.Effects.Single(e => e.Id == triggerId);
                 var applied = Game.Supports.Resolve(gem.Effect, [new(effect.Row, 1, 0, 1)], Game.SkillsFor(player));
-                Assert.Contains("trigger", Game.TriggerOnlyReason(player, Game.SupportedSkill(player, gem.Id) with { Supports = applied }) ?? "");
+                Assert.Contains("trigger", Game.TriggerOnlyReason(Game.SupportedSkill(player, gem.Id) with { Supports = applied }) ?? "");
             }
             Item Levelled(string name, int level)
             {
@@ -100,11 +100,11 @@ public class DamageTakenTriggerTests
                 new(SocketColour.White, Levelled("SupportGemAdditionalLevel", 2))], Links = [3] });
             var call = Game.GemSkillEffects(player).Single();
             Assert.Equal(4, Game.SupportedSkill(player, call.Id).Level);
-            Assert.Contains("damage is taken", Game.TriggerOnlyReason(player, Game.SupportedSkill(player, call.Id))!);
+            Assert.Contains("damage is taken", Game.TriggerOnlyReason(Game.SupportedSkill(player, call.Id))!);
             // Bonus levels change the spell, not its gem's required player level. A real level-up does change it.
             Game.ItemsOf(player).Change(PlayerInventories.Weapon1, host.Id, item => item with
             { Sockets = [item.Sockets[0] with { Gem = Levelled("SkillGemImmortalCall", 4) }, .. item.Sockets.Skip(1)] });
-            Assert.Null(Game.TriggerOnlyReason(player, Game.SupportedSkill(player, call.Id)));
+            Assert.Null(Game.TriggerOnlyReason(Game.SupportedSkill(player, call.Id)));
         });
     }
     static void VerifyNonProjectile(Player player, Game.ProjectileSession session)
@@ -211,8 +211,8 @@ public class DamageTakenTriggerTests
             Assert.Null(Game.CaptureCriticalTriggerSource(player, attack.Id));
             var source = Assert.IsType<Game.LinkedTriggerSource>(Game.CaptureMeleeKillTriggerSource(player, attack.Id));
             Assert.Equal(new[] { fireball.Id, pulse.Id }, source.Spells.Select(s => s.Skill));
-            Assert.Contains("melee attack's kill", Game.TriggerOnlyReason(player, Game.SupportedSkill(player, fireball.Id))!);
-            Assert.Null(Game.TriggerOnlyReason(player, Game.SupportedSkill(player, attack.Id)));
+            Assert.Contains("melee attack's kill", Game.TriggerOnlyReason(Game.SupportedSkill(player, fireball.Id))!);
+            Assert.Null(Game.TriggerOnlyReason(Game.SupportedSkill(player, attack.Id)));
             Assert.Equal(1.2, GemSupportDamage.Multipliers(GameServer.Core.World.DamageTypeHistory.Fire,
                 [(Stat.SupportCastOnMeleeKillSpellDamagePlusPctFinal, 20)], new HashSet<int> { 1 }).GeneralOrPhysical, 9);
             using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); listener.Start();

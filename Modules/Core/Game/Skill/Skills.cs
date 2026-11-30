@@ -869,7 +869,7 @@ public static partial class Game
                 && own.GetValueOrDefault(Stat.TriggeredByPyreSupport) == 0
                 && supported.WornGrant is not { EffectId: GoreShockwaveEffect }
                 && own.GetValueOrDefault(Stat.TriggeredByDivineCry) == 0
-                && own.GetValueOrDefault(Stat.TriggeredPrismaticBurst) == 0 && TriggerOnlyReason(player, supported) is not null)
+                && own.GetValueOrDefault(Stat.TriggeredPrismaticBurst) == 0 && TriggerOnlyReason(supported) is not null)
                 stats[OwnAuraRestriction.SkillDisabled] = 1;
             // These display aliases use the same raw snapshot as the character derivation. Apply them after
             // runtime radius calculations so an already-derived selected AoE alias cannot count its base twice.
@@ -1531,7 +1531,7 @@ public static partial class Game
         if (!triggered && CurseCatalog.Hex(SkillsFor(player).EffectId(effect)) && IsBaneLinkedHex(player, gem))
             return "this curse is triggered by Bane";
         if ((TravelSkillsExceptDashDisabled(player, effect, skillId) ?? TravelSkillsDisabledByMap(player, effect)) is { } travel) return travel;
-        if (TriggeredSpell(player, gem)
+        if (gem.Supports.Any(s => s.Effect.Added.Contains(36))
             && !TriggeredSpellExecutable(player, skillId, gem)
             && !CooldownTriggerExecutable(player, gem)
             && !SnipeTriggeredAttackExecutable(player, skillId, gem)
@@ -1545,7 +1545,7 @@ public static partial class Game
         }
         if (triggered && SkillsFor(player).EffectId(effect) == ThunderstormEffect)
             return "Thunderstorm must be used directly";
-        if (!triggered && TriggerOnlyReason(player, gem) is { } trigger) return trigger;
+        if (!triggered && TriggerOnlyReason(gem) is { } trigger) return trigger;
         if (SkillsFor(player).EffectId(effect) == SpellslingerEffect && !SpellslingerLinks(player, skillId).Any())
             return "Spellslinger requires a linked spell";
         if (SkillsFor(player).EffectId(effect) == ManaInfusedStaffEffect && player.Pools.Mana == 0)

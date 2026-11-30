@@ -1194,7 +1194,7 @@ public class ArrowRainAndMirageTests
         {
             await Replace(2, name);
             Assert.Equal(value, Current().Stats[stat]);
-            Assert.NotNull(Game.TriggerOnlyReason(c, Current()));
+            Assert.NotNull(Game.TriggerOnlyReason(Current()));
             Tick(1.45 * 1.25 * 1.15 * factor);
         }
         await Replace(2, "Elemental Focus Support", 20);
