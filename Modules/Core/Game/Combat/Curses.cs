@@ -28,7 +28,7 @@ public static partial class Game
 
     const string PacifyEffect = "Pacify";
 
-    internal static bool MonsterDamageSuppressed(SpawnedMonster m, double now) =>
+    public static bool MonsterDamageSuppressed(SpawnedMonster m, double now) =>
         m.HasCurses && m.Curses.DelayedStat(Stat.BaseDealNoDamage, now) > 0;
 
     static readonly RuleTable<SkillCatalog, IReadOnlyDictionary<uint, int>> TemporalChainsOnHitStats = new();
@@ -146,6 +146,7 @@ public static partial class Game
             * Math.Max(0, 1 + recipientEffects[Stat.CurseEffectOnSelfPlusPctFinal] / 100.0)
             * Math.Max(0, 1 + recipientEffects[Stat.MapMonstersCurseEffectOnSelfPlusPctFinal] / 100.0)
             * effectMultiplier * (hexMaster ? .8 : 1);
+        if (recipientEffects[Stat.UnaffectedByCurses] != 0) more = 0;
         Dictionary<uint, int> RecipientStats(int extra) => curseStats.Where(p => CurseRecipientStats.Contains(p.Key))
             .ToDictionary(p => p.Key, p => (int)Math.Truncate(p.Value * Math.Max(0, 1 + ((long)increased + extra) / 100d) * more));
         double seconds = definition.Mark ? double.PositiveInfinity : SkillDurationModifiers.Seconds(Own(Stat.BaseSkillEffectDuration),
@@ -225,7 +226,7 @@ public static partial class Game
         monster.Curses.Put(curse, limit);
         if (!ReferenceEquals(monster.Curses.All.GetValueOrDefault((curse.Caster, curse.Effect)), curse)) return false;
         if (!aura && !curse.Mark && !fromPlacement && caster == player.Id && transferred is null
-            && skill != 0 && Own(Stat.CursesReflectedToSelf) != 0)
+            && Get(Stat.CursesReflectedToSelf) != 0)
             ReflectSocketedHexLocked(player, effect, definition.Buff, curseStats, now,
                 hexMaster ? double.PositiveInfinity : seconds, casterIncreased, casterMore * effectMultiplier * (hexMaster ? .8 : 1));
         if (canReflect && !curse.Mark && !aura && !fromPlacement && transferred is null && caster == player.Id && (recipientEffects[Stat.ReflectCurses] != 0
@@ -476,10 +477,27 @@ public static partial class Game
                     if (player.ProjectileRuntime is { Active: true } session)
                         session.Enqueue(() => SendSkillCost(player, lifeCost, "Mark on Hit cost"));
                 }
-                player.SkillReadyAt[gem.Effect] = now + 4;
+                player.SkillReadyAt[gem.Effect] = now + MarkOnHitCooldownSeconds(player, gem, playerStats);
                 ApplyCurseLocked(player, target, skill.Id, now, false, gem, playerStats);
             }
         }
+    }
+
+    internal static double MarkOnHitCooldownSeconds(Player player, SupportedGem gem, IReadOnlyDictionary<uint, int> playerStats)
+    {
+        var skills = SkillsFor(player);
+        int baseMs = 0;
+        for (int i = 0; i < gem.Supports.Count; i++)
+        {
+            var sup = gem.Supports[i];
+            if (skills.EffectId(sup.Gem.Effect) == "SupportMarkOnHit")
+            {
+                baseMs = skills.CooldownMs(sup.Gem.Effect, sup.Gem.Level);
+                break;
+            }
+        }
+        if (baseMs <= 0) baseMs = 4000;
+        return baseMs / 1000.0 / TriggerCooldownRate(player, playerStats, gem);
     }
 
     static async Task<bool> CastCurse(Player player,
@@ -492,6 +510,7 @@ public static partial class Game
         double release = AreaTime(player) + (CastMs(player, gem.Effect, skill) ?? 1000) / 1000d;
         var lifetime = CombatLifetime;
         TriggerGloveCurses(player, skill, aim, target, current);
+        TriggerDarktongueKiss(player, skill, aim, target, current);
         while (true)
         {
             if (!CurrentGameWork || !ReferenceEquals(lifetime, CombatLifetime) || !current() || player.Closed || player.LeavingArea
@@ -785,8 +804,10 @@ public static partial class Game
                 m.RecipientDebuffRate = rate;
                 RetimePestilentStrike(player, id, m, now, oldRate, rate);
                 RetimeSoulrendDamage(player.Area, id, m, now, oldRate, rate);
+                RetimeDarktongueKissDamage(player.Area, id, m, now, oldRate, rate);
                 RetimeBlight(m, now, oldRate, rate);
                 RetimeScorchingRay(m, now, oldRate, rate);
+                RetimeVoidGaze(m, now, oldRate, rate);
                 RetimeFleshrendDamage(m, now, oldRate, rate);
                 RetimeBloodSpells(player.Area, id, m, now, oldRate, rate);
                 m.Ruptures.SetExpiryRate(now, rate);

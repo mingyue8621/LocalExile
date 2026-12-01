@@ -770,6 +770,10 @@
   Full minion redirection and Devotion-dependent shield scaling remain separate mechanics.
   Ward conversions, ring-slot and jewel-radius operators remain separate work.
   Code: `CharacterStats.cs`, `DamageModel.cs`, `ItemCatalog.cs`, `ItemDefences.cs`, Gateway.
+- Equipment-granted Fire, Cold, Lightning and Elemental Aegis shields absorb matching elemental hits and recharge
+  after ten seconds; Balefire's Scorching Ray, Ruthless Arborix's Dash, Eber's Unification's Void Gaze,
+  Darktongue's Kiss on curse cast, Shroud of the Lightless's Shade Form on chest skill use, and on-hit Intimidating
+  Cry dispatch through their native item grants.
 - The Whispering Ice grants Icestorm. Intelligence scales its cold damage and duration. Impacts create chilled ground,
   and a ninth storm replaces the oldest. Spell totems, traps and mines deliver the same storm.
 - Gifts from Above and Replica Gifts from Above trigger level 10 Consecrate at the player's position on an enemy critical hit, with a shared five-second base cooldown.
@@ -819,7 +823,28 @@
   and each active curse on its target. Enemies that trigger the wearer's traps receive the glove's socketed Hexes.
 - Atziri's Rule grants Queen's Demand, alternating between Flames of Judgement (caster and aim) and Storm of Judgement
   (twelve staggered markers) with each spell's own cooldown.
+- BearTrapAltX and BearTrapRoyale route through Bear Trap snare and proximity checks; Mark on Hit scales its trigger
+  cooldown by support cooldown and recovery speed; Overloaded Intensity activates its 10s spell crit buff after six
+  lost Intensity stacks.
+- Gorgon's Gaze grants Summon Petrification Statue, applying a cone gaze slow and petrification after sustained ticks;
+  crafted Brine King, Lunaris, Solaris, and Arakaali Aspects toggle with reservation and buffs; legacy glove enchants
+  and Unyielding Flame trigger on matching hit, kill, when-hit, or critical conditions; item-granted Fire Burst,
+  Ignition Blast, Bone Nova, Icicle Burst, Lightning Bolt, Shocked Ground, Feast of Flesh, Violent Pace, Death Walk,
+  Arcane Wake, Unseen Strike, Shield Shatter, Starfall, Cinders, Tears of Rot, Blazing Glare, Caustic Retribution,
+  Taunting Contraption, Summon Arbalists, Ceaseless Flesh, Squirming Terror worms, Ghostly Artillery, Savage
+  Barnacle, The Saviour Reflections, Dancing Dervish, Martyr's Touch, Deadhand Talisman, Crucible weapon-tree
+  triggers, and Ruthless effect gates run; monster death grounds, caustic/ice/smoke trap grounds, corpse-life
+  Detonate Dead, Frost Blades of Katabasis chilled ground, Chain Hook of Angling pulls, Stone Golem Safeguarding
+  ordering, Chaos Golem Maelstrom Wither pause, Frostblink blocker clamping, default-attack crafted triggers, linear
+  Journey Tattoo stacking, projectile PlayerHitAt, Blessed Call Consecrated Ground, Hallowing Flame, Gruthkul
+  per-player attack slows, Pyroclast Mine exposure debuffs, Rage Vortex storms, Hardcore Petrified Blood cleanup,
+  overlapping banner selection, Animate Weapon Lingering Blades, tattoo source-lifetime reconciliation, banner/Divine
+  Blast object tracking, conditional source_onslaught pool refreshes, solved-equipment weapon conditions (including
+  Varunastra axe identity), fixed white-socket Chromatic guards, and peer/return portal arrival checks resolve.
 - Once Primal Aegis is depleted, further hits cannot delay its five-second recharge.
+- Item-granted triggers and active skills (`RainOfArrowsTriggered`, `ToxicRainTriggered`, `VoidShot`,
+  `TentacleSmash`, `GlimpseOfEternity`, `ElementalWarding`, `StalkingPustule`, `DeathWish`,
+  `FieryImpactHeistMaceImplicit`, `ThirstForBlood`) execute with native cooldowns, costs/reservations, and buffs.
 - Perfect Crime's Triggerbots release triggered Fireball from their own positions through Cast on Critical Strike
   and Cast while Channelling. Each cast pays its skill cost. The trigger shares one cooldown.
 - Zorath's crystal opens the Abyssal Bloodline selector. Its Bone Feeders each consume ten corpses to gain an
@@ -902,6 +927,7 @@
   [20](../docs/protocol/20-damage.md), "Player energy shield".
 - Buffs. Docs: [11](../docs/protocol/11-skills.md) Â§12.
 - Warcry admission restriction (#297). Docs: [11](../docs/protocol/11-skills.md) Â§10b.
+- A lockstep player is held for a warcry's cast time over warcry speed, as long as the cry takes.
 - Own-aura restriction (#304). Docs: [11](../docs/protocol/11-skills.md) Â§10c.
 - Spell skills deal no damage (#293). Docs: [20](../docs/protocol/20-damage.md) Â§2g.
 - Spells are released at the cast animation's contact keyframe. Docs: [11](../docs/protocol/11-skills.md) Â§9.
@@ -910,6 +936,7 @@
 
 ## 部分实现
 - Bladestorm swings around the player and creates timed Blood or Sand storms with their respective buffs.
+  A lockstep player stays in its swing for the whole attack time, as the client does (no walk-order snap after it).
 - Chain Hook pulls and hits at beam contact at range, and uses the weapon stance's swing at close range.
 - Chain Hook of Trarthus attaches, grants Rage on attack hits and deals area damage when a chain breaks.
 
@@ -2981,6 +3008,7 @@
   and the aura ends when the last qualifying minion is gone.
 
 - Leap Slam: landing hits and full-life stuns; recovery cadence awaits a client check. Docs: [11](../docs/protocol/11-skills.md) Â§9a.
+  A lockstep Leap Slam aimed beyond its range is echoed with its in-range point, so the client plays the leap.
 
 - Contagion and Contagion of Subsiding spread on death. Contagion of Transference spreads on hit even while another
   application deals more damage. Each spread keeps its remaining duration. The debuff icon and some kill paths remain
@@ -2988,8 +3016,12 @@
 - Bane and Bane of Condemnation: independent chaos damage over time and linked Hex application. Damage and duration
   use the Hexes applied to each target. The Bane-specific buff presentation remains open.
 - Essence Drain: a surviving hit leaves a chaos damage over time that recovers life for its caster, and
-  Contagion's spread carries it. Desperation drains the caster's Life and Energy Shield while its debuff deals damage.
-  The debuff icon and Survivors support remain open.
+  Contagion's spread carries it (except Essence Drain of Wickedness). Desperation drains the caster's Life and
+  Energy Shield while its debuff deals damage. The debuff icon and Survivors support remain open.
+- Mines, traps, channels, and proliferated ignites: mine detonation enforces arming and chain radius, Multiple Traps
+  and Locus Mine use line/arc formations, Cold Snap ground expands over time, moving channels stop walking on silence
+  retirement, Spectral Wolf/Tiger inherit claw crit mods, Energy Blade reconciles
+  on weapon swap, and proliferated ignites preserve increased damage taken and source attribution.
 - Ice Shot damages enemies in a cone behind the impact. Ice Shot of Penetration applies two sideways cones.
 - Lightning Arrow of Electrocution applies its timed strikes to the enemy where the arrow stops.
   Docs: [11](../docs/protocol/11-skills.md) Â§10.
@@ -3112,8 +3144,9 @@
   Docs: [11](../docs/protocol/11-skills.md) Â§9a.
 - Lacerate and its variants resolve two forward waves at their animation contacts. The overlap can take both hits,
   and stance changes update the native angle and Blood Stance bleeding modifiers.
-- Cleave hits in a forward semicircle. Quality counts nearby enemies up to the radius cap, and Cleave of Rage
-  needs an axe and sword pair and adds reach at its Rage thresholds.
+- Cleave hits in a forward semicircle. Quality counts nearby enemies up to the radius cap, Cleave of Rage
+  needs an axe and sword pair and adds reach at its Rage thresholds, and Vaal Cleave grants Executioner and
+  stolen rare-monster modifiers on rare or unique kills.
 - Shield Crush and Shield Crush of the Chieftain use their three ShieldBash wave events. Each enemy can be selected by
   the centre wave and one side wave. Docs: [11](../docs/protocol/11-skills.md) §9a.
 - Purifying Flame variants hit along their path and at the impact, create Consecrated Ground and only hit fresh targets
@@ -3136,6 +3169,7 @@
 - Intimidating Cry applies War Bringer's exertion count and carries the spent exertion
   to the attack's melee and projectile hits for Overexertion. Docs: [11](../docs/protocol/11-skills.md) Â§10i.
 - Seismic Cry gives six melee slams more area after release, independently of the timed armour buff (predictive and lockstep).
+  The client's slam records carry that more area while the slams are exerted, so their art grows with the hit.
 - Ancestral Cry gives eight melee strikes two additional targets after release, independently of the resistance buff (predictive and lockstep).
 - Exerted attacks publish the client's `display_num_empowered_attacks` counter per warcry and apply passive/item
   exerted-attack modifiers across slams and strikes.
@@ -3155,7 +3189,7 @@
 - Ancestral Commander defences. Docs: [Ancestral Commander](../docs/game/ancestral-commander.md),
   [20](../docs/protocol/20-damage.md) Â§4.
 - Aura restoration bootstrap fix. Docs: [11](../docs/protocol/11-skills.md), "Aura restoration bootstrap correction".
-- Aura lifecycle: town suppression, restoration and death. Docs: [11](../docs/protocol/11-skills.md), "Aura lifecycle".
+- Aura lifecycle: town suppression, restoration, and auras kept through death. Docs: [11](../docs/protocol/11-skills.md), "Aura lifecycle".
 - Aura presentation: distinct art, and source and received buffs together.
   Docs: [11](../docs/protocol/11-skills.md) Â§13.
 - Ordinary aura expansion: Determination, Grace, Anger, Hatred, Wrath, Zealotry, Malevolence and Envy.
@@ -3359,7 +3393,7 @@
   Invention scales trap and mine area and damage for each whole second before triggering, including placed Contagion.
   High-Impact Mine applies stacking double-damage chance against enemies in range of armed mines.
   Mine throws check reservation before paying or spending a cooldown. Multi-mine throws use the available room and replace the oldest mines only as needed.
-  Mine detonation orders eligible mines by distance to the targeted point.
+  A sequence starts at the armed mine nearest the targeted point. Each detonation selects the next armed mine in range.
   Blastchain scales damage by the number of mines already detonated in the same sequence.
   Blastchain, High-Impact and Locus Mine Supports derive reservation from the linked skill's base mana or life cost.
   Reservation efficiency applies to those mines separately from the cost of throwing them.
@@ -3472,6 +3506,7 @@
   and Energy Shield when the player kills an enemy, Onslaught and basic percentage-based charge gains on kill and their
   shield, dual-wield, frozen-enemy and poison-count variants, item-granted marks on hit and Svalinn's socketed spell on
   block.
+  Recovery rules also cover enemies that were ignited, chilled, shocked or frozen at death.
   Player and hostile monster skill hits share the Frenzy and Power charge rules.
   The separate Power-on-hit roll is player-only.
   Ice Bite uses the same frozen-kill rule for a player and a supported minion; the killer gains the Frenzy Charge.

@@ -321,6 +321,13 @@ public static partial class Game
         AddCorpsewalkerStats(player, sources);
         AddFragileRegrowthStats(player, sources);
         sources = WithLinks(player, GameEvents.WithPlayerStatSources(player, WithQuestStats(player, WithWardBreak(player, WithFortification(player, WithCharges(player, WithSupportGemBuffs(player, sources))), equipment, inactive))));
+        bool hasStatTailwind = sources.GetValueOrDefault(Stat.ShouldHaveTailwindFromStat) != 0;
+        SetStatTailwindActive(player, hasStatTailwind);
+        if (hasStatTailwind && sources.GetValueOrDefault(Stat.HasTailwind) == 0)
+        {
+            sources[Stat.HasTailwind] = 1;
+            sources[Stat.ActionSpeedMinusPct] = ActorScale.Saturate((long)sources.GetValueOrDefault(Stat.ActionSpeedMinusPct) - 8);
+        }
         if (sources.GetValueOrDefault(Stat.MovementSpeedPlusPctPerNearbyEnemy) is int perEnemy and not 0)
             sources[Stat.BaseMovementVelocityPlusPct] = ActorScale.Saturate((long)sources.GetValueOrDefault(Stat.BaseMovementVelocityPlusPct)
                 + (long)Math.Min(8, sources.GetValueOrDefault(Stat.NumberOfNearbyEnemies)) * perEnemy);
@@ -851,12 +858,32 @@ public static partial class Game
                 c.Dexterity + (player.God ? 1000 : 0), c.Intelligence + (player.God ? 1000 : 0));
             var equipmentValues = EquipmentConditionValues(equipment, catalog, activeItems);
             var itemFlags = QualifiedEquipmentItemFlags(conditionFlags, equipment, catalog, activeItems);
-            var weapons = WeaponProfileFor(player);
+            WeaponProfile weapons;
+            if (activeItems is null)
+            {
+                weapons = WeaponProfileFor(player);
+            }
+            else
+            {
+                var inv = ItemsOf(player);
+                bool SolvedInactive(uint id)
+                {
+                    for (int i = 0; i < equipment.Count; i++)
+                    {
+                        var entry = equipment[i];
+                        if (entry.Item.Id != id) continue;
+                        for (int k = 0; k < activeItems.Count; k++)
+                            if (ReferenceEquals(activeItems[k], entry.Item.Item)) return false;
+                        return true;
+                    }
+                    return true;
+                }
+                weapons = WeaponProfileFrom(
+                    row => EnergyBladeRow(player, row, inv.Items(row)),
+                    SolvedInactive, catalog, activeSet: true, () => false);
+            }
             bool offHandEmpty = equipment.All(e => e.Row != PlayerInventories.Offhand1);
-            bool axe = activeItems is null ? weapons.Axe : equipment.Any(e =>
-                e.Row is PlayerInventories.Weapon1 or PlayerInventories.Offhand1
-                && activeItems.Any(item => ReferenceEquals(item, e.Item.Item))
-                && ItemsFor(player).ByHash(e.Item.Item.TypeHash)?.Class is "One Hand Axe" or "Two Hand Axe");
+            bool axe = weapons.Axe;
             var rings = ConditionalRings(equipment, activeItems);
             var hands = ConditionalHands(equipment, activeItems, catalog.Mods);
             return new(DualWield: weapons.DualWield, Shield: weapons.Shield, TwoHanded: weapons.TwoHand,
@@ -982,7 +1009,9 @@ public static partial class Game
                     .Concat(RingReflections(equipment, i => ids.Contains(i.Id), catalog.Mods)), catalog).ToArray(), catalog, passives);
                 var (str, dex, intel) = AttributeInputs(RawAttributes(candidateItems, resolveForbidden))
                     .Apply(c.Strength + god, c.Dexterity + god, c.Intelligence + god);
-                return (str, dex, intel);
+                return (RequirementAttribute(player, Stat.Strength, str),
+                    RequirementAttribute(player, Stat.Dexterity, dex),
+                    RequirementAttribute(player, Stat.Intelligence, intel));
             }, before, ItemsFor(player).Mods);
         }
         // Exempt items must join the active list as well as leave the inactive set, so their mods reach the stats.

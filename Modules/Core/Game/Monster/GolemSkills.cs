@@ -15,6 +15,10 @@ public static partial class Game
     const uint FreshMeatDurationPercent = Stat.SupportRecentMinionsEffectDurationIsPctSummonDuration;
     const uint WakenedFuryChance = Stat.SupportRecentMinionsAdditionalCriticalStrikeChanceFromWakenedFury;
     const uint WakenedFuryMultiplier = Stat.SupportRecentMinionsAdditionalCriticalStrikeMultiplierFromWakenedFury;
+    static readonly uint ClawCriticalStrikeChancePlusPct = Stat.Of("claw_critical_strike_chance_+%");
+    static readonly uint ClawCriticalStrikeMultiplierPlus = Stat.Of("claw_critical_strike_multiplier_+");
+    static readonly uint ClawCritChanceAppliesToMinion = Stat.Of("modifiers_to_claw_critical_strike_chance_apply_minion_critical_strike_chance");
+    static readonly uint ClawCritMultiplierAppliesToMinion = Stat.Of("modifiers_to_claw_critical_strike_multiplier_apply_minion_critical_strike_multiplier");
     static readonly DamageType[] AvatarOfFireConversionSources = [DamageType.Physical, DamageType.Cold, DamageType.Lightning];
 
     static double FreshMeatSeconds(IReadOnlyDictionary<uint, int> own, double summonSeconds)
@@ -159,6 +163,10 @@ public static partial class Game
         {
             if (value != 0) values[stat] = ActorScale.Saturate((long)values.GetValueOrDefault(stat) + value);
         }
+        if (GolemStat(golem.Own, ClawCritChanceAppliesToMinion) != 0)
+            AddStat(Stat.CriticalStrikeChancePlusPct, GolemStat(playerStats, ClawCriticalStrikeChancePlusPct));
+        if (GolemStat(golem.Own, ClawCritMultiplierAppliesToMinion) != 0)
+            AddStat(Stat.BaseCriticalStrikeMultiplierPlus, GolemStat(playerStats, ClawCriticalStrikeMultiplierPlus));
         AddStat(Stat.BaseSkillAreaOfEffectPlusPct, PlaguebringerArea(player, playerStats, now));
         int helmetPhysical = MinionPhysicalFromHelmet(player, playerStats);
         AddStat(Stat.GlobalMinimumAddedPhysicalDamage, helmetPhysical);
@@ -201,6 +209,9 @@ public static partial class Game
                 (long)criticals * GolemStat(golem.Own, Stat.MinionCriticalStrikeMultiplierPlusPerAttackCritRecentlyUpTo100)));
         }
         foreach (var (name, value) in golem.Auras.Concat(golem.Utility)) values[name] = values.GetValueOrDefault(name) + value;
+        if (MinionStatBuffSets.TryGetValue(golem, out var statBuffs))
+            foreach (var (key, value) in statBuffs.Combined)
+                values[key] = ActorScale.Saturate((long)values.GetValueOrDefault(key) + value);
         foreach (var (name, value) in golem.Gear) values[name] = values.GetValueOrDefault(name) + value;
         if (golem.Definition.Kind == "AnimatedGuardian" && golem.Monster is { } guardian && MonsterOnLowLife(guardian))
             AddStat(Stat.DamagePlusPct, GolemStat(golem.Gear, Stat.DamagePlusPctWhenOnLowLife));
@@ -293,6 +304,7 @@ public static partial class Game
                 values.GetValueOrDefault(Stat.WitheredOnHitFor2SecondsPctChance) + 25;
         }
         int Get(uint n) => GolemStat(playerStats, n);
+        if (Get(Stat.MinionsDealNoDamage) != 0) values[Stat.BaseDealNoDamage] = 1;
         GolemAdd(values, Stat.GlobalChanceToBlindOnHitPct, Get(Stat.MinionsPctChanceToBlindOnHit));
         GolemAdd(values, Stat.BaseChanceToPoisonOnHitPct, Get(Stat.MinionsChanceToPoisonOnHitPct));
         // "Minions have X% increased Damage over Time Multiplier": the id carries the
@@ -876,6 +888,7 @@ public static partial class Game
         golem.Auras = MinionAuraStats(player, golem);
         var hash = new HashCode();
         hash.Add(CombatLifetime);
+        if (MinionStatBuffSets.TryGetValue(golem, out var statBuffs)) hash.Add(statBuffs.Revision);
         if (HasAllyBrine(golem.Monster)) hash.Add(BrineAllyBuff);
         hash.Add(GolemSummonedInPastEightSeconds(golem, now));
         hash.Add(HasRecentCreationEffects(playerStats) && MinionCreatedRecently(golem, now));

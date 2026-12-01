@@ -627,6 +627,8 @@
 - Breach: maps roll Unstable Breaches; a touch opens the arena and the wave. Hive, boss and rewards are pending.
 - Breach: Unstable Breaches, Hives, Hive Fortress, Monastery, Genesis Tree, Wombgifts, Foulborn, Vruun, and Tul & Esh.
 - Breach: Unstable Breaches, kill-driven Hives/Fortress, Monastery, Genesis Tree, Wombgifts, Foulborn, Vruun & Tul/Esh.
+  Map Hives: burnable wall rings and rifts within reach of the arrival, a burning aura and zone sound, hunting waves,
+  loot held to the end; the defence HUD (Ailith, waves) and dissolving corpses in Hives and the Fortress.
 
 ## Not working yet
 

@@ -79,11 +79,26 @@ public static partial class Game
         if (StashCatalog.FromArrival(player.Layout.Hash))
             placements = [.. placements.Select(p => p with { X = player.Layout.SpawnX + p.X, Y = player.Layout.SpawnY + p.Y })];
         var quests = QuestsOf(player);
+        AccountStash? hideoutOwnerStash = null;
+        if (furniture is not null)
+        {
+            hideoutOwnerStash = !OwnHideout(player) && HideoutAccount(player, instanceOwner: true) is { } ownerAccount
+                ? AccountStash.For(AccountStash.Key(ownerAccount, player.Character.League), ItemsFor(player))
+                : PersonalStashOf(player);
+        }
         foreach (var p in placements)
         {
             // A town NPC a quest stages (DiallaTown / DiallaTownWithered, Lilly shipside / sitting …) comes with the quest NPCs (World/Quest/QuestNpcs.cs).
             if (quests.ManagesNpc(player.Layout.Id, p.Id) || p.ShownBy is not null || p.GoneWith is not null) continue;
-            if (p.RequiredLeagueFlag is int reqLqf && !player.Character.LeagueQuestFlags.Contains(reqLqf)) continue;
+            bool invited = hideoutOwnerStash is not null && hideoutOwnerStash.IsHideoutNpcInvited(p.Id);
+            if (p.RequiresInvite && !invited) continue;
+            if (p.RequiredLeagueFlag is int reqLqf && !invited)
+            {
+                bool hasFlag = hideoutOwnerStash is not null && !OwnHideout(player)
+                    ? hideoutOwnerStash.LeagueQuestFlags.Contains(reqLqf)
+                    : player.Character.LeagueQuestFlags.Contains(reqLqf);
+                if (!hasFlag) continue;
+            }
             if (Npcs.Place(p) is not { } placed) { Console.WriteLine($"[gateway] {player.Connection.Remote} npc {p.Id}: not in NPCs.dat"); continue; }
             // Several NPC types read components the server does not write (Kingsmarch's villagers: StateMachine,
             // ControlZone, Functions, Brackets). Rather than dropping them — which left the town empty — send the plain
@@ -98,38 +113,11 @@ public static partial class Game
             }
             if (!placed.Supported)
                 Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Name}: type reads {string.Join(", ", placed.Components ?? [])}; sent as Metadata/NPC/NPC with {npc.Model}");
-            // A guessed cell (the hubs' offsets around the arrival, 17-npcs.md) can land in a wall — The Rogue Harbour's
-            // thirteen did, all of them (live 2026-11-14) — and an NPC inside a wall cannot be reached or clicked. A room
-            // line and a hideout's decoration carry their real cells, so those are left alone (TownNpcCell).
             var at = furniture is null ? TownNpcCell(player.Layout, p) : (p.X, p.Y);
             if (at != (p.X, p.Y))
                 Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Name}: blocked cell ({p.X}, {p.Y}), placed at {at}");
             await SpawnNpc(player, npc, at.Item1, at.Item2, p.Rotation, placed.Supported ? null : PlainNpcType);
         }
-    }
-
-    // The nearest cell a player can stand on, searched ring by ring (the cell itself first). A placement that lands in
-    // a wall stays where it is when nothing walkable is within the radius: better the logged cell than a guess.
-    static (int X, int Y) NearestWalkable(Func<int, int, bool> walkable, int x, int y, int radius = 40)
-    {
-        if (walkable(x, y)) return (x, y);
-        for (int r = 1; r <= radius; r++)
-        {
-            (int X, int Y)? best = null;
-            int bestDistance = int.MaxValue;
-            for (int dy = -r; dy <= r; dy++)
-                for (int dx = -r; dx <= r; dx++)
-                {
-                    if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r) continue;
-                    if (!walkable(x + dx, y + dy)) continue;
-                    int distance = dx * dx + dy * dy;
-                    if (distance >= bestDistance) continue;
-                    bestDistance = distance;
-                    best = (x + dx, y + dy);
-                }
-            if (best is { } cell) return cell;
-        }
-        return (x, y);
     }
 
     // Keep the client's room placements, which can intentionally stand on an unwalkable platform.
@@ -266,6 +254,16 @@ public static partial class Game
                 await Send(player, InstanceNpcs.Talk(id), $"0x0084 npc 0x{id:x}: back to the options (0x85 after a talk)");
             return;
         }
+        if (player.NpcFinishFlag is { } pendingFinish)
+        {
+            player.NpcFinishFlag = null;
+            await SetQuestFlags(player, [pendingFinish]);
+        }
+        if (player.NpcFinishLeagueFlag is int pendingFinishLeague)
+        {
+            player.NpcFinishLeagueFlag = null;
+            if (!player.Character.LeagueQuestFlags.Contains(pendingFinishLeague)) await SetLeagueQuestFlags(player, [pendingFinishLeague]);
+        }
         player.TalkingTo = 0;
         player.InNpcTalk = false;
         player.NpcFinishFlag = null;
@@ -335,6 +333,11 @@ public static partial class Game
             var toSet = talk.LeagueFlagsSet.Where(f => f is > 1 and <= Quests.League.Count).ToList();
             if (talk.StartLeagueFlag is int slf && !toSet.Contains(slf)) toSet.Add(slf);
             if (toSet.Count > 0) await SetLeagueQuestFlags(player, toSet);
+        }
+        if (talk.RewardOffer is null && talk.Category != "QuestReward")
+        {
+            var heardQuest = talk.HeardFlags.Where(f => !string.IsNullOrEmpty(f) && f != "NEVER_SET" && !ClientHasQuestFlag(player, f)).ToList();
+            if (heardQuest.Count > 0) await SetQuestFlags(player, heardQuest);
         }
         await ApplyQuestConversationStart(player, id, npc, talk, applyRowRules: true);
         player.NpcFinishFlag = talk.FinishFlag;
