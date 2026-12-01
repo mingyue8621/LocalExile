@@ -316,7 +316,9 @@ public static partial class Game
                 $"0x0017 Voidstone slot {stone.Slot} from {m.Label}");
         }
         if (QuestsOf(player).AppearOnKill(area, variety.Id).Count > 0) await QuestNpcsAppear(player, variety, at);
-        if (QuestsOf(player).SecondForm(area, variety.Id) is { } next && Monsters.Find(next) is { Supported: true } form && form.Id == next)
+        string? next = area == BossForms.MaelstromArea && variety.Id == BossForms.MaelstromFirst
+            ? BossForms.MaelstromSecond : QuestsOf(player).SecondForm(area, variety.Id);
+        if (next is not null && Monsters.Find(next) is { Supported: true } form && form.Id == next)
         {
             // Every boss's later form appears where the first fell — on the connection that runs the instance's monsters,
             // or it stands where it appeared and never acts (SharedMonsters: an instance monster's AI runs on the runner).

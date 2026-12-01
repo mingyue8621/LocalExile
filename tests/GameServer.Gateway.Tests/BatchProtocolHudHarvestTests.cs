@@ -487,7 +487,7 @@ public sealed class BatchProtocolHudHarvestTests
             Assert.NotNull(harvest.ApplyHarvest(essenceRecipe.Hash, insanity, rng)?.Item);
 
             // ExchangeSet: Timeless Emblem 100x basetype cost scaling, Timeless Splinter stack scaling (25x), Tainted Oil/Catalyst refused,
-            // and RerollFossils refuses stacks > 10 (set minimum MaxStack) without destroying fossils.
+            // and RerollFossils requires a stack that fits every possible result.
             var timelessRecipe = RecipeById(harvest, "RerollTimelessSplinters");
             var karuiEmblem = ItemCatalog.Create(catalog.Find("Timeless Karui Emblem")!);
             var swappedEmblem = harvest.ApplyHarvest(timelessRecipe.Hash, karuiEmblem, rng);
@@ -507,13 +507,14 @@ public sealed class BatchProtocolHudHarvestTests
             Assert.Null(harvest.ApplyHarvest(RecipeById(harvest, "RerollCatalysts").Hash, ItemCatalog.Create(catalog.Find("Tainted Catalyst")!), rng));
             Assert.NotNull(harvest.ApplyHarvest(RecipeById(harvest, "RerollCatalysts").Hash, ItemCatalog.Create(catalog.Find("Turbulent Catalyst")!), rng)?.Item);
             var fossilRecipe = RecipeById(harvest, "RerollFossils");
-            // A set's cap is the smallest MaxStack among its items; this server ships 999 for currency, so the stack that
-            // is refused is one above the fossil's own cap instead of a fixed 20.
+            // A set's cap is the smallest MaxStack among its items, and the refusal names it; this server ships 999 for
+            // currency, so the stack that is refused is one above the fossil's own cap instead of upstream's fixed 20.
             int fossilCap = Math.Max(1, (int)catalog.Find("Dense Fossil")!.MaxStack);
             var denseOver = ItemCatalog.Create(catalog.Find("Dense Fossil")!)
                 with { StackSize = (ushort)Math.Min(ushort.MaxValue, fossilCap + 1) };
             Assert.Null(harvest.ApplyHarvest(fossilRecipe.Hash, denseOver, rng));
-            Assert.Contains(fossilCap.ToString(), harvest.RefusalHint(fossilRecipe.Hash, denseOver) ?? "");
+            Assert.Equal($"Split this stack to {fossilCap} or fewer before changing its type.",
+                harvest.RefusalHint(fossilRecipe.Hash, denseOver));
             var denseWithin = denseOver with { StackSize = (ushort)fossilCap };
             var swappedFossil = harvest.ApplyHarvest(fossilRecipe.Hash, denseWithin, rng);
             Assert.NotNull(swappedFossil?.Item);
@@ -533,6 +534,23 @@ public sealed class BatchProtocolHudHarvestTests
             var rareFlask = rolls.Roll(ItemCatalog.Create(catalog.Find("Small Life Flask")!) with { ItemLevel = 70 }, ItemRarity.Magic, rng) with { Rarity = ItemRarity.Rare };
             Assert.Null(harvest.ApplyHarvest(reforgeFire.Hash, rareFlask, rng));
             Assert.Null(harvest.ApplyHarvest(augmentFire.Hash, rareFlask, rng));
+
+            // Harvest ReforgeTag wipes unprotected metamods before restricting the new pool (consistent with 13-items.md).
+            var reforgeAttack = harvest.All.First(r => r.Operation == HarvestCrafting.Operation.ReforgeTag && r.Tag == "attack");
+            var cannotRollAttackMod = catalog.Mods.All.First(m => m.Stats.Any(s => s.Id == Stat.ItemGenerationCannotRollAttackAffixes));
+            var swordBase = catalog.Find("Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/OneHandSword1")!;
+            var rareSwordWithUnprotectedCannotRollAttack = ItemCatalog.Create(swordBase) with
+            {
+                ItemLevel = 84,
+                Rarity = ItemRarity.Rare,
+                Identified = true,
+                Mods = [cannotRollAttackMod.Roll(ModSection.Explicit, rng)],
+            };
+            var reforgedAttack = harvest.ApplyHarvest(reforgeAttack.Hash, rareSwordWithUnprotectedCannotRollAttack, rng);
+            Assert.NotNull(reforgedAttack?.Item);
+            Assert.Contains(reforgedAttack!.Item!.Mods, m => m.Section == ModSection.Explicit
+                && catalog.Mods.ByHash(m.Hash) is { } mod && mod.Tags.Contains("attack"));
+            Assert.DoesNotContain(reforgedAttack.Item.Mods, m => m.Hash == cannotRollAttackMod.Hash);
 
             // Divination card reroll & gamble (1/1 refused, destructive 0-card outcome distinguished from refusal).
             var humility = ItemCatalog.Create(catalog.Find("Humility")!) with { StackSize = 1 };

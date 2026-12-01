@@ -116,6 +116,15 @@ public static partial class Game
         public static SkillCatalog.MonsterProjectileInfo? Shot(SkillCatalog skills, int effect, bool rangedWeapon = false)
         {
             if (skills.MonsterProjectile(effect) is { } mortar) return mortar;
+
+            // Essence Drain variants use the projectile of their shared Siphon action.
+            if (SkillCatalog.ActionTypeId(effect) == "Siphon" && skills.SharedProjectile(effect) is { } siphon)
+                return new(siphon.Id, siphon.Speed, Lobbed: false, siphon.CollisionRadius)
+                {
+                    AnimationKey = "SpellProjectileChaos",
+                    FallbackAnimationKey = "SpellProjectile",
+                };
+
             return skills.EffectId(effect) switch
             {
                 "MavenProjectile" => Named("MavenProjectile", 2250),
