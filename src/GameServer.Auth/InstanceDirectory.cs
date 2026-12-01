@@ -186,8 +186,9 @@ sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accoun
     public (ushort Area, uint Ticket) AssignStart(LoginServerSession session, LoginLink link)
     {
         string character = session.CharacterName ?? "?";
-        // Explicitly selected homes take precedence; characters without a choice retain town progression.
-        ushort area = loginHideout?.Invoke(character) ?? WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns);
+        // Explicitly selected homes take precedence over town progression, but only for a character that has entered a
+        // town: one still on the Twilight Strand is never pulled into the account's hideout (see WorldAreaTowns.LoginArea).
+        ushort area = WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns, loginHideout?.Invoke(character));
         if (accounts is not null)
         {
             var canonical = accounts.FindCharacter(character);

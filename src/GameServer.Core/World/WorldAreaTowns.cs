@@ -24,7 +24,17 @@ public static class WorldAreaTowns
     /// <paramref name="towns"/> counts as none.
     /// </summary>
     public static ushort LoginArea(string? lastTown, IReadOnlyList<(string Id, ushort Hash16)> towns) =>
-        lastTown is not null && towns.FirstOrDefault(t => t.Id == lastTown) is { Id: not null } town ? town.Hash16 : StartingAreaHash;
+        LoginArea(lastTown, towns, null);
+
+    /// <summary>
+    /// The same, with the account's hideout home (<paramref name="hideout"/>, HASH16) taking the place of the last town
+    /// once the character has entered one. A character with no last town is still at the start of the campaign (The
+    /// Twilight Strand): the account-wide hideout must not pull a character that never left it out of the campaign, as
+    /// the real game only logs a character in at a hideout it has been given.
+    /// </summary>
+    public static ushort LoginArea(string? lastTown, IReadOnlyList<(string Id, ushort Hash16)> towns, ushort? hideout) =>
+        string.IsNullOrEmpty(lastTown) ? StartingAreaHash
+            : hideout ?? (towns.FirstOrDefault(t => t.Id == lastTown) is { Id: not null } town ? town.Hash16 : StartingAreaHash);
 
     /// <summary>The town rows of the WorldAreas table, in table order; <see cref="Default"/> without the table.</summary>
     public static IReadOnlyList<(string Id, ushort Hash16)> Load(ClientTable? worldAreas)

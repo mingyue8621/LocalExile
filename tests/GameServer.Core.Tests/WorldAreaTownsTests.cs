@@ -51,4 +51,18 @@ public class WorldAreaTownsTests
     {
         Assert.Equal([("1_1_town", LioneyesWatch)], WorldAreaTowns.Load(null));
     }
+
+    // The account's hideout home replaces the last town, but never the starting area of a character that has not entered
+    // one yet: a character still on the Twilight Strand stays there, as the real game puts nobody in a hideout they were
+    // never given.
+    [Fact]
+    public void A_hideout_home_is_only_honoured_for_a_character_that_entered_a_town()
+    {
+        IReadOnlyList<(string, ushort)> towns = [("1_1_town", LioneyesWatch)];
+        const ushort hideout = 0x9f31;
+        Assert.Equal(hideout, WorldAreaTowns.LoginArea("1_1_town", towns, hideout));
+        Assert.Equal(TwilightStrand, WorldAreaTowns.LoginArea(null, towns, hideout));
+        Assert.Equal(TwilightStrand, WorldAreaTowns.LoginArea("", towns, hideout));
+        Assert.Equal(LioneyesWatch, WorldAreaTowns.LoginArea("1_1_town", towns, null));
+    }
 }
