@@ -71,6 +71,7 @@
   已实机验证：1309 件物品，含传奇地图与未启用的酊剂。重复填充不会在已占用的格子上产生重复。
   七个旧目录名在客户端没有对应的收藏格，会报告为不可用；传奇夺宝契约不生成。
   历史遗留物品可能让原生收藏计数超过其当前赛季的分母。
+- **Stash deposit audio and guild peer sync.** Unopened stash tabs exclude newly deposited items from `0x00c0` and preloaded currency tabs bind `0x00c8` before `0x00bf` so `InventoryView::OnItemAdded` plays `BaseItemTypes.SoundEffect`, and guild stash item/tab updates broadcast to open guild peers ([31](../docs/protocol/31-presentation-audio-and-polish.md) §1).
 - Campaign towns in Acts 2–9 have personal and guild stashes at player-confirmed positions.
 - Delve stash correction: publishes the native 41 × 4 inventory bounds;
   all fossil/resonator slots retain the 5000 limit.

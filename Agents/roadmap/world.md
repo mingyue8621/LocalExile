@@ -19,6 +19,14 @@
 - **完成标准：** 每个副本一个 30 Hz 循环，驱动移动估算、AI 与战斗。
 
 ### 其余客户端报文布局
+### Client-unprovable retail polish trigger tables
+
+- **Known:** `scripts/re/polish_audit.py --fail-on-unclassified` classifies all 121 audio/VFX/animation/transition/dialogue tables in `data/client.db` against `Client/Game.exe` 3.29.3d.
+  Six tables (`SoundEffects` remaining unscripted rows via `0x01c9`, `ItemPickupEffect`, `ItemClassPickupEffect`, `MicrotransactionAfkEffects`, `PortalAudio`, `PortalAudioEvents`) have no static client trigger mapping ([31](../docs/protocol/31-presentation-audio-and-polish.md) §4).
+- **Start:** capture live retail S→C packets or audio/video traces for the six tables above and verify exact trigger conditions and cooldowns before wiring additional rows.
+- **Done when:** verified retail triggers are wired and moved from `CLIENT-UNPROVABLE / SERVER-ONLY-TRIGGER` to `SERVER-DRIVEN: IMPLEMENTED` in `scripts/re/polish_audit.py`.
+
+### Remaining client-message layouts
 
 - **已知：** 固定长度的 0x020a 与 0x0059 报文，用它们各自的主要客户端写入点保留了每一个部分前缀。
   既有的 0x0099 与聊天频道布局保持不变。

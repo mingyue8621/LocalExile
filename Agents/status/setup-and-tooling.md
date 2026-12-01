@@ -355,6 +355,9 @@ The Gateway suite checks that an idle summon tick allocates under 512 bytes afte
 PR 检查：扫描新增行里的隐藏文本，以及只有维护者能批准的改动文件（[docs](../docs/dev/pr-checks.md)）。
 Pull request checks: a scan of added lines for hidden text, the SQL rules and a from-scratch build of every database, and
 files only the maintainer approves ([docs](../docs/dev/pr-checks.md)).
+PR hygiene checks the template, status entries and test budget, and flags possible unused methods for review.
+The Gateway suite checks save round-trips and module cache fields. Separate checks cover docs, SQL and protected files.
+See the [PR checks](../docs/dev/pr-checks.md) and [review checklist](../docs/dev/review-checklist.md).
 
 用来弄明白协议的一切都在仓库里：`scripts/re/` 下的 Ghidra、Frida 与 Python 脚本，`Tools/` 下我们自己的工具，
 以及第三方工具的安装方法在 [GettingStarted](../GettingStarted.md)（"Third-party tools"）。
