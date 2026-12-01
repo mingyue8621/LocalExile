@@ -67,7 +67,7 @@ static partial class Game
         public double HealAt;
     }
 
-    static readonly ConditionalWeakTable<InstanceState, MalachaiFight> MalachaiFights = new();
+    static readonly RuleTable<InstanceState, MalachaiFight> MalachaiFights = new();
 
     static bool IsMalachaiForm(MonsterCatalog.Variety? variety) =>
         variety is { } v && v.Id is MalachaiFirst or MalachaiSecond;

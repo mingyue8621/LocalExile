@@ -150,7 +150,6 @@ public static partial class Game
     // the use's Interaction: the gate 0x141e941a0 lets an action in over the current one only with 0x400 or when the
     // current action can be cancelled. So the Move waits in the queue, and when the completion starts it (0x141e95f10),
     // 0x141e9b860 discards its path. The player stands. Only a new press (0x400) asks again.
-    static readonly ConditionalWeakTable<Player, StrongBox<bool>> UsePressConsumed = new();
 
     // A lockstep client's held channel is aimed anew. It has no 0x197: the button being down re-sends the skill (0x18e)
     // as the cursor moves, and 0x192 carries the newest target. Both come here. Only the aim is noted — the walk to it
