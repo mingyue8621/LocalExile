@@ -212,16 +212,16 @@ public sealed class CharacterPlaytimeTests : IDisposable
         try
         {
             await Game.PublishLevelChange(leveler, before: 1, level: 2);
-            Assert.Contains("Aria (Witch) is now level 2", levelerLines);
-            Assert.Contains("Aria (Witch) is now level 2", teammateLines);
+            Assert.Contains("Aria（女巫）升到了 2 级。", levelerLines);
+            Assert.Contains("Aria（女巫）升到了 2 级。", teammateLines);
             Assert.Empty(outsiderLines);
 
             // Any published level change announces the new level to the area.
             levelerLines.Clear();
             teammateLines.Clear();
             await Game.PublishLevelChange(leveler, before: 2, level: 1);
-            Assert.Contains("Aria (Witch) is now level 1", levelerLines);
-            Assert.Contains("Aria (Witch) is now level 1", teammateLines);
+            Assert.Contains("Aria（女巫）升到了 1 级。", levelerLines);
+            Assert.Contains("Aria（女巫）升到了 1 级。", teammateLines);
             Assert.Empty(outsiderLines);
         }
         finally

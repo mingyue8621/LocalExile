@@ -1797,8 +1797,10 @@ public static partial class Game
     internal static async Task BroadcastLevelChange(Player player, int level)
     {
         if (player.Instance is not { Presence: { } presence }) return;
-        // BackendErrors LevelUp (143): "{0} ({1}) is now level {2}". Each recipient gets its own bytes (in-place cipher).
-        string text = $"{CharacterName(player)} ({ClassDisplayName(player)}) is now level {level}";
+        // 升级播报是玩家直接读的聊天行，用中文：上游戏这边就是 BackendErrors LevelUp (143)「{0}（{1}）升到了 {2} 级」，
+        // 客户端不会自己翻，所以职业名也一起换成中文（ClassNameZh，未收录的英文名照旧）。
+        // Each recipient gets its own bytes (in-place cipher).
+        string text = $"{CharacterName(player)}（{ClassNameZh(ClassDisplayName(player))}）升到了 {level} 级。";
         var seen = new HashSet<Player>(ReferenceEqualityComparer.Instance);
         foreach (var recipient in InGame.Keys.Append(player))
         {
