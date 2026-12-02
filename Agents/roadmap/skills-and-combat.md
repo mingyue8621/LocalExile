@@ -542,6 +542,7 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
   The skill-bar indicator's buff association is implemented (0x1c1 bit3; live check pending, see Status).
   Support gems come with the gem system ("Gems" below); Life reservation has its own budget and recovery lifecycle.
 - **Known:** [11](../docs/protocol/11-skills.md) §13 has reservation, the implemented auras and the own-aura lifecycle.
+- **Known:** [11](../docs/protocol/11-skills.md) §13 covers reservation exemptions, aura effects and the own-aura lifecycle.
   Passive enemy auras other than the implemented ones (the Occultist's) need consumers for their stats first (§10e).
 - **Start:** the auras' 3D effects (BuffVisuals EPKs of the `IsSkillBuff` rows do not render, unlike Righteous Fire's);
   enemy aura executors, the other Vaal auras and unsupported conditional effects.
