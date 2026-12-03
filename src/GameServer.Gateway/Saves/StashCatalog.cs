@@ -41,8 +41,9 @@ public static class StashCatalog
         [LioneyesWatchAct6] = new(313, 417, 0.281924f),
         // The Menagerie (Menagerie_Hub): placed live with /stash_place 455 480 0 (2026-10-30).
         [MenagerieHub] = new(455, 480, 0),
-        // The Forbidden Sanctum (SanctumFoyer_Fellshrine): by the waypoint (126, 149), to be placed live with /stash_place.
-        [SanctumHub] = new(116, 160, 0),
+        // The Forbidden Sanctum (SanctumFoyer_Fellshrine): church_intro.arm's own Stash line (67 143 0 0.279523),
+        // placed with code 0 at origin (46, 46) -> (113, 189), beside the Relic Altar (128, 190) and entrance (90, 189).
+        [SanctumHub] = new(113, 189, 0.279523f),
         // Kingsmarch: kingsmarch.arm's own object line, at its room cell. The room is placed with code 0 at (138, 138)
         // (TownNpcs), so its line (420, 611) -1.5708 is the cell (558, 749) and the angle 2 * MathF.PI - 1.5708 = 4.71239,
         // by the tavern with the guild stash. No capture of ours enters Kingsmarch, so the room file is the only source.
@@ -69,7 +70,7 @@ public static class StashCatalog
     {
         DelveHub => new(344, 295, MathF.PI),
         MenagerieHub => new(440, 480, 0),
-        SanctumHub => new(106, 166, 0),
+        SanctumHub => new(105, 193, 0.279523f),
         // Kingsmarch: kingsmarch.arm's guild stash line (420, 641) -1.5708, the room cell (558, 779).
         Kingsmarch => new(558, 779, 2 * MathF.PI - 1.5708f),
         // The Rogue Harbour: hub_1.arm's guild stash line (174, 287, -1.56009), the cell (266, 379).
