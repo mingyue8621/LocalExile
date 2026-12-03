@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 
 public static partial class Game
@@ -71,7 +71,7 @@ public static partial class Game
     {
         var at = target.Value?.Walk.Position(now) ?? placed.At;
         records.World(placed.Id, InstanceProtocol.ActionStarted(placed.Id, placed.At.X, placed.At.Y,
-            at.X, at.Y, 0x4000, 0xffff, 0x0408));
+            at.X, at.Y, 0x4000, 0xffff, player.MonsterOrderFlags));
         if (placed.EffectDurationSeconds <= 0
             || target.Value is not { Rarity: not MonsterRarity.Unique, Invulnerable: false } monster
             || monster.Effects[Stat.CannotBeConvertedOrDominated] > 0) return;

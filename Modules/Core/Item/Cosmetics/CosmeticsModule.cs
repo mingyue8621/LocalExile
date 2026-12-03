@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+﻿using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
@@ -766,7 +766,7 @@ public static class CosmeticsFeature
             return InstanceProtocol.Teleport(id, to.X, to.Y);
         }
         global::Game.SetStats(player, id, [(Stat.MovementVelocityPlusPct, percent)]);
-        return [.. InstanceProtocol.ActionStarted(id, from.X, from.Y, to.X, to.Y, 0x2909, 0xffff, 0x0408)];
+        return [.. InstanceProtocol.ActionStarted(id, from.X, from.Y, to.X, to.Y, 0x2909, 0xffff, player.MonsterOrderFlags)];
     }
 
     static int ApplyPetSpeed(Player player, uint id, SpawnedPet pet, double now)

@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using static Game;
 using static Program;
 
@@ -16,7 +16,7 @@ static partial class Sirus
             monster.Walk.Order(to.X, to.Y, now);
             await State(c, actor, ("weary", 1), ("run", 1));
             await All(actor, InstanceProtocol.ActionStarted(actor, from.X, from.Y, to.X, to.Y, 0x2909,
-                c.NextActionSequence(), 0x0408), true);
+                c.NextActionSequence(), c.MonsterOrderFlags), true);
         }
         static readonly (double At, ushort Line, ushort Speaker)[] IntroLines =
         [

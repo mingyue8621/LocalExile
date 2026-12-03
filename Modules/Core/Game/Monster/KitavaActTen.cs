@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
 using static Program;
@@ -189,7 +189,7 @@ static partial class KitavaActTen
         {
             if (c.Area.Monsters.TryGetValue(actor, out var m)) { m.ActionGeneration++; m.SwingGeneration = null; m.BusyUntil = now + seconds; }
             var from = actor == id ? (anchor.X, anchor.Y) : actor == sinId ? sinAt : innocenceAt;
-            await All(actor, [InstanceProtocol.ActionStarted(actor, from.Item1, from.Item2, anchor.X, anchor.Y, action, c.NextActionSequence(), 0x0408, targetObjectId: target), InstanceProtocol.ActionEnded(actor)], true);
+            await All(actor, [InstanceProtocol.ActionStarted(actor, from.Item1, from.Item2, anchor.X, anchor.Y, action, c.NextActionSequence(), c.MonsterOrderFlags, targetObjectId: target), InstanceProtocol.ActionEnded(actor)], true);
         }
         async Task Bar(bool shown)
         {
@@ -286,7 +286,7 @@ static partial class KitavaActTen
                 heart.EntranceGrace = false; stage = 4; nextWave = now; guardAt = now; guardStep = 0;
                 SyncInvulnerability(c);
                 while (c.Instance.HasState(Flag($"Guard-{Round}-{guardStep}"))) guardStep++;
-                await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 16641, c.NextActionSequence(), 0x0408), InstanceProtocol.ActionEnded(heartId)]);
+                await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 16641, c.NextActionSequence(), c.MonsterOrderFlags), InstanceProtocol.ActionEnded(heartId)]);
                 Console.WriteLine($"[Kitava A10] heart interval {Round + 1}");
             }
             if (stage == 4)

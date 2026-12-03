@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
 using static Program;
@@ -351,7 +351,7 @@ public static class Arakaali
                     CampaignBossHelpers.SetInvulnerable(c, id, boss, true);
                     bool sent = await SendMonsterAction(c, id, boss, boss.ActionGeneration, () =>
                         InstanceProtocol.ActionStarted(id, pos.X, pos.Y, corner.X, corner.Y,
-                            Skill(HideEffect), c.NextActionSequence(), 0x0408, targetObjectId: corner.MarkerId),
+                            Skill(HideEffect), c.NextActionSequence(), c.MonsterOrderFlags, targetObjectId: corner.MarkerId),
                         "[Arakaali] ArakaaliHide");
                     if (!sent)
                     {
@@ -485,7 +485,7 @@ public static class Arakaali
             boss.SwingGeneration = null;
             boss.BusyUntil = now + Math.Max(0.7, atk.Seconds) + 0.15;
             bool sent = await SendMonsterAction(c, id, boss, generation, () =>
-                InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), 0x0408),
+                InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), c.MonsterOrderFlags),
                 $"[Arakaali] {Game.SkillsFor(c).EffectId(effect)}");
             return sent ? generation : null;
         }

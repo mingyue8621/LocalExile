@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
@@ -124,7 +124,7 @@ static partial class Sirus
             var m = c.Area.Monsters[actor]; var from = m.Walk.Position(now);
             var attack = Attack(c, m.Variety!, m.Level, effect);
             m.ActionGeneration++; m.SwingGeneration = null; m.BusyUntil = now + attack.Seconds;
-            await All(actor, [InstanceProtocol.ActionStarted(actor, from.X, from.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), 0x0408),
+            await All(actor, [InstanceProtocol.ActionStarted(actor, from.X, from.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), c.MonsterOrderFlags),
                 InstanceProtocol.ActionEnded(actor)], true);
         }
         async Task Beam(Player c, Hit hit, (int X, int Y) aim, double now)

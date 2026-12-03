@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core.Projectiles;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
@@ -465,7 +465,7 @@ public static class DoedreSewers
             int generation = ++boss.ActionGeneration; boss.SwingGeneration = null; boss.BusyUntil = now + attack.Seconds + .2; boss.Walk.Order(pos.X, pos.Y, now);
             uint? targetObject = effect is Drain or Emerge && cauldronId != 0 ? cauldronId : null;
             await SendMonsterAction(c, id, boss, generation, () =>
-                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), 0x0408, targetObjectId: targetObject), .. InstanceProtocol.ActionEnded(id)],
+                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), c.MonsterOrderFlags, targetObjectId: targetObject), .. InstanceProtocol.ActionEnded(id)],
                 $"[Doedre] {Game.SkillsFor(c).EffectId(effect)}");
             if (effect is Drain or Emerge) return;
             if (effect == Melee) contacts.Add(new(now + attack.Seconds * .4, generation, effect, pos, aim, 9));

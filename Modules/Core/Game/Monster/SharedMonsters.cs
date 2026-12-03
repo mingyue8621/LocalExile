@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 
 // The area's monsters are its own (InstanceWorld): every connection in it reads and hits the same objects on the area's
 // clock, and every client is written the same records about them (AreaDelta). The area steps them once a frame (AI,
@@ -394,7 +394,7 @@ public static partial class Game
         SettleBleeding(m, now);
         var to = m.Walk.Destination;
         if (!dormant && to != at)
-            area.Delta.Add(id, InstanceProtocol.ActionStarted(id, at.X, at.Y, to.X, to.Y, 0x2909, 0xffff, 0x0408), null, only: only);
+            area.Delta.Add(id, InstanceProtocol.ActionStarted(id, at.X, at.Y, to.X, to.Y, 0x2909, 0xffff, player.MonsterOrderFlags), null, only: only);
     }
 
     /// <summary>A monster hidden from the world (SpawnedMonster.WorldHidden) leaves every client, and comes back to all of

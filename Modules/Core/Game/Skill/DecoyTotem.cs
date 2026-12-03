@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+﻿using System.Net.Sockets;
 using GameServer.Core.Diagnostics;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
@@ -33,7 +33,7 @@ public static partial class Game
             || TotemCastSeconds(player, totem.SkillId) is not double seconds) return;
         totem.TauntAt = now + seconds;
         bytes.World(totem.Id, InstanceProtocol.ActionStarted(totem.Id, totem.At.X, totem.At.Y, totem.At.X, totem.At.Y,
-            totem.GrantedId, ++totem.Sequence, 0x0408));
+            totem.GrantedId, ++totem.Sequence, player.MonsterOrderFlags));
     }
 
     public static void ApplyDecoyTauntLocked(Player player, TotemState.Totem totem, double now) =>

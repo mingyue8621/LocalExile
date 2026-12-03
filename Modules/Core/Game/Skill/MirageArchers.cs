@@ -1,4 +1,4 @@
-using GameServer.Core.Projectiles;
+﻿using GameServer.Core.Projectiles;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 
@@ -163,7 +163,7 @@ public static partial class Game
                                 if (this.Player.Area.Monsters.TryGetValue(current.Actor, out var actor)) actor.Walk.Teleport(from.X, from.Y, now);
                                 WorldRecords(current.Actor, () => ReferenceEquals(archer, current)
                                     ? [InstanceProtocol.ActionStarted(current.Actor, from.X, from.Y, aim.X, aim.Y,
-                                        current.Skill, 0xffff, 0x0408), InstanceProtocol.ActionEnded(current.Actor)] : null);
+                                        current.Skill, 0xffff, this.Player.MonsterOrderFlags), InstanceProtocol.ActionEnded(current.Actor)] : null);
                             }
                             var crit = CaptureSkillCriticalRoll(this.Player, current.Skill);
                             if (ArrowRain(SkillsFor(this.Player).EffectId(gem.Effect)))

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
@@ -209,7 +209,7 @@ static class KitavaActFive
         async Task Basic(Player c, ushort skill, double now, double seconds, uint? target = null)
         {
             body.ActionGeneration++; body.SwingGeneration = null; body.BusyUntil = now + seconds;
-            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, signAt.X, signAt.Y, skill, c.NextActionSequence(), 0x0408, targetObjectId: target), InstanceProtocol.ActionEnded(id)], true);
+            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, signAt.X, signAt.Y, skill, c.NextActionSequence(), c.MonsterOrderFlags, targetObjectId: target), InstanceProtocol.ActionEnded(id)], true);
         }
         async Task Bar(bool shown)
         {
@@ -300,7 +300,7 @@ static class KitavaActFive
                 }
                 heart.EntranceGrace = false; heart.LifePhases ??= Phases(heart.Variety!);
                 stage = 5; nextAdds = now;
-                await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 16641, c.NextActionSequence(), 0x0408), InstanceProtocol.ActionEnded(heartId)]);
+                await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 16641, c.NextActionSequence(), c.MonsterOrderFlags), InstanceProtocol.ActionEnded(heartId)]);
                 await SpawnWave(c, now);
                 Console.WriteLine($"[Kitava A5] heart exposed, interval {body.LifePhases!.Completed + 1}"); return;
             }
@@ -309,7 +309,7 @@ static class KitavaActFive
                 if (heart!.LifePhases!.Begin(heart.Life, heart.MaxLife))
                 {
                     heart.EntranceGrace = true; hits.Clear(); await RetireAdds(c);
-                    await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 9115, c.NextActionSequence(), 0x0408), InstanceProtocol.ActionEnded(heartId)]);
+                    await All(heartId, [InstanceProtocol.ActionStarted(heartId, heartAt.X, heartAt.Y, heartAt.X, heartAt.Y, 9115, c.NextActionSequence(), c.MonsterOrderFlags), InstanceProtocol.ActionEnded(heartId)]);
                     stage = 6; deadline = now + 6; await Basic(c, 5831, now, 6); return;
                 }
                 if (now >= nextAdds) await SpawnWave(c, now);
@@ -426,7 +426,7 @@ static class KitavaActFive
             var aim = c.Walk.Position(now); var attack = Attack(c, body.Variety!, body.Level, effect); int generation;
             struckPlayers.Clear(); struckMinions.Clear();
             generation = ++body.ActionGeneration; body.SwingGeneration = null; body.BusyUntil = ready = now + attack.Seconds + .3;
-            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), 0x0408), InstanceProtocol.ActionEnded(id)], true);
+            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), c.MonsterOrderFlags), InstanceProtocol.ActionEnded(id)], true);
             double contact = now + attack.Seconds * (effect is 6590 or 6594 ? .5 : effect is 6636 or 6638 ? .62 : .41);
             if (effect is 6619 or 6622)
             {

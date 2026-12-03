@@ -24,7 +24,8 @@ public class PetRoomTests
 
         var sameRoom = new SpawnedPet(player.NewWalk(50, 10, 10), 1);
         var walk = CosmeticsFeature.PetMove(player, 124, sameRoom, to, 1, following);
-        Assert.Equal(InstanceProtocol.ActionStarted(124, 50, 10, 65, 10, 0x2909, 0xffff, 0x0408), walk);
+        // The order carries the connection's own monster flags: 0 for the lockstep client this test's player is.
+        Assert.Equal(InstanceProtocol.ActionStarted(124, 50, 10, 65, 10, 0x2909, 0xffff, player.MonsterOrderFlags), walk);
         Assert.Equal(to, sameRoom.Walk.Destination);
     }
 

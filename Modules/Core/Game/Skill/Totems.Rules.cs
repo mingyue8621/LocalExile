@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Text.Json;
 using GameServer.Core.Protocol.Instance;
@@ -1077,7 +1077,7 @@ public static partial class Game
         ApplyOwnedLeechLocked(player, leech, life ? devour.Life : 0, mana ? devour.Mana : 0, ProjectileWorldTime(player));
         if (totem.GrantedId != 0)
             bytes.Presentation(totem.Id, InstanceProtocol.ActionStarted(totem.Id, totem.At.X, totem.At.Y, at.X, at.Y,
-                totem.GrantedId, ++totem.Sequence, 0x0408));
+                totem.GrantedId, ++totem.Sequence, player.MonsterOrderFlags));
         if (!corpse.CreatedAsCorpse) bytes.Remove(corpseId);
         devour.NextUse = now + (TotemCastSeconds(player, totem.SkillId) ?? 1);
         Console.WriteLine($"[gateway] totem 0x{totem.Id:x} devours corpse 0x{corpseId:x} at ({at.X}, {at.Y}): "

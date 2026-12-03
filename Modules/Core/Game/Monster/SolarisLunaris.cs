@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
 using static Program;
@@ -218,7 +218,7 @@ public static class SolarisLunaris
                 var dest = CampaignBossHelpers.RingSpot(c, pos, offsetAngle, hop);
                 body.Walk.Teleport(dest.X, dest.Y, now);
                 await SendMonsterAction(c, id, body, generation, () =>
-                    [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, dest.X, dest.Y, skillId, c.NextActionSequence(), 0x0408),
+                    [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, dest.X, dest.Y, skillId, c.NextActionSequence(), c.MonsterOrderFlags),
                      .. InstanceProtocol.Teleport(id, dest.X, dest.Y)],
                     $"[Sisters] {body.Variety?.Name} evade {effect}");
                 if (effect == SolarisBackflipEffect)
@@ -231,7 +231,7 @@ public static class SolarisLunaris
             {
                 body.Walk.Order(pos.X, pos.Y, now);
                 await SendMonsterAction(c, id, body, generation, () =>
-                    InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, skillId, c.NextActionSequence(), 0x0408),
+                    InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, skillId, c.NextActionSequence(), c.MonsterOrderFlags),
                     "[Sisters] Solaris sky beam");
                 await CampaignBossHelpers.SpawnTimedEffect(c, effects, aim, Art + "Solaris_e/solarbeam_impact.ao", now + duration + 0.6);
                 await CampaignBossHelpers.SpawnTimedEffect(c, effects, aim, Art + "Solaris_e/solarbeam_groundfire_01.ao", now + duration + 3.0);
@@ -242,7 +242,7 @@ public static class SolarisLunaris
                 var dest = CampaignBossHelpers.WalkableNear(c, aim);
                 body.Walk.Order(dest.X, dest.Y, now);
                 await SendMonsterAction(c, id, body, generation, () =>
-                    InstanceProtocol.ActionStarted(id, pos.X, pos.Y, dest.X, dest.Y, skillId, c.NextActionSequence(), 0x0408),
+                    InstanceProtocol.ActionStarted(id, pos.X, pos.Y, dest.X, dest.Y, skillId, c.NextActionSequence(), c.MonsterOrderFlags),
                     "[Sisters] Lunaris cyclone");
                 await CampaignBossHelpers.SpawnTimedEffect(c, effects, dest, Art + "Lunaris_e/lunaris_cyclone_new.ao", now + duration);
                 var mid = ((pos.X + dest.X) / 2, (pos.Y + dest.Y) / 2);

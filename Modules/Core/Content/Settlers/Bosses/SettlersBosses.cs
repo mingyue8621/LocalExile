@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
@@ -619,7 +619,7 @@ public static class SettlersBosses
         boss.BusyUntil = Math.Max(boss.BusyUntil, now + Math.Max(0.35, busySeconds));
         ushort slot = SkillSlot(effects, effect);
         return await SendMonsterAction(runner, bossId, boss, generation,
-            () => [.. InstanceProtocol.ActionStarted(bossId, pos.X, pos.Y, aim.X, aim.Y, slot, runner.NextActionSequence(), 0x0408,
+            () => [.. InstanceProtocol.ActionStarted(bossId, pos.X, pos.Y, aim.X, aim.Y, slot, runner.NextActionSequence(), runner.MonsterOrderFlags,
                        targetObjectId: targetObjectId),
                    .. InstanceProtocol.ActionEnded(bossId)],
             null);

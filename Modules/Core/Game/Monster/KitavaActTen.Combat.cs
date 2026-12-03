@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
@@ -124,7 +124,7 @@ static partial class KitavaActTen
             int generation;
             generation = ++body.ActionGeneration; body.SwingGeneration = null; body.BusyUntil = ready = now + attack.Seconds + .2;
             int cast = ++group;
-            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), 0x0408), InstanceProtocol.ActionEnded(id)], true);
+            await All(id, [InstanceProtocol.ActionStarted(id, anchor.X, anchor.Y, aim.X, aim.Y, attack.SkillId, c.NextActionSequence(), c.MonsterOrderFlags), InstanceProtocol.ActionEnded(id)], true);
             Console.WriteLine($"[Kitava A10] interval {Round + 1}, {Game.SkillsFor(c).EffectId(effect)}"
                 + $", skill 0x{attack.SkillId:x4} {attack.Seconds:0.###} s, anchor ({anchor.X}, {anchor.Y}) aim ({aim.X}, {aim.Y}),"
                 + $" players {Present.Count(p => Awake(p))}, asleep {body.Asleep}, view {(MonsterShown(c, id) ? "yes" : "no")}");

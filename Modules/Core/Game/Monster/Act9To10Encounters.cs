@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using GameServer.Modding;
 using static CampaignBossHelpers;
@@ -206,7 +206,7 @@ public static class Act9To10Encounters
         boss.BusyUntil = now + Math.Max(0.6, atk.Seconds) + extraRecovery;
         ushort slot = SkillSlot(effects, effect);
         bool sent = await SendMonsterAction(runner, bossId, boss, generation,
-            () => [.. InstanceProtocol.ActionStarted(bossId, pos.X, pos.Y, aim.X, aim.Y, slot, runner.NextActionSequence(), 0x0408,
+            () => [.. InstanceProtocol.ActionStarted(bossId, pos.X, pos.Y, aim.X, aim.Y, slot, runner.NextActionSequence(), runner.MonsterOrderFlags,
                        targetObjectId: targetObjectId),
                    .. InstanceProtocol.ActionEnded(bossId)],
             $"[{tag}] {SkillsFor(runner).EffectId(effect)}");

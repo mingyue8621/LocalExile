@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using GameServer.Modding;
 using static CampaignBossHelpers;
@@ -247,7 +247,7 @@ internal static class Act6To8Driver
         {
             var here = boss.Walk.Position(AreaTime(runner));
             boss.Walk.Order(dest.X, dest.Y, AreaTime(runner));
-            return InstanceProtocol.ActionStarted(id, here.X, here.Y, dest.X, dest.Y, MoveSkillId, runner.NextActionSequence(), 0x0408);
+            return InstanceProtocol.ActionStarted(id, here.X, here.Y, dest.X, dest.Y, MoveSkillId, runner.NextActionSequence(), runner.MonsterOrderFlags);
         }, null);
     }
 
@@ -266,7 +266,7 @@ internal static class Act6To8Driver
         {
             var here = boss.Walk.Position(AreaTime(runner));
             seq = runner.NextActionSequence();
-            return InstanceProtocol.ActionStarted(id, here.X, here.Y, target.X, target.Y, skillId, seq, 0x0408,
+            return InstanceProtocol.ActionStarted(id, here.X, here.Y, target.X, target.Y, skillId, seq, runner.MonsterOrderFlags,
                 targetObjectId: targetObjectId);
         }, log);
         if (sent && SkillsFor(runner).IsChannelled(effect))

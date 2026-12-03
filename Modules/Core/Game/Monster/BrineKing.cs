@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
@@ -416,7 +416,7 @@ public static class BrineKing
             bool sent = await SendMonsterAction(player, id, boss, generation, () =>
             {
                 var p = boss.Walk.Position(AreaTime(player));
-                return InstanceProtocol.ActionStarted(id, p.X, p.Y, target.X, target.Y, Skill(effect), player.NextActionSequence(), 0x0408);
+                return InstanceProtocol.ActionStarted(id, p.X, p.Y, target.X, target.Y, Skill(effect), player.NextActionSequence(), player.MonsterOrderFlags);
             }, $"[Brine King] skill {effect}, phase {Phases.Completed}");
             // Said out loud: a swing the client never saw is the difference between "the boss does nothing" and a boss
             // that damages without a single animation, and only the log tells the two apart.
@@ -431,7 +431,7 @@ public static class BrineKing
             {
                 var here = boss.Walk.Position(AreaTime(player));
                 boss.Walk.Order(target.X, target.Y, AreaTime(player));
-                return InstanceProtocol.ActionStarted(id, here.X, here.Y, target.X, target.Y, 0x2909, player.NextActionSequence(), 0x0408);
+                return InstanceProtocol.ActionStarted(id, here.X, here.Y, target.X, target.Y, 0x2909, player.NextActionSequence(), player.MonsterOrderFlags);
             }, "[Brine King] move");
         }
 

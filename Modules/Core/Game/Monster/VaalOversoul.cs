@@ -235,7 +235,7 @@ public static class VaalOversoul
             int generation;
             generation = ++boss.ActionGeneration; boss.SwingGeneration = null; boss.BusyUntil = now + seconds;
             await SendMonsterAction(c, id, boss, generation, () =>
-            { var p = boss.Walk.Position(AreaTime(c)); return [.. InstanceProtocol.ActionStarted(id, p.X, p.Y, p.X, p.Y, skill, c.NextActionSequence(), 0x0408), .. InstanceProtocol.ActionEnded(id)]; },
+            { var p = boss.Walk.Position(AreaTime(c)); return [.. InstanceProtocol.ActionStarted(id, p.X, p.Y, p.X, p.Y, skill, c.NextActionSequence(), c.MonsterOrderFlags), .. InstanceProtocol.ActionEnded(id)]; },
                 $"[Vaal Oversoul] basic 0x{skill:x4}, stance {stance}");
         }
         async Task Cast(Player c, int effect, double now, (int X, int Y)? overrideAim = null)
@@ -245,7 +245,7 @@ public static class VaalOversoul
             int generation;
             generation = ++boss.ActionGeneration; boss.BusyUntil = now + attack.Seconds + .2; boss.SwingGeneration = null;
             await SendMonsterAction(c, id, boss, generation, () =>
-                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), 0x0408), .. InstanceProtocol.ActionEnded(id)],
+                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, aim.X, aim.Y, Skill(effect), c.NextActionSequence(), c.MonsterOrderFlags), .. InstanceProtocol.ActionEnded(id)],
                 $"[Vaal Oversoul] {Game.SkillsFor(c).EffectId(effect)}, stance {stance}");
             if (effect != Travel) await All(ModelScale(), true);
             if (effect == Laser)

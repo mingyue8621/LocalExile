@@ -1,4 +1,4 @@
-using GameServer.Core.Protocol.Instance;
+﻿using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Game;
 using static Program;
@@ -143,7 +143,7 @@ public static class Yugul
             nextLeap = now + 7.5;
             boss.Walk.Teleport(behind.X, behind.Y, now);
             await SendMonsterAction(c, id, boss, gen, () =>
-                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, behind.X, behind.Y, LeapBehindSkill, c.NextActionSequence(), 0x0408),
+                [.. InstanceProtocol.ActionStarted(id, pos.X, pos.Y, behind.X, behind.Y, LeapBehindSkill, c.NextActionSequence(), c.MonsterOrderFlags),
                  .. InstanceProtocol.Teleport(id, behind.X, behind.Y)],
                 "[Yugul] MonsterLeapSlamBehindEnemy[807]");
             await CampaignBossHelpers.SpawnTimedEffect(c, effects, behind, LeapImpactArt, now + duration + 0.5);

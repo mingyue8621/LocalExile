@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using GameServer.Core.Protocol.Instance;
 using static Game;
 using static Program;
@@ -108,7 +108,7 @@ static partial class Sirus
             if (!c.Area.Monsters.TryGetValue(actor, out var m) || Game.SkillsFor(c).ActionSkillId(action) is not { } skill) return;
             var from = m.Walk.Position(now);
             m.ActionGeneration++; m.SwingGeneration = null; m.BusyUntil = now + duration;
-            await All(actor, [InstanceProtocol.ActionStarted(actor, from.X, from.Y, from.X, from.Y, skill, c.NextActionSequence(), 0x0408),
+            await All(actor, [InstanceProtocol.ActionStarted(actor, from.X, from.Y, from.X, from.Y, skill, c.NextActionSequence(), c.MonsterOrderFlags),
                 InstanceProtocol.ActionEnded(actor)], true);
         }
         async Task Teleport(Player c, uint actor, (int X, int Y) at, double now)
