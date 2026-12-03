@@ -18,6 +18,7 @@ public static class AreaTransitionCatalog
         AreaActs = LoadAreaActs();
         ClientStrings = LoadClientStrings();
         ObjectTypes = LoadObjectTypes();
+        VaalAreas = LoadVaalAreas();
     }
 
     const string Folder = "data/walkability";
@@ -389,6 +390,23 @@ public static class AreaTransitionCatalog
                     });
                     notes.Add($"{what} → {to.Id} (entrance{e.Number}{(e.Enabled ? "" : openDisabled ? "disabled, shown once Izaro's trial is won" : "disabled, gated by a quest")}, {e.Why})");
                     break;
+                // A Vaal side area's way in: kind 2 (SideArea). Its graph node "sideareaN" only says which of the parent
+                // area's WorldAreas VaalArea rows this arch leads to (The Coast's three); the area rolls whether the
+                // arch stands at all, which is why a room without "accessible" was never kept (0x142038b70).
+                case ExitKind.SideArea when !e.Enabled:
+                    notes.Add($"{what}: sidearea{e.Number} ({e.Why}), the area kept no Vaal side area, not created");
+                    break;
+                case ExitKind.SideArea:
+                    if (VaalSideArea(areaId, e.Number) is not { } vaal)
+                    {
+                        notes.Add($"{what}: sidearea{e.Number} ({e.Why}), but {areaId} lists no Vaal side area for it, not created");
+                        break;
+                    }
+                    var sideType = Resolve(o.Type, what, notes, out var sideSm);
+                    placed.Add(new AreaTransitionObject(o.X, o.Y, vaal.Hash16, o.Model, Rotation: o.Rotation, Height: height,
+                        Type: sideType) { Kind = 2, SourceType = o.Type, StateMachine = sideSm });
+                    notes.Add($"{what}: sidearea{e.Number} → {vaal.Id} (Vaal side area, {e.Why})");
+                    break;
                 case ExitKind.Teleport when e.Target is { } target:
                     // A Teleport (type 1) labelled with its ClientStrings key; "%areaname%" (or no key) shows the area's name.
                     // A map-side gate into an ExtraTerrainFeatures sub-area names that sub-area's world area (the Sacred
@@ -422,6 +440,59 @@ public static class AreaTransitionCatalog
     static ushort? SubAreaHash(int row) => row < 0 ? null
         : ClientTables.TableOrEmpty("WorldAreas").FirstOrDefault(r => r.Index == row) is { } area && area.Int("HASH16") is var h and > 0
             ? (ushort)h : null;
+
+    /// <summary>The Vaal side area a parent area's side area slot leads to: its WorldAreas <c>VaalArea</c> list (rows of
+    /// <c>IsVaalArea</c> areas, in the game's order), slot N (the graph's "sideareaN", numbered from 1) taking the N-th.
+    /// The lists are per parent area and already say which side areas it may roll (The Coast [Concealed Cavity, Strange
+    /// Sinkhole, Remote Gulch]; a map's, e.g. Beach's [Sunken Shingle]), so no roll is needed here. Null when the area
+    /// lists none or the slot is past the list's end.</summary>
+    public static (string Id, ushort Hash16)? VaalSideArea(string areaId, int number)
+    {
+        if (VaalAreas?.GetValueOrDefault(areaId) is not { Count: > 0 } candidates) return null;
+        int index = number - 1;
+        return index >= 0 && index < candidates.Count ? candidates[index] : null;
+    }
+
+    /// <summary>Whether <paramref name="areaId"/> is a Vaal side area (WorldAreas <c>IsVaalArea</c>): its room
+    /// (<c>vaal_side_area.arm</c>) places the return portal.</summary>
+    public static bool IsVaalArea(string areaId) => VaalAreaIds?.Contains(areaId) == true;
+
+    static Dictionary<string, List<(string Id, ushort Hash16)>>? VaalAreas = default!;
+
+    static HashSet<string>? VaalAreaIds = default!;
+
+    static Dictionary<string, List<(string Id, ushort Hash16)>> LoadVaalAreas()
+    {
+        var map = new Dictionary<string, List<(string Id, ushort Hash16)>>(StringComparer.Ordinal);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (!ClientTables.Has("WorldAreas")) { VaalAreaIds = ids; return map; }
+        try
+        {
+            var rows = ClientTables.Table("WorldAreas").ToList();
+            var byIndex = new Dictionary<int, (string Id, ushort Hash16)>();
+            foreach (var r in rows)
+                if (r.Text("Id") is { } id)
+                {
+                    if (r.Bool("IsVaalArea")) ids.Add(id);
+                    if (r.Int("HASH16") is var h and > 0) byIndex[r.Index] = (id, (ushort)h);
+                }
+            foreach (var r in rows)
+            {
+                if (r.Text("Id") is not { } id) continue;
+                var list = new List<(string Id, ushort Hash16)>();
+                foreach (int key in r.Ints("VaalArea"))
+                    if (byIndex.TryGetValue(key, out var candidate)) list.Add(candidate);
+                if (list.Count > 0) map[id] = list;
+            }
+            Console.WriteLine($"[gateway] Vaal side areas: {ids.Count} areas, {map.Count} parent areas list them");
+        }
+        catch (Exception ex) when (ex is InvalidCastException or InvalidOperationException or KeyNotFoundException)
+        {
+            Console.WriteLine($"[gateway] WorldAreas VaalArea: {ex.Message}");
+        }
+        VaalAreaIds = ids;
+        return map;
+    }
 
     /// <summary>The ClientStrings HASH32 of a gate's label key (the ClientStrings client table), null for "%areaname%",
     /// an unknown key or without the table.</summary>

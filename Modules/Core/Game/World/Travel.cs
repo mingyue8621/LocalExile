@@ -221,6 +221,9 @@ public static partial class Game
         var transfer = LabyrinthDay.Transfer(CharacterName(player), player.Layout.Id, player.Seed, transition.SourceType, dest,
             AreaTransitionCatalog.IdOf(dest), transition.Entrance, player.LabyrinthEntry);
         if (labyrinthEntry && transfer is null) return;
+        // A Vaal side area's arch (kind 2) and its ways back (kind 3): its own instance, at the level of the area that
+        // was entered, and a return to that very instance (VaalSideAreas).
+        transfer ??= await VaalTransfer(player, transition);
         transfer ??= new PendingTransfer(dest, 0, false)
         { ArrivalEntrance = AreaTransitionCatalog.PairedEntrance(player.Layout.Hash, dest, transition.Entrance) };
         await ChangeArea(player, transfer, use.ToString());

@@ -16,6 +16,11 @@ public static class CampaignChests
     const string ChemistGrainGateType = "Metadata/Chests/StrongBoxes/ChemistGrainGate";
     const string GrainGateChemistStrongboxType = "Metadata/Chests/GrainGate/GrainGateChemistStrongbox";
     const string ProminadeGardenChestType = "Metadata/Chests/QuestChests/ProminadeGardenChest";
+    /// <summary>The Vaal Vessel a Vaal side area's boss room places (<c>side_boss_1.arm</c>, <c>boss_shore.arm</c>): the
+    /// corrupted area's reward chest. Not an ordinary chest row (a nested path, and "SideArea" is on the banned list),
+    /// and <see cref="QuestObject.CanSerialize"/> takes its type: the client reads 8 of its components, so its trailing
+    /// Render and Targetable carry no data.</summary>
+    const string VaalVesselType = "Metadata/Chests/SideArea/SideAreaChest";
     enum ChestTier { Breakable, Standard, Rich }
 
     static readonly HashSet<string> SpecialStaticChests = new(StringComparer.OrdinalIgnoreCase)
@@ -23,6 +28,7 @@ public static class CampaignChests
         ChemistGrainGateType,
         GrainGateChemistStrongboxType,
         ProminadeGardenChestType,
+        VaalVesselType,
     };
 
     sealed record ChestDef(string Id, string Name, string Model, IReadOnlyList<string> Components, int States,
@@ -268,9 +274,12 @@ public static class CampaignChests
 
     static async Task EnsureAndPresent(Player player)
     {
+        // A Vaal side area is not a campaign combat zone (no scattered campaign containers there), but its boss room
+        // authors the Vaal Vessel: only the room-authored chests are created in one.
+        bool vaal = AreaTransitionCatalog.IsVaalArea(player.Layout.Id);
         if (player.Instance is null || IsNonCombatHub(player)
             || player.Layout.Walkable is null
-            || !IsCampaignCombatArea(player.Layout.Id)
+            || (!vaal && !IsCampaignCombatArea(player.Layout.Id))
             || MapDevices.IsMapArea(player.Layout.Hash)
             || LabyrinthTrials.InLabyrinth(player.Layout.Id))
             return;
@@ -278,7 +287,7 @@ public static class CampaignChests
         await area.Gate.WaitAsync();
         try
         {
-            area.Chests ??= Plan(player);
+            area.Chests ??= Plan(player, authoredOnly: vaal);
             foreach (var chest in area.Chests)
                 await Present(player, area, chest);
         }
@@ -311,7 +320,7 @@ public static class CampaignChests
         return cells;
     }
 
-    static List<PlacedChest> Plan(Player player)
+    static List<PlacedChest> Plan(Player player, bool authoredOnly = false)
     {
         var result = new List<PlacedChest>();
         double density = DensityMultiplier();
@@ -357,6 +366,7 @@ public static class CampaignChests
         }
 
         // 2. Seeded ChestClusters + standalone containers scattered over reachable walkable cells.
+        if (authoredOnly) return result;
         var reach = AreaPopulation.Reachable(layout.GridW, layout.GridH, walkable, arrival);
         if (reach is null) return result;
         int reachableCells = 0;

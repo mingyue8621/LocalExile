@@ -235,6 +235,9 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.ObjectUse.Add(module.Manifest.Id, CampaignChests.Use);
         GameEvents.ChestsOpened.Add(module.Manifest.Id, CampaignChests.OpenNear);
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => { CampaignChests.Leave(player); return Task.CompletedTask; });
+        // A Vaal side area's ways back (VaalSideAreas): the arch it came in through and its own portal, at the cells
+        // the side area's rooms place them, each a kind 3 gate to the instance the player entered from.
+        GameEvents.PlayerEntered.Add(module.Manifest.Id, Rules.EnteredVaalSideArea);
         LeagueLockers.Register(module);
         GameEvents.MapOpening.Add(module.Manifest.Id, MapEssences.Opening);
         GameEvents.MapOpening.Add(module.Manifest.Id, MapScarabBosses.Opening);

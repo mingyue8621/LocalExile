@@ -63,6 +63,8 @@ public static partial class Game
         if (layout.Walkable is null || layout.Id == Sirus.Area
             || Packs.For(layout.Id) is not { } area || (area.Scattered.Count == 0 && area.Pool.Count == 0 && area.Bosses.Count == 0)) return;
         if (layout.Id == "AzmeriLeagueBoss") area = area with { Scattered = [], Pool = [] };
+        // A Vaal side area has no packs of its own in the data (only its boss): the area it was entered from lends them.
+        area = VaalPacks(player, area);
         PopulationsAhead.AddOrUpdate(player, Task.Run(() =>
         {
             try { return PlanPopulation(player, layout, area); }

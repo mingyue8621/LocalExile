@@ -14,6 +14,12 @@ public enum ExitKind
     /// <summary>"teleportN[-label]": a gate within the area to the slot of "telepadN" (<see cref="PlacedExit.Target"/>);
     /// "teleportNdisabled-…" starts locked in the game (an arena's way in, a shortcut back).</summary>
     Teleport,
+    /// <summary>"sideareaN": the way into a Vaal side area
+    /// (<see cref="ExtraTerrainFeatures.VaalSideArea"/>, <c>0x142038b70</c>). The node also carries "accessible" when
+    /// the area rolled one: <c>0x142038b70</c> sets exist 100 on the one kept node and clears the descriptions of every
+    /// other in the groups, so a placed room naming "sideareaN" was rolled (N is the group: 1 = the first). The
+    /// destination is not the graph's to say: the parent area's WorldAreas VaalArea list gives it.</summary>
+    SideArea,
 }
 
 /// <summary>An area transition object of a generated layout with its role: the object, what it is, the description's
@@ -55,6 +61,7 @@ public static class AreaExits
     static readonly Regex EntranceDescription = new(@"^entrance\s*(\d+)(-?disabled)?$", RegexOptions.IgnoreCase);
     static readonly Regex TeleportDescription = new(@"^teleport\s*(\d+)(disabled)?(?:[-=](.*))?$", RegexOptions.IgnoreCase);
     static readonly Regex TelepadDescription = new(@"^telepad\s*(\d+)(?:-.*)?$", RegexOptions.IgnoreCase);
+    static readonly Regex SideAreaDescription = new(@"^sidearea\s*(\d+)$", RegexOptions.IgnoreCase);
     static readonly Regex EntrancePointName = new(@"^entrance(\d*)$", RegexOptions.IgnoreCase);
     static readonly Regex TeleportPointName = new(@"^(?:telepad|teleport)(\d*)$", RegexOptions.IgnoreCase);
 
@@ -385,7 +392,9 @@ public static class AreaExits
             }
             var taken = new HashSet<RoomPoint>(_slots.Where(s => !s.Key.IsTelepad).Select(s => s.Value), ReferenceEqualityComparer.Instance);
             var left = EntrancePoints.Concat(teleportPoints).Where(p => !taken.Contains(p)).ToList();
-            foreach (var d in Descriptions.Where(d => !_slots.ContainsKey(d) && !d.IsTelepad))
+            // A side area carries no point of its own (its arch is the object): it must not take a point an entrance or a
+            // gate was left out of.
+            foreach (var d in Descriptions.Where(d => !_slots.ContainsKey(d) && !d.IsTelepad && d.Kind != ExitKind.SideArea))
             {
                 if (left.Count == 0) break;
                 _slots[d] = left[0];
@@ -440,7 +449,10 @@ public static class AreaExits
     static List<Description> Descriptions(IEnumerable<string> descriptions)
     {
         var list = new List<Description>();
-        foreach (var d in descriptions)
+        var all = descriptions as IReadOnlyCollection<string> ?? descriptions.ToList();
+        // 0x142038b70 flags the one side area node it keeps with "accessible"; the others keep nothing (exist 0).
+        bool accessible = all.Any(d => d.Equals("accessible", StringComparison.OrdinalIgnoreCase));
+        foreach (var d in all)
         {
             if (EntranceDescription.Match(d) is { Success: true } e)
                 list.Add(new Description(ExitKind.Entrance, int.Parse(e.Groups[1].Value), !e.Groups[2].Success, null));
@@ -449,6 +461,8 @@ public static class AreaExits
                     t.Groups[3].Success && t.Groups[3].Value.Length > 0 ? t.Groups[3].Value : null));
             else if (TelepadDescription.Match(d) is { Success: true } p)
                 list.Add(new Description(ExitKind.Unused, int.Parse(p.Groups[1].Value), true, null, IsTelepad: true));
+            else if (SideAreaDescription.Match(d) is { Success: true } s)
+                list.Add(new Description(ExitKind.SideArea, int.Parse(s.Groups[1].Value), accessible, null));
         }
         return list;
     }
