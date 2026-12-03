@@ -106,6 +106,11 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
     /// check 0x142479880 returns false then). Payload derives bit 5 from GemVariant, as the native copy does.</summary>
     public byte GemFlags { get; init; }
 
+    /// <summary>The IndexableSupportGems index (1-based) of the support a Soul Core imbues into this gem: SkillGem
+    /// component +0x40, read only when +0x10 bit 4 is set (the client's IsImbued, 0x140e0c450, which prints "Imbued" and
+    /// "Supported by Level 1 {0}"). Null: an ordinary gem, which writes 0 and no bit.</summary>
+    public ushort? GemSupport { get; init; }
+
     /// <summary>The server's persistent skill bar identity for a gem the player explicitly bound.</summary>
     public Guid? SkillBarGemId { get; init; }
 
@@ -401,7 +406,7 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
                 // The network reader copies the flags byte verbatim; unlike the native copy it does not derive
                 // bit 5 from the variant. Normalize it here for both standalone and nested socket gems.
                 case "SkillGem": w.I32(GemExperience).U32((uint)GemVariant)
-                    .U8((byte)((GemFlags & ~0x20) | (GemVariant > 0 ? 0x20 : 0))).U16(0); break;
+                    .U8((byte)((GemFlags & ~0x20) | (GemVariant > 0 ? 0x20 : 0) | (GemSupport > 0 ? 0x10 : 0))).U16(GemSupport ?? 0); break;
                 // StoredExperience slot 5 (0x141ebaec0; write slot 4 0x141ebae80): one u32 at +0x18 (Facetor's Lens,
                 // Magmatic Ore). Shares GemExperience so it persists in the existing gem_experience column without
                 // conflicting with SkillGem (no base type carries both components).

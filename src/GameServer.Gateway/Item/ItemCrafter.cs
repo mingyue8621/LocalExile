@@ -138,8 +138,40 @@ public static class ItemCrafter
                         ["handlers"] = new JsonArray([.. v.Handlers.Select(h => (JsonNode)new JsonArray(h.Name, h.Stat))]),
                     })]),
                 };
+        // Gems: their level, quality and variant, and the support a Soul Core imbues into one. "supportIndex" is the
+        // gem's row in IndexableSupportGems, which the client reads back as "Supported by Level 1 {0}".
+        var supportIndex = SupportIndexByGemRow();
+        foreach (var t in items.All.Where(t => items.Gem(t) is not null))
+        {
+            var gem = items.Gem(t)!;
+            yield return new JsonObject
+            {
+                ["type"] = "gem",
+                ["id"] = t.Id,
+                ["name"] = t.Name,
+                ["class"] = t.Class,
+                ["support"] = gem.IsSupport,
+                ["colour"] = gem.Colour,
+                ["awakened"] = gem.IsAwakened,
+                ["exceptional"] = gem.IsExceptional,
+                ["maxLevel"] = gem.MaxLevel,
+                ["variants"] = new JsonArray([.. gem.Variants.Select(v => JsonValue.Create(v.Name))]),
+                ["supportIndex"] = supportIndex.GetValueOrDefault(gem.Row),
+            };
+        }
         foreach (var w in rolls.Words.Where(w => w.List is 1 or 2))
             yield return new JsonObject { ["type"] = "word", ["list"] = w.List, ["key"] = w.Key, ["text"] = w.Text };
+    }
+
+    /// <summary>The IndexableSupportGems index of each SkillGems row: what a Soul Core writes into a gem's +0x40.</summary>
+    static Dictionary<int, int> SupportIndexByGemRow()
+    {
+        var map = new Dictionary<int, int>();
+        if (!ClientTables.Has("IndexableSupportGems")) return map;
+        foreach (var row in ClientTables.Table("IndexableSupportGems"))
+            if (row.IntOrNull("Index") is int index and > 0 && row.IntOrNull("SupportGem") is int gem and >= 0)
+                map.TryAdd(gem, index);
+        return map;
     }
 
     /// <summary>
@@ -196,9 +228,16 @@ public static class ItemCrafter
     }
 
     /// <summary>What a tool sends with /item_give (one JSON object, Agents/docs/dev/item-crafter.md).</summary>
+    /// <param name="Amount">A stack's size; a spec that leaves it out means one.</param>
+    /// <param name="GemLevel">A gem's level; its experience is the level's threshold.</param>
+    /// <param name="GemVariant">A gem's variant index in its SkillGems row (0 the normal gem).</param>
+    /// <param name="GemSupport">An IndexableSupportGems index a Soul Core imbues into the gem.</param>
+    /// <param name="Content">Component data kept as given: "crucible.tree" is a Crucible weapon's tree.</param>
+    /// <param name="Relic">A Sanctum relic's RelicStyle.</param>
     public sealed record Spec(string Base, string? Rarity = null, int? ItemLevel = null, int? Quality = null, bool Identified = true,
         IReadOnlyList<string>? States = null, int Fractured = 0, IReadOnlyList<uint>? Name = null, string? Sockets = null,
-        IReadOnlyList<SpecMod>? Mods = null);
+        IReadOnlyList<SpecMod>? Mods = null, int? Amount = null, int? GemLevel = null, int? GemVariant = null,
+        int? GemSupport = null, IReadOnlyDictionary<string, string>? Content = null, int? Relic = null);
 
     /// <param name="Section">implicit, explicit, enchant, scourge or hidden; the mod's own list when missing.</param>
     public sealed record SpecMod(string Id, string? Section = null, IReadOnlyList<int>? Values = null);
@@ -219,6 +258,34 @@ public static class ItemCrafter
         catch (JsonException e) { error = $"not an item: {e.Message}"; return null; }
         if (spec is null || string.IsNullOrWhiteSpace(spec.Base)) { error = "which base?"; return null; }
         if (items.Find(spec.Base) is not { } type) { error = $"No item type \"{spec.Base}\""; return null; }
+        // A gem is not craftable: its level, variant and the support a Soul Core imbues into it are what a tool sends.
+        if (items.Gem(type) is { } gemType)
+        {
+            error = null;
+            var gem = ItemCatalog.Create(type) with
+            {
+                ItemLevel = (byte)Math.Clamp(spec.ItemLevel ?? level, 1, 100),
+                Quality = (byte)Math.Clamp(spec.Quality ?? 0, 0, 100),
+                Rarity = ItemRarity.Normal,
+                Identified = true,
+                GemExperience = gemType.ExperienceFor(Math.Clamp(spec.GemLevel ?? 1, 1, Math.Max(1, gemType.MaxLevel))),
+                GemVariant = gemType.Variant(Math.Max(0, spec.GemVariant ?? 0)).Index,
+                GemSupport = spec.GemSupport is > 0 and var support ? (ushort)support : null,
+            };
+            foreach (string state in spec.States ?? [])
+                if (On(gem, state) is { } changed) gem = changed;
+                else { error = $"no state {state}"; return null; }
+            return gem;
+        }
+        // A currency or other stack: its amount, one when the spec leaves it out.
+        if (!Craftable(items, type) && type.Stackable)
+        {
+            error = null;
+            return ItemCatalog.Create(type) with
+            {
+                StackSize = (ushort)Math.Clamp(spec.Amount ?? 1, 1, Math.Max(1, (int)type.MaxStack)),
+            };
+        }
         if (!Craftable(items, type)) { error = $"{type.Name} is not a craftable item"; return null; }
         var rarity = ItemRarity.Normal;
         if (spec.Rarity is { } r && (!Enum.TryParse(r, true, out rarity) || !Enum.IsDefined(rarity))) { error = $"no rarity {r}"; return null; }
@@ -250,6 +317,9 @@ public static class ItemCrafter
         foreach (string state in spec.States ?? [])
             if (On(item, state) is { } changed) item = changed;
             else { error = $"no state {state}"; return null; }
+        // Component data the tool wrote stays as given: a Crucible weapon's tree lives in "crucible.tree".
+        if (spec.Content is { Count: > 0 } content) item = item with { ContentData = content };
+        if (spec.Relic is { } relic) item = item with { RelicStyle = (byte)Math.Clamp(relic, 0, 255) };
         if (spec.Sockets is { } layout)
         {
             if (string.IsNullOrWhiteSpace(layout)) item = item with { Sockets = [], Links = null };

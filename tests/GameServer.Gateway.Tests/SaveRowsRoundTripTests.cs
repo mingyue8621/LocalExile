@@ -65,6 +65,7 @@ public sealed class SaveRowsRoundTripTests : IDisposable
             HeistBlueprint: new HeistBlueprintState(777u, 83, 1, true, [new HeistWing(true, [new HeistJob(1, 5)], [2], [new HeistRoom(3, true)])]))
         {
             SkinTransferSource = donor,
+            GemSupport = 113,
             MemoryStrands = 45,
             Intangibility = 2,
             RequiredLevel = 68,

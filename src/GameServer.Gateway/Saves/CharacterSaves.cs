@@ -38,6 +38,9 @@ public static class CharacterSaves
 
         // Keep the public constructor/deconstructor ABI for already installed mods.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public byte MemoryStrands { get; init; }
+
+        /// <summary>The support a Soul Core imbued into the gem (IndexableSupportGems index); null for an ordinary gem.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ushort? GemSupport { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public byte Intangibility { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? RequiredLevel { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte? RelicStyle { get; init; }
@@ -830,7 +833,7 @@ public static class CharacterSaves
             IncursionTemple = i.IncursionTemple, ExpeditionSaga = i.ExpeditionSaga,
             BrequelFruitLevel = i.BrequelFruitLevel, Foulborn = i.Foulborn,
             MercenaryContract = i.MercenaryContract, MercenaryLocked = i.MercenaryLocked,
-            Note = i.Note, CustomName = i.CustomName, SkillBarGemId = i.SkillBarGemId,
+            Note = i.Note, CustomName = i.CustomName, SkillBarGemId = i.SkillBarGemId, GemSupport = i.GemSupport,
             ContentData = i.ContentData is { Count: > 0 } data ? new(data, StringComparer.Ordinal) : null, MapKey = i.MapKey };
 
     /// <summary>The item again, with its socketed gems and mods. A type, gem or mod the game data doesn't know throws
@@ -850,7 +853,7 @@ public static class CharacterSaves
             DefenceBaseRoll = s.DefenceBaseRoll,
             ItemLevel = s.ItemLevel, Quality = s.Quality, Charges = s.Charges,
             StackSize = fragmentUpgrade is not null ? Math.Clamp(s.StackSize, (ushort)1, Math.Max((ushort)1, t.MaxStack)) : s.StackSize,
-            GemExperience = s.GemExperience, GemVariant = s.GemVariant, GemFlags = s.GemFlags,
+            GemExperience = s.GemExperience, GemVariant = s.GemVariant, GemFlags = s.GemFlags, GemSupport = s.GemSupport,
             Sockets = emptyResonator ? ItemCatalog.ResonatorSocketList(t)
                 : [.. (s.Sockets ?? []).Select(k => new ItemSocket(k.Colour, k.Gem is null ? null : FromSaved(k.Gem, catalog)))],
             Links = emptyResonator ? null : s.Links, Rarity = s.Rarity, Identified = s.Identified, NameWords = s.Name ?? [], Corrupted = s.Corrupted, FracturedCount = s.Fractured, Mirrored = s.Mirrored,

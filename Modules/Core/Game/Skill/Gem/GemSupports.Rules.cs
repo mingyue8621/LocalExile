@@ -186,6 +186,11 @@ public static partial class Game
                     candidates.Add(new(variant.Effect2, EffectiveGemLevel(player, p.Gem, LocalBonus(p.Socket, p.Gem).Level),
                         Quality(p.Socket, p.Gem), p.Socket));
             }
+        // A Soul Core's imbue: the gem carries one support at level 1, 0% quality, outside the link groups (the client
+        // shows it as "Imbued"). One gem can carry one, so no extra rule is needed.
+        if (selected.Place.Gem.GemSupport is ushort imbued
+            && Supports.RandomSupportEffect(imbued) is int imbuedEffect && Supports.Of(imbuedEffect) is { Support: true })
+            candidates.Add(new(imbuedEffect, 1, 0, selected.Place.Socket));
         candidates.AddRange(Supports.ItemCandidates(host, ItemsFor(player).Mods));
         AddBodyArmourAscendancySupports(player, host, candidates);
         candidates.AddRange(OffhandSupportsForMainHand(player, skillId, selected.Place.ItemId, equipment, places, requirements));
