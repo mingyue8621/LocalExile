@@ -42,6 +42,12 @@ public static class DominusEncounter
     const string LightningExplosionArt = "Metadata/Effects/Spells/monsters_effects/act3/dominus/lightning_souls/lightningexplosion.ao";
     const string BirdcageModel = "Metadata/Terrain/Doodads/RuinedCity/Scepter_of_god/birdcage.ao";
 
+    /// <summary>DominusLightningSlam: the P1 granted effect his own tables let the client play (his Bond, Souls, Mark
+    /// and Teleport effects each need a second entity the server never creates, so the kit binds this one).</summary>
+    const int LightningSlamEffect = 2679;
+    /// <summary>DominusBloodRain, the P2 kit entry the client plays as his own cast.</summary>
+    const int BloodRainEffect = 2858;
+
     // The client registers Door in MiscObjects. Its two states play the cage model's
     // opening animation and disable interaction once open.
     const string CageWireType = "Metadata/MiscellaneousObjects/Door";
@@ -305,11 +311,15 @@ public static class DominusEncounter
                         exp.Ground.Last = double.NaN;
             }
 
-            if (now >= nextSoulsAt)
+            if (now >= nextSoulsAt && Act6To8Driver.CanAct(boss, now))
             {
                 nextSoulsAt = now + 9.5;
                 var aim = target.Walk.Position(now);
                 var rng = AreaRng(runner);
+                // A native cast first: the variety grants DominusLightningSouls, but its "Souls" action needs entities
+                // the server never creates, so the kit leaves it out and the swing the client can play is his Lightning
+                // Slam (0x1ab on 2679, the id the kit bound). The souls themselves are the server's blasts below.
+                await Act6To8Driver.CastAction(runner, bossId, boss, LightningSlamEffect, aim, 1.5, now, "[Dominus] Lightning Souls");
                 for (int i = 0; i < 3; i++)
                 {
                     var spot = RingSpot(runner, aim, rng.NextDouble() * Math.Tau, 5 + i * 4);
@@ -318,10 +328,12 @@ public static class DominusEncounter
                 }
             }
 
-            if (now >= nextTouchAt)
+            if (now >= nextTouchAt && Act6To8Driver.CanAct(boss, now))
             {
                 nextTouchAt = now + 14;
                 var aim = target.Walk.Position(now);
+                // Touch of God is DominusLightningSlam: the one granted effect his own tables let the client play.
+                await Act6To8Driver.CastAction(runner, bossId, boss, LightningSlamEffect, aim, 2.2, now, "[Dominus] Touch of God");
                 await SpawnTimedEffect(runner, effects, aim, LightningSlamArt, now + 2.2, scale: 1.25f);
                 hits.Add(new(now + 1.75, aim, 16, LightningSlamArt, DamageType.Lightning, 1.85, bossId, boss));
             }
@@ -364,6 +376,9 @@ public static class DominusEncounter
                 bloodRainActive = true;
                 bloodRainEndsAt = now + 8.5;
                 nextSplashAt = now;
+                // The Ascendant raises the storm with his own Blood Rain cast (0x1ab, the kit's 2858), then the bubble
+                // and the rain below are the server's.
+                await Act6To8Driver.CastAction(runner, bossId, boss, BloodRainEffect, pos, 1.4, now, "[Dominus] Blood Rain");
                 SetEncounterProximityShield(runner.Area, boss, SafeBubbleRadius);
                 runner.Area.Buffs.Set(bossId, new(ProximityShieldBuffRow, bossId, U68: Buff.Seconds(8.5)));
                 Console.WriteLine($"[gateway] Dominus Ascendant 0x{bossId:x}: Blood Rain begins (safe bubble radius {SafeBubbleRadius})");

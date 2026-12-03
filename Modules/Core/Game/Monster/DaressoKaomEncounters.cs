@@ -40,6 +40,11 @@ public static class DaressoKaomEncounters
     const string SwordTornadoArt = "Metadata/Effects/Spells/monsters_effects/act4/Daresso/sword_ground/swordtornado_02/swordtornado.ao";
     const string DaressoReaveArt = "Metadata/Effects/Spells/monsters_effects/act4/Daresso/reave/daressoreave.ao";
 
+    /// <summary>KaomFireChasm (5035) and DaressoReave (5075): the granted effects their own MonsterVarieties lists give
+    /// the client to play as the cast behind each controller's ground skill.</summary>
+    const int KaomFireChasmEffect = 5035;
+    const int DaressoReaveEffect = 5075;
+
     const string PitGateType = "Metadata/Terrain/Mountain/Arena/Pit/Objects/PitGate";
     const string PitSpawnerType = "Metadata/Terrain/Mountain/Arena/Pit/Objects/PitSpawner";
     const string ColosseumDoorsType = "Metadata/Terrain/Mountain/Arena/Colosseum/Objects/ColosseumDoubleDoors";
@@ -196,6 +201,9 @@ public static class DaressoKaomEncounters
                 nextEruptionAt = now + 10;
                 var rng = AreaRng(runner);
                 var vSpot = volcanoes[rng.Next(volcanoes.Count)];
+                // KaomFireChasm (5035) is the granted effect his own tables give the client for this: the eruption is
+                // his cast, then the volcano and the lava below are the server's.
+                await Act6To8Driver.CastAction(runner, bossId, boss, KaomFireChasmEffect, vSpot, 2.0, now, "[Kaom] fire chasm");
                 await SpawnTimedEffect(runner, effects, vSpot, VolcanoChargeArt, now + 2.0, scale: 1.2f);
                 var aim = target.Walk.Position(now);
                 for (int i = 0; i < 3; i++)
@@ -591,6 +599,9 @@ public static class DaressoKaomEncounters
             {
                 nextReaveAt = now + (enrageEndsAt > now ? 5.5 : 8.5);
                 var aim = target.Walk.Position(now);
+                // DaressoReave (5075) is the granted effect the client plays as his sweeping cut; the hit below uses the
+                // same effect for its conversion stats.
+                await Act6To8Driver.CastAction(runner, bossId, boss, DaressoReaveEffect, aim, 1.1, now, "[Daresso] reave");
                 await SpawnTimedEffect(runner, effects, aim, DaressoReaveArt, now + 1.1, scale: 1.15f);
                 var atk = PhysicalAttack(boss, enrageEndsAt > now ? 1.45 : 1.15, radius: 14);
                 const int reaveEffect = 5075;

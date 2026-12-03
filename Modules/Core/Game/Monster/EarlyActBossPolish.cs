@@ -54,6 +54,12 @@ public static class EarlyActBossPolish
     public const string MerveilExploding = "Metadata/Monsters/Seawitch/SeaWitchSpawnExploding";
 
     const string SpikeTrapArt = "Metadata/Terrain/Doodads/Traps/spiketrap_prison.ao";
+
+    /// <summary>BrutusHook (2395) and BrutusSpikedGround (3971): the first two entries of Brutus' own client kit, so the
+    /// controller's chain pull and spike traps play his real animations.</summary>
+    const int BrutusHookEffect = 2395;
+    const int BrutusSpikesEffect = 3971;
+
     const string ArenaGateModel = "Metadata/Terrain/Doodads/Forest/BanditCamp/arenagate.ao";
     // Verified in client.db object_types and game-files.zip (.arm + .ot: state 1 = open, state 2 = closed).
     const string BanditDoorType = "Metadata/QuestObjects/BanditDoor";
@@ -377,6 +383,8 @@ public static class EarlyActBossPolish
             {
                 nextBrutusHookAt = now + 9.5;
                 var pullSpot = RingSpot(runner, pos, Math.Atan2(targetPos.Y - pos.Y, targetPos.X - pos.X), 6);
+                // BrutusHook (2395) is the granted effect the client plays as his chain throw.
+                await Act6To8Driver.CastAction(runner, bossId, boss, BrutusHookEffect, targetPos, 0.9, now, "[Brutus] chain hook");
                 target.Walk.Teleport(pullSpot.X, pullSpot.Y, now);
                 await SendWorldRecord(target, target.Id, InstanceProtocol.Teleport(target.Id, pullSpot.X, pullSpot.Y),
                     "[Brutus] chain hook pull");
@@ -387,6 +395,8 @@ public static class EarlyActBossPolish
             if (now >= nextBrutusSpikesAt)
             {
                 nextBrutusSpikesAt = now + 7.5;
+                // BrutusSpikedGround (3971): one native cast, then the three spike traps the server lays.
+                await Act6To8Driver.CastAction(runner, bossId, boss, BrutusSpikesEffect, targetPos, 1.2, now, "[Brutus] spiked ground");
                 var rng = AreaRng(runner);
                 for (int i = 0; i < 3; i++)
                 {

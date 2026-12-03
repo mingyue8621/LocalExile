@@ -68,6 +68,12 @@ public static class MalachaiEncounter
     const string TriBombExplosionArt = "Metadata/Effects/Spells/monsters_effects/act4/Malachai/tribomb/tribombexplosion.ao";
     const string GroundSlamArt = "Metadata/Effects/Spells/monsters_effects/act4/Malachai/ground_slam/groundslam.ao";
 
+    /// <summary>MalachaiRuneTrap (2140), MalachaiSpawnTriBomb (5251) and MalachaiTeleportSlam (5015): the granted
+    /// effects his own MonsterVarieties list gives the client to play as the cast behind each controller skill.</summary>
+    const int RuneTrapEffect = 2140;
+    const int TriBombEffect = 5251;
+    const int TeleportSlamEffect = 5015;
+
     static readonly string CoreUnlockedFlag = Quests.InstanceFlag("core-map-unlocked");
     static readonly string CoreP1DoneFlag = Quests.InstanceFlag("core-map-p1-done");
     static readonly string CoreP1ThresholdFlag = Quests.InstanceFlag("core-map-p1-threshold");
@@ -1009,7 +1015,7 @@ public static class MalachaiEncounter
             if (now >= nextRuneAt)
             {
                 nextRuneAt = now + 9;
-                await CastRuneCluster(runner, target.Walk.Position(now), count: 3, now);
+                await CastRuneCluster(runner, bossId, boss, target.Walk.Position(now), count: 3, now);
             }
             if (now >= nextTriBombAt)
             {
@@ -1157,7 +1163,7 @@ public static class MalachaiEncounter
             if (now >= nextRuneAt)
             {
                 nextRuneAt = now + 7.5;
-                await CastRuneCluster(runner, target.Walk.Position(now), count: 4, now);
+                await CastRuneCluster(runner, bossId, boss, target.Walk.Position(now), count: 4, now);
             }
             if (now >= nextTriBombAt)
             {
@@ -1215,9 +1221,11 @@ public static class MalachaiEncounter
             }
         }
 
-        async Task CastRuneCluster(Player runner, (int X, int Y) aim, int count, double now)
+        async Task CastRuneCluster(Player runner, uint bossId, SpawnedMonster boss, (int X, int Y) aim, int count, double now)
         {
             if (runes.Count >= 12) return;
+            // MalachaiRuneTrap (2140): one native cast for the whole cluster, then each rune's own blast.
+            await Act6To8Driver.CastAction(runner, bossId, boss, RuneTrapEffect, aim, 1.4, now, "[Malachai] rune trap");
             var rng = AreaRng(runner);
             for (int i = 0; i < count; i++)
             {
@@ -1235,6 +1243,8 @@ public static class MalachaiEncounter
 
         async Task CastTriBomb(Player runner, uint bossId, SpawnedMonster boss, (int X, int Y) aim, double now)
         {
+            // MalachaiSpawnTriBomb (5251): his own cast for the three bombs he throws.
+            await Act6To8Driver.CastAction(runner, bossId, boss, TriBombEffect, aim, 1.6, now, "[Malachai] tri bomb");
             var rng = AreaRng(runner);
             double baseAngle = rng.NextDouble() * Math.Tau;
             for (int i = 0; i < 3; i++)
@@ -1250,6 +1260,8 @@ public static class MalachaiEncounter
             var dest = WalkableNear(runner, aim);
             boss.Walk.Teleport(dest.X, dest.Y, now);
             await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, dest.X, dest.Y), null);
+            // MalachaiTeleportSlam (5015): the slam he lands with, after the teleport the server already sent.
+            await Act6To8Driver.CastAction(runner, bossId, boss, TeleportSlamEffect, dest, 2.2, now, "[Malachai] teleport slam");
             await SpawnTimedEffect(runner, effects, dest, GroundSlamArt, now + 2.2, scale: 1.2f);
             bursts.Add(new(now + 1.4, dest, 15, GroundSlamArt, DamageType.Physical, 1.75, bossId, boss));
         }

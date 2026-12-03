@@ -36,6 +36,12 @@ public static class InnocenceEncounter
     const string BeamChargeArt = "Metadata/Effects/Spells/monsters_effects/act5/avarius_casticus/avariuscasticusdivine/beam_charge/rig.ao";
     const string DashEndSlamArt = "Metadata/Effects/Spells/monsters_effects/act5/avarius_casticus/avariuscasticusdivine/dash_endslam/dash_endslam.ao";
 
+    /// <summary>The Innocence granted effects the client plays as his own casts: AvariusRaiseStatues, AvariusDivineBeam
+    /// and AvariusDivineChargeSlam (AvariusCasticusDivine's MonsterVarieties list).</summary>
+    const int RaiseStatuesEffect = 6326;
+    const int DivineBeamEffect = 6563;
+    const int ChargeSlamEffect = 6569;
+
     static readonly RuleTable<InstanceState, Fight> Fights = new();
     static readonly RuleTable<Player, BeamDebuffMarker> BeamDebuffedPlayers = new();
 
@@ -252,6 +258,8 @@ public static class InnocenceEncounter
                 SetInvulnerable(runner, bossId, boss, true, CannotBeDamagedBuff);
                 boss.Walk.Teleport(arenaMiddle.X, arenaMiddle.Y, now);
                 await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, arenaMiddle.X, arenaMiddle.Y), null);
+                // AvariusRaiseStatues (6326) is the granted effect the client plays as his statue-raising cast.
+                await Act6To8Driver.CastAction(runner, bossId, boss, RaiseStatuesEffect, arenaMiddle, 2.2, now, "[Innocence] raise statues");
                 await SpawnTimedEffect(runner, effects, arenaMiddle, ActivateStatuesArt, now + 2.2, scale: 1.2f);
                 await AnimateStatue(runner, bossId, boss.Level, activeStatueIndex);
                 return;
@@ -267,12 +275,16 @@ public static class InnocenceEncounter
                     nextBeamAt = now + 14;
                     var aim = target.Walk.Position(now);
                     double angle = Math.Atan2(aim.Y - pos.Y, aim.X - pos.X) - Math.PI / 4.0;
+                    // The beam is his own channelled cast (AvariusDivineBeam 6563): the action carries the channel, the
+                    // swing's own sweep below is the server's.
+                    await Act6To8Driver.CastAction(runner, bossId, boss, DivineBeamEffect, aim, 1.1, now, "[Innocence] divine beam");
                     await SpawnTimedEffect(runner, effects, pos, BeamChargeArt, now + 3.6, scale: 1.1f);
                     activeBeam = new(bossId, boss, pos, angle, Math.PI / 2.0, now + 1.1, now + 3.6);
                 }
                 else if (now >= nextBulletHellAt)
                 {
                     nextBulletHellAt = now + 18;
+                    await Act6To8Driver.CastAction(runner, bossId, boss, ChargeSlamEffect, pos, 0.8, now, "[Innocence] charge slam");
                     await SpawnTimedEffect(runner, effects, pos, DashEndSlamArt, now + 3.2, scale: 1.3f);
                     activeNova = new(bossId, boss, pos, now + 0.8, now + 3.8);
                 }

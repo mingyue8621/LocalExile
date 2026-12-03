@@ -25,6 +25,7 @@ public static class TolmanEncounter
 {
     public const string Area = "2_8_8";
     public const string Boss = "Metadata/Monsters/Zombies/ZombieBossTolman_";                            // MV 1226
+    const int MeleeEffect = 406;                                                                         // Melee
 
     const string SleepyDead = "Metadata/Monsters/Zombies/ZombieMinionTolman";                            // MV 1231
     const string SleepyDeadFast = "Metadata/Monsters/Zombies/ZombieMinionTolmanFast";                    // MV 1233
@@ -229,9 +230,13 @@ public static class TolmanEncounter
             var aim = target.Walk.Position(now);
 
             // TolmanDelayedBlastDaemon — telegraphed soul blasts
-            if (now >= nextBlastAt)
+            if (now >= nextBlastAt && CanAct(tolman, now))
             {
                 nextBlastAt = now + 5.5;
+                // The cast is a native action (0x1ab) so the client plays the boss's own skill animation, not just the
+                // blasts; the damage stays the server's (the hits queued below). A variety with no kit of its own (Tolman
+                // grants Melee alone) has no cast skill to name, so the action is the attack his actor already owns.
+                await CastAction(runner, tolmanId, tolman, MeleeEffect, aim, 1.25, now, "[Tolman] DelayedBlastDaemon");
                 var rng = AreaRng(runner);
                 var atk = HybridAttack(tolman, DamageType.Fire, 0.45, 0.95, 11, spell: true);
                 for (int i = 0; i < 3; i++)
@@ -243,22 +248,25 @@ public static class TolmanEncounter
             }
 
             // TolmanDesecrateDaemon — caustic desecrate patches
-            if (now >= nextDesecrateAt)
+            if (now >= nextDesecrateAt && CanAct(tolman, now))
             {
                 nextDesecrateAt = now + 7.5;
                 var spot = desecrateSpawners.Count > 0 && AreaRng(runner).Next(2) == 0
                     ? desecrateSpawners[AreaRng(runner).Next(desecrateSpawners.Count)]
                     : WalkableNear(runner, aim);
+                // Same as the blasts: the cast is an action first, then the ground it leaves behind.
+                await CastAction(runner, tolmanId, tolman, MeleeEffect, spot, 1.1, now, "[Tolman] DesecrateDaemon");
                 await SpawnTimedEffect(runner, effects, spot, DesecrateArt, now + 8.5, scale: 1.25f);
                 zones.Add(new(spot, now + 8.5, 11.0, DamageType.Chaos));
             }
 
             // TolmanDetonateDeadDaemon — Creeping Fire crawling ground fire & corpse explosion
-            if (now >= nextCreepingFireAt)
+            if (now >= nextCreepingFireAt && CanAct(tolman, now))
             {
                 nextCreepingFireAt = now + 6.5;
                 double angle = Math.Atan2(aim.Y - pos.Y, aim.X - pos.X);
                 var atk = ElementalSpellAttack(tolman, DamageType.Fire, 1.1, 10.5);
+                await CastAction(runner, tolmanId, tolman, MeleeEffect, aim, 1.0, now, "[Tolman] DetonateDeadDaemon");
                 for (int s = 1; s <= 3; s++)
                 {
                     var spot = WalkableNear(runner, (
