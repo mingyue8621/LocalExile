@@ -605,11 +605,11 @@ public static partial class Game
                 stats[overrideKey] = 1;
             // The skill's own skill_art_variation (GrantedEffects __col23: Arc 10, Firestorm 30, Leap Slam 19) plus the
             // worn effect's, sent only while the skill's SkillArtVariations row has that variation: an index past its
-            // Variants reads a slot the row does not have (Sweep's art 3 at 0 crashed the client).
-            if (Stat.SkillArtVariation is var artKey
-                && SkillArtBase.Variation(SkillsFor(player).EffectId(effect), stats.GetValueOrDefault(artKey),
-                    SkillsFor(player).ArtVariation(effect), SkillsFor(player).ArtVariants(effect)) is int art and not 0)
-                stats[artKey] = art;
+            // Variants reads a slot the row does not have (Sweep's art 3 at 0 crashed the client). One the row cannot
+            // show is removed from the stats rather than left as the worn value it was worked out from (steelskin:955).
+            if (Stat.SkillArtVariation is var artKey)
+                SkillArtBase.Apply(stats, artKey, SkillsFor(player).EffectId(effect),
+                    SkillsFor(player).ArtVariation(effect), SkillsFor(player).ArtVariants(effect));
             // The Fissure support's companion uses the radial VolcanicSlam behaviour.
             if (own.GetValueOrDefault(Stat.TriggeredByFissureSupport) != 0)
                 stats[Stat.SkillBehaviourVariation] = 2;

@@ -35,4 +35,30 @@ public sealed class SkillArtBaseTests
         Assert.Equal(-1, skills.ArtVariants(nova));
         Assert.Equal(0, SkillArtBase.Variation("IceNova", 0, skills.ArtVariation(nova), skills.ArtVariants(nova)));
     }
+
+    [Fact]
+    public void A_variation_the_row_cannot_show_is_removed_rather_than_left_in_the_stats()
+    {
+        var skills = new SkillCatalog();
+        int steel = skills.EffectRow("QuickGuard");
+        Assert.Equal(3, skills.ArtVariants(steel));
+        // steel is a worn effect's value past the row's three variants: the stats must not keep it, or the client reads
+        // a slot the row does not have (steelskin:955, 2026-12-02).
+        var stats = new Dictionary<uint, int> { [Stat.SkillArtVariation] = 955 };
+        SkillArtBase.Apply(stats, Stat.SkillArtVariation, "QuickGuard",
+            skills.ArtVariation(steel), skills.ArtVariants(steel));
+        Assert.False(stats.ContainsKey(Stat.SkillArtVariation));
+        // A value the row has is written, counting from the skill's own.
+        int arc = skills.EffectRow("Arc");
+        stats[Stat.SkillArtVariation] = 1;
+        SkillArtBase.Apply(stats, Stat.SkillArtVariation, "Arc", skills.ArtVariation(arc), skills.ArtVariants(arc));
+        Assert.Equal(11, stats[Stat.SkillArtVariation]);
+        // A skill with no art row keeps the worn value: it does not index a variation list (Raise Zombie's Mummy
+        // effect selects its model with it).
+        int nova = skills.EffectRow("IceNova");
+        stats[Stat.SkillArtVariation] = 4;
+        SkillArtBase.Apply(stats, Stat.SkillArtVariation, "IceNova",
+            skills.ArtVariation(nova), skills.ArtVariants(nova));
+        Assert.Equal(4, stats[Stat.SkillArtVariation]);
+    }
 }

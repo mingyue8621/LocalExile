@@ -27,4 +27,21 @@ public static class SkillArtBase
         if (total <= 0 || variants < 0) return 0;
         return variants == 0 || total < variants ? total : 0;
     }
+
+    /// <summary>Writes the variation the skill sends, and removes one that reaches past the row's variants: the client
+    /// would read a slot the row does not have (steelskin with a worn effect sent 955 of its three variants,
+    /// 2026-12-02). A skill with no art row keeps the worn value as it was: it does not index a variation list (Raise
+    /// Zombie's Mummy effect selects its model with it).</summary>
+    public static void Apply(IDictionary<uint, int> stats, uint key, string? effectId, int own = 0, int variants = 0)
+    {
+        int worn = stats.TryGetValue(key, out int current) ? current : 0;
+        int total = (own > 0 ? own : effectId is not null && Bases.TryGetValue(effectId, out int b) ? b : 0) + worn;
+        if (variants > 0 && total >= variants)
+        {
+            stats.Remove(key);
+            return;
+        }
+        int art = Variation(effectId, worn, own, variants);
+        if (art != 0) stats[key] = art;
+    }
 }
