@@ -23,9 +23,16 @@ public static class SkillAnimations
         Stanced = LoadStanced();
     }
 
+    /// <summary>The <c>Animation.dat</c> row a <c>TriggerCascade</c> action class plays, whatever the actor's element:
+    /// the fire area row. Live, 2026-12-03 — the Harbour Bridge's <c>GuardianLightning_BlueNewTeam</c> logged
+    /// "PlayAnimation failed! [type: SpellAreaOfEffectFire] [actor_file: FireIceGuardian.act] [current_ao: rig_Ice.ao]".</summary>
+    public const string TriggerCascadeRow = "SpellAreaOfEffectFire";
+
     /// <summary>The row each action class plays whatever its stats.</summary>
     static readonly Dictionary<string, string> Fixed = new(StringComparer.Ordinal)
     {
+        // A cascade of arena-wide elemental blasts: the class asks for the fire area row by name.
+        ["TriggerCascade"] = TriggerCascadeRow,
         // Projectile spells (0x141ba58f0).
         ["BallLightning"] = "SpellProjectileLightning", ["BoneLance"] = "SpellProjectile", ["Fireball"] = "SpellProjectileFire",
         ["Flamethrower"] = "CastFast", ["FrostBolt"] = "SpellProjectileCold", ["IceSpear"] = "SpellProjectileCold",

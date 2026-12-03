@@ -129,7 +129,7 @@ public static class BossKits
         List<int> usable = [];
         foreach (int effect in effects)
             if (IsUsable(catalog, variety, effect, forSummon) && !usable.Contains(effect)) usable.Add(effect);
-        usable.RemoveAll(e => DropsUnplayableProjectileRow(catalog, variety, e));
+        usable.RemoveAll(e => DropsUnplayableAnimationRow(catalog, variety, e));
         return usable;
     }
 
@@ -159,29 +159,31 @@ public static class BossKits
         return !string.IsNullOrEmpty(animKey) && catalog.MonsterContactPool(variety.Id, animKey) is null;
     }
 
-    /// <summary>True when the client's own animation table gives the skill a projectile row (<c>SpellProjectile</c>,
-    /// <c>SpellProjectileFire/Cold/Lightning/Chaos</c>, from <see cref="SkillAnimations"/>) that the variety's extracted ACT
-    /// pool does not hold. The client then leaves the clip NULL in <c>ProjectileAction::StartAnimation</c> and
-    /// dereferences it (+0x1BA5E6A): "PlayAnimation failed! [type: SpellProjectileLightning] [object:
-    /// Metadata/Monsters/Axis/AxisEliteSoldier3Champion@62]" — the Solaris Champion's <c>SolarisChampionFlameVortex</c>
-    /// (Spark) asks for the lightning row while its pool holds <c>SpellProjectileFire</c> and no lightning (live
-    /// 2026-12-03, a player's crash report from the Solaris Temple). Only the projectile rows are read: an area or melee
-    /// row the pool lacks plays nothing rather than reaching a null clip.</summary>
-    internal static bool IsUnplayableProjectileRow(SkillCatalog catalog, MonsterCatalog.Variety variety, int effect)
+    /// <summary>True when the client asks the actor for an animation row its extracted ACT pool does not hold, on an
+    /// action class that dereferences the clip it failed to find instead of playing nothing. Two are known:
+    /// a projectile row (<c>SpellProjectile*</c>, from <see cref="SkillAnimations"/>) leaves the clip NULL in
+    /// <c>ProjectileAction::StartAnimation</c> (+0x1BA5E6A), and <c>TriggerCascade</c> always asks for
+    /// <see cref="SkillAnimations.TriggerCascadeRow"/> (+0x1A2E537). Live, 2026-12-03, both from player crash reports:
+    /// the Solaris Champion's Spark asked for <c>SpellProjectileLightning</c> on a pool holding only the fire row, and the
+    /// Harbour Bridge's <c>GuardianLightning_BlueNewTeam</c> asked for <c>SpellAreaOfEffectFire</c> on the ice/fire rig,
+    /// logging "PlayAnimation failed!" fifteen seconds before the crash. Any other row the pool lacks (an ordinary area
+    /// or melee row) plays nothing rather than reaching a null clip, so it is left alone.</summary>
+    internal static bool IsUnplayableAnimationRow(SkillCatalog catalog, MonsterCatalog.Variety variety, int effect)
     {
         if (!catalog.HasMonsterContacts(variety.Id)) return false;
-        if (SkillAnimations.Key(catalog, effect, DualWields(variety)) is not { } key
-            || !key.StartsWith("SpellProjectile", StringComparison.Ordinal)) return false;
+        if (SkillAnimations.Key(catalog, effect, DualWields(variety)) is not { } key) return false;
+        if (!key.StartsWith("SpellProjectile", StringComparison.Ordinal)
+            && key != SkillAnimations.TriggerCascadeRow) return false;
         return catalog.MonsterContactPool(variety.Id, key) is null;
     }
 
-    /// <summary>Whether the kit leaves this effect out because its rig cannot play the projectile row: true only when the
-    /// variety has another effect it can play instead. A body whose only skill is that one keeps it — standing idle in the
-    /// player's way is worse than the row its rig may still answer for.</summary>
-    internal static bool DropsUnplayableProjectileRow(SkillCatalog catalog, MonsterCatalog.Variety variety, int effect) =>
-        IsUnplayableProjectileRow(catalog, variety, effect)
+    /// <summary>Whether the kit leaves this effect out because its rig cannot play the row the client will ask for: true
+    /// only when the variety has another effect it can play instead. A body whose only skill is that one keeps it —
+    /// standing idle in the player's way is worse than the row its rig may still answer for.</summary>
+    internal static bool DropsUnplayableAnimationRow(SkillCatalog catalog, MonsterCatalog.Variety variety, int effect) =>
+        IsUnplayableAnimationRow(catalog, variety, effect)
         && (variety.GrantedEffects ?? []).Any(other => other != effect
-            && IsUsable(catalog, variety, other) && !IsUnplayableProjectileRow(catalog, variety, other));
+            && IsUsable(catalog, variety, other) && !IsUnplayableAnimationRow(catalog, variety, other));
 
     /// <summary>Whether one granted effect is something the ordinary AI can play as an action (the test <see cref="Effects"/>
     /// applies to each of a variety's effects), for a caller whose effects do not come from the variety's own list: a
@@ -354,8 +356,8 @@ public static class BossKits
                                 || catalog.HasType(effect, "SummonsTotem")))
                         || trigger && (catalog.IsAttack(effect) || catalog.IsSpell(effect))))
                     effects.Add(effect);
-        // A unique's rig cannot play a projectile row it has no clip for either (IsUnplayableProjectileRow).
-        effects.RemoveAll(e => DropsUnplayableProjectileRow(catalog, variety, e));
+        // A unique's rig cannot play the row the client will ask for either (IsUnplayableAnimationRow).
+        effects.RemoveAll(e => DropsUnplayableAnimationRow(catalog, variety, e));
         return effects;
     }
 

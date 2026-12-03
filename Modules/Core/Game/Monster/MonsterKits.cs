@@ -61,10 +61,10 @@ public static class MonsterKits
         if (effect == BossKits.GlaceIceNovaEffect || catalog.CastsOnDeath(effect) || BossKits.IsDamageTakenTrigger(catalog, effect)
             || catalog.IsAura(effect) && !MonsterSkills.TemporaryExileAura(effect)
             || BossKits.IsUnsafeGenericTarget(effect) || BossKits.IsMissingContactAnimationPool(catalog, variety, effect)
-            // Its rig has no clip for the projectile row the client asks for, and it has something else to fight with:
-            // ProjectileAction::StartAnimation dereferences the null clip and the client goes down with it (live
-            // 2026-12-03, Solaris Champion's Spark).
-            || BossKits.DropsUnplayableProjectileRow(catalog, variety, effect))
+            // Its rig has no clip for the row the client asks for, and it has something else to fight with: the action
+            // class then dereferences the null clip and the client goes down with it (live 2026-12-03, the Solaris
+            // Champion's Spark and the Harbour Bridge guardian's trigger cascade).
+            || BossKits.DropsUnplayableAnimationRow(catalog, variety, effect))
             return true;
         if (catalog.HasType(effect, "Triggered") || catalog.HasType(effect, "RemoteMined"))
             return true;
