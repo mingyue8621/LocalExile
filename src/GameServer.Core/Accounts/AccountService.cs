@@ -330,6 +330,21 @@ public sealed class AccountService(IAccountStore store, TimeProvider? clock = nu
         return Result<Character>.Success(u);
     }
 
+    /// <summary>Records the area a character was in when it logged out (a WorldAreas Id), found by name: where a login
+    /// puts it back while it is still in the campaign. Does not change when it was last played.</summary>
+    public Result<Character> SetArea(string characterName, string areaId)
+    {
+        lock (_gate)
+        {
+            var c = store.FindCharacter(characterName);
+            if (c is null) return Result<Character>.Fail(AuthError.NotFound);
+            if (string.Equals(c.AreaId, areaId, StringComparison.Ordinal)) return Result<Character>.Success(c);
+            var u = c with { AreaId = areaId };
+            store.UpdateCharacter(u);
+            return Result<Character>.Success(u);
+        }
+    }
+
     private static bool ValidName(string? n, int min, int max) =>
         n is not null && n.Length >= min && n.Length <= max && n.All(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-');
 

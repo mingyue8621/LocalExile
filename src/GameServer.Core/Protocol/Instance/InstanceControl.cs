@@ -69,6 +69,9 @@ public sealed record ControlRequest
     public string? Account { get; init; }
     public Guid? CharacterId { get; init; }
     public string? Character { get; init; }
+    /// <summary>The area the character was in (WorldAreas Id; <see cref="Area"/> is its hash): a <c>leave</c> records it as
+    /// where the character logged out.</summary>
+    public string? AreaId { get; init; }
     public int Class { get; init; }
     public string? League { get; init; }
     public bool Hardcore { get; init; }

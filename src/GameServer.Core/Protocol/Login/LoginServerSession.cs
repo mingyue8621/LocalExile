@@ -105,6 +105,7 @@ public sealed class LoginServerSession(AccountService accounts)
         CharacterLevel = chosen.Level;
         CharacterPortraitFrame = chosen.PortraitFrame;
         CharacterLastTown = chosen.LastTown;
+        CharacterAreaId = chosen.AreaId;
         if (Assign is not null)
         {
             var (area, assigned) = Assign(this);
@@ -152,6 +153,10 @@ public sealed class LoginServerSession(AccountService accounts)
 
     /// <summary>The chosen character's last town (WorldAreas Id, null = none yet): where Play puts it.</summary>
     public string? CharacterLastTown { get; private set; }
+
+    /// <summary>The area the chosen character was in when it last logged out (WorldAreas Id; the starting area on a fresh
+    /// character): where Play puts a character that has not finished the campaign. The Gateway reports it on disconnect.</summary>
+    public string? CharacterAreaId { get; private set; }
 
     /// <summary>Picks the area and ticket for Play (GameServer.Auth: the instance registry). Without it: Lioneye's
     /// Watch with a fresh ticket.</summary>

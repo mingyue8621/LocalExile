@@ -36,6 +36,21 @@ public static class WorldAreaTowns
         string.IsNullOrEmpty(lastTown) ? StartingAreaHash
             : hideout ?? (towns.FirstOrDefault(t => t.Id == lastTown) is { Id: not null } town ? town.Hash16 : StartingAreaHash);
 
+    /// <summary>
+    /// Where a login puts a character that has not finished the campaign: back in the area it logged out in
+    /// (<paramref name="lastArea"/>, a WorldAreas Id), which may be a combat area. An account hideout is deliberately not
+    /// among the choices — the endgame's homes are for a character that has finished it. A character that has been in a town
+    /// but whose saved area is still the starting one (a save written before the Gateway reported areas) or one a login may
+    /// not enter falls back to its last town, then to the start; so does one with nothing recorded.
+    /// </summary>
+    public static ushort LoginArea(string? lastTown, string? lastArea, IReadOnlyList<(string Id, ushort Hash16)> towns,
+        IReadOnlyDictionary<string, ushort> loginAreas)
+    {
+        if (!string.IsNullOrEmpty(lastArea) && loginAreas.TryGetValue(lastArea, out ushort back))
+            return back == StartingAreaHash && !string.IsNullOrEmpty(lastTown) ? LoginArea(lastTown, towns) : back;
+        return LoginArea(lastTown, towns);
+    }
+
     /// <summary>The town rows of the WorldAreas table, in table order; <see cref="Default"/> without the table.</summary>
     public static IReadOnlyList<(string Id, ushort Hash16)> Load(ClientTable? worldAreas)
     {

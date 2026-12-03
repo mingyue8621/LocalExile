@@ -65,4 +65,27 @@ public class WorldAreaTownsTests
         Assert.Equal(TwilightStrand, WorldAreaTowns.LoginArea("", towns, hideout));
         Assert.Equal(LioneyesWatch, WorldAreaTowns.LoginArea("1_1_town", towns, null));
     }
+
+    // A character that has not finished the campaign is put back where it logged out, combat area or not. There is no
+    // hideout among the choices: the endgame's homes are for a character that has finished it.
+    [Fact]
+    public void A_campaign_character_logs_back_in_the_area_it_logged_out_in()
+    {
+        IReadOnlyList<(string, ushort)> towns = [("1_1_town", LioneyesWatch), ("1_2_town", ForestEncampment)];
+        IReadOnlyDictionary<string, ushort> areas = new Dictionary<string, ushort>(StringComparer.Ordinal)
+        {
+            ["1_1_1"] = TwilightStrand, ["1_1_2"] = 0x7ad2, ["1_1_town"] = LioneyesWatch,
+            ["1_2_town"] = ForestEncampment, ["1_2_1"] = 0x8001,
+        };
+        // Where it logged out wins, with a town behind it or not.
+        Assert.Equal(0x7ad2, WorldAreaTowns.LoginArea("1_1_town", "1_1_2", towns, areas));
+        Assert.Equal(0x7ad2, WorldAreaTowns.LoginArea(null, "1_1_2", towns, areas));
+        // A save still carrying the starting area after a town was entered is stale: its last town wins.
+        Assert.Equal(LioneyesWatch, WorldAreaTowns.LoginArea("1_1_town", "1_1_1", towns, areas));
+        // Nothing recorded, or an area a login may not enter: the last town.
+        Assert.Equal(ForestEncampment, WorldAreaTowns.LoginArea("1_2_town", null, towns, areas));
+        Assert.Equal(LioneyesWatch, WorldAreaTowns.LoginArea("1_1_town", "Maps/MapWhatever", towns, areas));
+        // Nothing at all: the start.
+        Assert.Equal(TwilightStrand, WorldAreaTowns.LoginArea(null, null, towns, areas));
+    }
 }

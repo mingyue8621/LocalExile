@@ -15,9 +15,15 @@ using GameServer.Core.World;
 /// </summary>
 sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accounts = null,
     IReadOnlyList<(string Id, ushort Hash16)>? towns = null, Func<string, ushort?>? loginHideout = null,
+    IReadOnlyDictionary<string, ushort>? loginAreas = null, Func<string, bool>? finishedCampaign = null,
     TimeProvider? clock = null)
 {
     private readonly IReadOnlyList<(string Id, ushort Hash16)> _towns = towns ?? WorldAreaTowns.Default;
+    // Empty without the WorldAreas table: a campaign character then falls back to its last town, as before.
+    private readonly IReadOnlyDictionary<string, ushort> _loginAreas = loginAreas ?? new Dictionary<string, ushort>();
+    // Absent (a caller that does not read the save): every character counts as still in the campaign, so the area it
+    // logged out in wins over the hideout — the same fallback to its last town either way.
+    private readonly Func<string, bool>? _finishedCampaign = finishedCampaign;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public InstanceRegistry Registry => registry;
@@ -186,9 +192,14 @@ sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accoun
     public (ushort Area, uint Ticket) AssignStart(LoginServerSession session, LoginLink link)
     {
         string character = session.CharacterName ?? "?";
-        // Explicitly selected homes take precedence over town progression, but only for a character that has entered a
-        // town: one still on the Twilight Strand is never pulled into the account's hideout (see WorldAreaTowns.LoginArea).
-        ushort area = WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns, loginHideout?.Invoke(character));
+        // A character that has finished the campaign logs in at its hideout, else at its last town, as the game does: the
+        // endgame is played from towns and hideouts, never from a campaign area left behind. One still in the campaign is
+        // put back in the area it logged out in (which may be a combat area), falling back to its last town and then to
+        // the start (WorldAreaTowns.LoginArea).
+        bool finished = _finishedCampaign?.Invoke(character) == true;
+        ushort area = finished
+            ? WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns, loginHideout?.Invoke(character))
+            : WorldAreaTowns.LoginArea(session.CharacterLastTown, session.CharacterAreaId, _towns, _loginAreas);
         if (accounts is not null)
         {
             var canonical = accounts.FindCharacter(character);
@@ -484,6 +495,14 @@ sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accoun
             }
             case "leave":
             {
+                // Where it logged out: a character still in the campaign is logged back in there. Recorded for every leave
+                // (and before the instance is given up) so the value is never the one from a login before it.
+                if (req.AreaId is { Length: > 0 } leftIn && accounts is not null)
+                {
+                    var recorded = accounts.SetArea(info.Character, leftIn);
+                    if (!recorded.Ok)
+                        Console.WriteLine($"[auth] {info.Character}: logged-out area {leftIn} not recorded ({recorded.Error})");
+                }
                 lock (_lifecycle)
                 {
                     if (!_tickets.TryRemove(req.Ticket, out _)) return new ControlResponse { Ok = true };

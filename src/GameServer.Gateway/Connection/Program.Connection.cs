@@ -453,7 +453,8 @@ public partial class Program
             }
         }
         else if (entered is not null) Instances.Leave(entered);   // ended before its Player existed
-        if (ticket != 0) await InstanceControl.CallAsync(new ControlRequest { Op = "leave", Ticket = ticket });
+        // The area it was in goes with the leave: a character still in the campaign logs back in there (Auth's area_id).
+        if (ticket != 0) await InstanceControl.CallAsync(new ControlRequest { Op = "leave", Ticket = ticket, AreaId = left?.Layout.Id });
         string? dump = left is not null && PacketHistory.DumpFolder is { } folder
             ? left.Connection.Session.Packets.Dump(folder, remote, $"{remote} {CharacterName(left)} in {left.Layout.Id} seed {left.Seed}: {reason ?? "?"}")
             : null;

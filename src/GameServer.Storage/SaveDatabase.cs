@@ -320,6 +320,24 @@ public sealed class SaveDatabase : IDisposable
             ? value.GetString() : null;
     });
 
+    /// <summary>A character's saved quest flags (QuestFlags.dat Ids, <c>character_saves.quest_flags</c>), empty when it has
+    /// none, or null when the character has no save: Auth's read of the campaign progress the Gateway wrote. Session flags
+    /// never reach this column, so a flag here was earned.</summary>
+    public IReadOnlyList<string>? CharacterQuestFlags(string character) => Read(() =>
+    {
+        using (var c = Command("SELECT quest_flags, 1 FROM character_saves WHERE name = $name AND deleted_utc IS NULL", ("$name", character)))
+        using (var r = c.ExecuteReader())
+            if (r.Read())
+                return r.IsDBNull(0)
+                    ? []
+                    : System.Text.Json.JsonSerializer.Deserialize<List<string>>(r.GetString(0)) ?? [];
+        if (Relational || Get(Table.Characters, character) is not { } json) return null;
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        return doc.RootElement.TryGetProperty("QuestFlags", out var flags) && flags.ValueKind == System.Text.Json.JsonValueKind.Array
+            ? [.. flags.EnumerateArray().Where(f => f.ValueKind == System.Text.Json.JsonValueKind.String).Select(f => f.GetString()!)]
+            : [];
+    });
+
     /// <summary>The id of a character's main ascendancy (Ascendancy.dat Id), or null when it has none.</summary>
     public string? Ascendancy(string character) => Read(() =>
     {
