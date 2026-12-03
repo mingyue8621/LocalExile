@@ -94,6 +94,9 @@ public static partial class Game
             || BossKits.IsUnsafeGenericTarget(effect)
             || (catalog.IsAura(effect) && !catalog.IsAttack(effect))
             || (variety is not null && BossKits.IsMissingContactAnimationPool(catalog, variety, effect))
+            // A projectile row its .act has no clip for: the client dereferences the null clip (BossKits
+            // .IsUnplayableProjectileRow). A spectre is a player minion, so it takes the player's game down with it.
+            || (variety is not null && BossKits.IsUnplayableProjectileRow(catalog, variety, effect))
             || catalog.HasType(effect, "Triggered") || catalog.HasType(effect, "RemoteMined"))
             return false;
         foreach (var stat in catalog.EffectStats(effect, 1))
