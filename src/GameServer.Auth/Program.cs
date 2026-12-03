@@ -169,13 +169,11 @@ static async Task Serve(LoginServerKeys keys)
     uint? fixedSeed = uint.TryParse(Environment.GetEnvironmentVariable("Game_SEED"), out var s) ? s : null;
     // The WorldAreas loads run on a thread of their own: the buffers ArrayPool keeps for a thread go with it, then one
     // collection gives their memory back (performance.md).
-    var (towns, hideouts, hideoutAreas, loginAreas, randomAreas, inPlaceOfOne, mapAreas) = Isolated(() =>
+    var (towns, hideouts, hideoutAreas, randomAreas, inPlaceOfOne, mapAreas) = Isolated(() =>
     {
         var towns = GameServer.Core.World.WorldAreaTowns.Load(worldAreas);
         var hideouts = GameServer.Core.World.WorldAreaHideouts.Load(worldAreas);
         var hideoutAreas = GameServer.Core.World.WorldAreaHideouts.LoadAreas(worldAreas);
-        // The areas a campaign character may be logged back into: every playable row, towns included (WorldAreaLogin).
-        var loginAreas = GameServer.Core.World.WorldAreaLogin.LoadAreas(worldAreas);
         var randomAreas = Environment.GetEnvironmentVariable("Game_RANDOM_SEEDS") == "0" || Environment.GetEnvironmentVariable("Game_SERVER_LEVELS") == "0"
             ? new HashSet<ushort>()
             : GameServer.Core.World.ServerLevelAreas.Hashes(worldAreas,
@@ -184,7 +182,7 @@ static async Task Serve(LoginServerKeys keys)
             levelAreas.Where(r => r.SeedInPlaceOfOne is not null).ToDictionary(r => r.AreaId, r => r.SeedInPlaceOfOne!.Value, StringComparer.Ordinal));
         // The areas a map item opens: a map nobody captured is played at a random seed (WorldAreaMaps, AreaSeeds).
         var mapAreas = GameServer.Core.World.WorldAreaMaps.Load(worldAreas, ClientTables.TableOrNull("Maps"));
-        return (towns, hideouts, hideoutAreas, loginAreas, randomAreas, inPlaceOfOne, mapAreas);
+        return (towns, hideouts, hideoutAreas, randomAreas, inPlaceOfOne, mapAreas);
     });
     GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     Console.WriteLine($"[auth] random seeds for {randomAreas.Count} server-generated area(s) and {mapAreas.Count} map area(s) " +
@@ -206,11 +204,10 @@ static async Task Serve(LoginServerKeys keys)
         PersonalAreas = hideouts,
     };
     Console.WriteLine($"[auth] towns: {towns.Count} ({string.Join(", ", towns.Select(t => t.Id))})");
-    Console.WriteLine($"[auth] login areas: {loginAreas.Count} (campaign characters log back in where they logged out)");
-    // A hideout home only for a character that has finished the campaign; one still in it goes back to the area it was in.
+    // A hideout home only for a character that has finished the campaign; one still in it goes back to its last town.
     var directory = new InstanceDirectory(registry, accounts, towns, character =>
         CharacterHome.SelectedHideout(progress, character) is { } area && hideoutAreas.TryGetValue(area, out ushort hash) ? hash : null,
-        loginAreas, character => CharacterHome.FinishedCampaign(progress, character));
+        character => CharacterHome.FinishedCampaign(progress, character));
     _ = directory.ServeControlAsync(InstanceControl.Port);
     // The launcher's own way in (流放之路登录器.exe): account registration, a JSON line per request. Its own port, so the
     // login protocol below is untouched; the same Game_BIND, so it is local-only until the host opens it.

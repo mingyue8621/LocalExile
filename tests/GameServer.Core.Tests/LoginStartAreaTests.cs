@@ -10,19 +10,12 @@ namespace GameServer.Core.Tests;
 /// <summary>
 /// Where Play (login 0x0e) puts a character. A character that has finished the campaign (Act 10 Kitava's EndGameAvailable)
 /// logs in at the account hideout it was given, else at its last town — the endgame is played from towns and hideouts. One
-/// still in the campaign goes back to the area it logged out in, which may be a combat area, and is never put in a
-/// hideout. A character with nothing recorded at all starts on the Twilight Strand.
+/// still in the campaign comes back to its last town, the main town of the act it is in, and is never put in a hideout nor
+/// dropped into the combat area it logged out in. A character with nothing recorded at all starts on the Twilight Strand.
 /// </summary>
 public sealed class LoginStartAreaTests
 {
-    const ushort LioneyesWatch = 0x235c, TwilightStrand = 0xf00a, ToweringHideout = 0x9f31, MudFlats = 0x7ad2;
-
-    static readonly Dictionary<string, ushort> Areas = new(StringComparer.Ordinal)
-    {
-        ["1_1_1"] = TwilightStrand,
-        ["1_1_2"] = MudFlats,
-        ["1_1_town"] = LioneyesWatch,
-    };
+    const ushort LioneyesWatch = 0x235c, TwilightStrand = 0xf00a, ToweringHideout = 0x9f31;
 
     static AccountLogin LoginRequest(string name, string password) =>
         new(2, name, new byte[32], AccountService.ClientPasswordDigest(password), new byte[32], false, false, 0x40, 0);
@@ -64,27 +57,20 @@ public sealed class LoginStartAreaTests
         Assert.True(accounts.CreateCharacter(account.Id, "Hero", CharacterClass.Witch, "Standard").Ok);
         arrange(db, accounts);
         var directory = new InstanceDirectory(new InstanceRegistry(), accounts, [("1_1_town", LioneyesWatch)],
-            _ => hideout, Areas, finished);
+            _ => hideout, finished);
         return await PlayArea(directory, accounts, "tester", "pw1234");
     }
 
     [Fact]
-    public async Task A_campaign_character_comes_back_to_the_area_it_logged_out_in()
+    public async Task A_campaign_character_comes_back_to_its_last_town()
     {
-        // A hideout is set up, but a character that has not finished the campaign is never put in one.
+        // A hideout is set up, but a character that has not finished the campaign is never put in one; the area it logged
+        // out in (1_1_2) is not where it comes back either — the town of that act is.
         ushort area = await Login(ToweringHideout, _ => false, (_, accounts) =>
         {
             Assert.True(accounts.SetLastTown("Hero", "1_1_town").Ok);
             Assert.True(accounts.SetArea("Hero", "1_1_2").Ok);
         });
-        Assert.Equal(MudFlats, area);
-    }
-
-    [Fact]
-    public async Task A_saved_area_still_on_the_start_after_a_town_falls_back_to_the_last_town()
-    {
-        // What every character written before the Gateway reported areas carries: the starting area, whatever its town.
-        ushort area = await Login(null, _ => false, (_, accounts) => Assert.True(accounts.SetLastTown("Hero", "1_1_town").Ok));
         Assert.Equal(LioneyesWatch, area);
     }
 

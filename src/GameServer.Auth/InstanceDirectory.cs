@@ -15,14 +15,11 @@ using GameServer.Core.World;
 /// </summary>
 sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accounts = null,
     IReadOnlyList<(string Id, ushort Hash16)>? towns = null, Func<string, ushort?>? loginHideout = null,
-    IReadOnlyDictionary<string, ushort>? loginAreas = null, Func<string, bool>? finishedCampaign = null,
-    TimeProvider? clock = null)
+    Func<string, bool>? finishedCampaign = null, TimeProvider? clock = null)
 {
     private readonly IReadOnlyList<(string Id, ushort Hash16)> _towns = towns ?? WorldAreaTowns.Default;
-    // Empty without the WorldAreas table: a campaign character then falls back to its last town, as before.
-    private readonly IReadOnlyDictionary<string, ushort> _loginAreas = loginAreas ?? new Dictionary<string, ushort>();
-    // Absent (a caller that does not read the save): every character counts as still in the campaign, so the area it
-    // logged out in wins over the hideout — the same fallback to its last town either way.
+    // Absent (a caller that does not read the save): every character counts as still in the campaign, so the account
+    // hideout is never used — the last town is.
     private readonly Func<string, bool>? _finishedCampaign = finishedCampaign;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -193,13 +190,12 @@ sealed class InstanceDirectory(InstanceRegistry registry, AccountService? accoun
     {
         string character = session.CharacterName ?? "?";
         // A character that has finished the campaign logs in at its hideout, else at its last town, as the game does: the
-        // endgame is played from towns and hideouts, never from a campaign area left behind. One still in the campaign is
-        // put back in the area it logged out in (which may be a combat area), falling back to its last town and then to
-        // the start (WorldAreaTowns.LoginArea).
+        // endgame is played from towns and hideouts, never from a campaign area left behind. One still in the campaign
+        // comes back to its last town — the main town of the act it is in — and never to a hideout.
         bool finished = _finishedCampaign?.Invoke(character) == true;
         ushort area = finished
             ? WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns, loginHideout?.Invoke(character))
-            : WorldAreaTowns.LoginArea(session.CharacterLastTown, session.CharacterAreaId, _towns, _loginAreas);
+            : WorldAreaTowns.LoginArea(session.CharacterLastTown, _towns);
         if (accounts is not null)
         {
             var canonical = accounts.FindCharacter(character);
