@@ -131,30 +131,42 @@ public sealed class FortificationState
         nextHitGain = now + Math.Max(0, carried.HitDelay);
     }
 
+    /// <summary>A backwards step this large is a new time base, not two runtimes disagreeing about the same moment: the
+    /// clock is the area's, and entering another area starts it again from zero (seconds or minutes behind the old
+    /// base), while a projectile frame that is ahead of the area's own frame is milliseconds.</summary>
+    const double NewTimeBaseSeconds = 1;
+
     void Advance(double now)
     {
         if (!double.IsFinite(now) || now < 0) throw new ArgumentOutOfRangeException(nameof(now));
-        // The clock is the area's (the connection's Clock is that instance's stopwatch), so entering another area starts it
-        // again from zero. A session kept on the connection then still holds deadlines from the old time base, and its
-        // first advance would see time run backwards (a boss room, 2026-11-13: every hit on The Depraved Trinity threw
-        // out of the whole frame). A new time base is not a caller error: start over on it.
-        // This subsumes the upstream "an earlier read is no time passing" clamp: both avoid a negative delta, but a new
-        // area's time base must clear the old grants rather than freeze them until the old deadlines finally elapse.
         if (now < lastTime)
         {
-            grants.Clear();
-            StackSeconds = 0;
-            nextHitGain = double.NegativeInfinity;
-            lastTime = now;
-            return;
+            double backwards = lastTime - now;
+            if (backwards > NewTimeBaseSeconds)
+            {
+                // A session kept on the connection still holds deadlines from the old area, and its first advance here
+                // would see time run backwards (a boss room, 2026-11-13: every hit on The Depraved Trinity threw out of
+                // the whole frame). Move those deadlines onto the new base rather than dropping the grants: their
+                // remaining lifetimes are what the stacks are worth, and the carried state (RestoreFortification)
+                // already keeps fortification across an area change. Upstream's clamp would instead keep the old
+                // deadlines and hold the session frozen — its stacks never expiring — until they finally elapse.
+                for (int i = 0; i < grants.Count; i++)
+                    grants[i] = grants[i] with { ExpiresAt = grants[i].ExpiresAt - backwards };
+                if (double.IsFinite(nextHitGain)) nextHitGain -= backwards;
+                lastTime = now;
+                return;
+            }
+            // The projectile runtime's time can run a little ahead of the area's frame time: an earlier read is no time
+            // passing (upstream's clamp).
+            now = lastTime;
         }
         if (double.IsFinite(lastTime))
         {
             double from = lastTime;
             // The deadlines are walked from a snapshot: an owner can re-enter through Changed (a stat step that reads
-            // Fortification again) or run the cast on a pool thread after an await, and the time-base reset above
-            // clears the live list — enumerating it then threw "Collection was modified" out of a whole frame
-            // (2026-11-24). The seconds are still accounted on exactly the deadlines this call could see.
+            // Fortification again) or run the cast on a pool thread after an await, and the list can change under the
+            // walk — enumerating it then threw "Collection was modified" out of a whole frame (2026-11-24). The seconds
+            // are still accounted on exactly the deadlines this call could see.
             Grant[] deadlines = [.. grants];
             foreach (double boundary in deadlines.Select(g => g.ExpiresAt).Where(t => t > from && t < now)
                 .Distinct().Order().Append(now))
