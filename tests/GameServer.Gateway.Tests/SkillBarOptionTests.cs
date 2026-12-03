@@ -130,6 +130,29 @@ public class SkillBarOptionTests
         }
     }
 
+    // The automatic placement writes the effect's name, a player's bind writes the gem binding: both are the same
+    // skill, and moving it to another slot takes it off the slot it was on (2026-12-03 live: the placement put
+    // KineticBolt on W, the player bound it to the right mouse button and W kept it).
+    [Fact]
+    public void Moving_a_skill_to_another_slot_takes_it_off_the_one_it_was_on()
+    {
+        string character = "MoveBar" + Guid.NewGuid().ToString("N");
+        CharacterSaves.SetSkillBar(character, 4, "KineticBolt");
+        SkillBarLayout.Bind(character, 2, "Gem/" + Guid.NewGuid().ToString("N") + "/KineticBolt");
+        var bar = CharacterSaves.Load(character)!.SkillBar!;
+        Assert.False(bar.ContainsKey(4));
+        Assert.StartsWith("Gem/", bar[2]);
+
+        // A replaced skill still held by another slot stays there, and stays out of the automatic placement.
+        CharacterSaves.SetSkillBar(character, 5, "RollingMagma");
+        CharacterSaves.SetSkillBar(character, 6, "RollingMagma");
+        SkillBarLayout.Bind(character, 5, "ShieldCharge");
+        bar = CharacterSaves.Load(character)!.SkillBar!;
+        Assert.Equal("ShieldCharge", bar[5]);
+        Assert.Equal("RollingMagma", bar[6]);
+        Assert.DoesNotContain("RollingMagma", SkillBarLayout.Unassigned(CharacterSaves.Load(character)));
+    }
+
     // C→S 0x4f is framed, saved per slot, and goes back in 0x53's raw (little-endian) +0x2a mask; a bar sent with 0 there
     // cleared the player's "Always Attack Without Moving".
     [Fact]

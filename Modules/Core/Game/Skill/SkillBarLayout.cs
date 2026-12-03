@@ -35,22 +35,51 @@ public static class SkillBarLayout
     public static HashSet<string> Unassigned(CharacterSaves.Save? save) =>
         (save?.ModuleData?.GetValueOrDefault(UnassignedKey) ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
 
+    /// <summary>Whether two bar entries are the same skill in the same gem: the same gem binding, or the same effect
+    /// one of them names without its gem (the automatic placement writes the effect, a player's bind writes the gem).</summary>
+    static bool SameSkill(string a, string b)
+    {
+        bool gemA = TryGemBinding(a, out Guid idA, out string effectA);
+        bool gemB = TryGemBinding(b, out Guid idB, out string effectB);
+        if (gemA && gemB) return idA == idB;
+        return (gemA ? effectA : a) == (gemB ? effectB : b);
+    }
+
+    /// <summary>Puts <paramref name="entry"/> on <paramref name="slot"/>. A skill sits in one slot: the copies of it
+    /// on other slots go with the bind, as the client moved its one copy there (2026-12-03: the automatic placement
+    /// had put KineticBolt on W, the player bound it to the right mouse button, and W kept it until it was cleared by
+    /// hand). The skill a bind replaces leaves the bar only when no other slot still holds it, and only then joins the
+    /// unassigned set (a skill the player keeps elsewhere stays; the automatic placement never refills it).</summary>
     public static void Bind(string character, byte slot, string entry)
     {
         Saves.Atomically(() =>
         {
             var save = CharacterSaves.Load(character);
-            string? previous = save?.SkillBar?.GetValueOrDefault(slot);
+            var bar = save?.SkillBar is { } saved ? new Dictionary<int, string>(saved) : [];
             var unassigned = Unassigned(save);
             string effect = BoundGemEffect(entry) ?? entry;
-            bool changed = unassigned.Remove(effect);
+
+            // The other slots holding this same skill: it is one binding the player moved, not two.
+            List<int> moved = [];
+            string? previous = null;
+            foreach (var (otherSlot, otherEntry) in bar)
+            {
+                if (otherSlot == slot) { previous = otherEntry; continue; }
+                if (entry.Length > 0 && SameSkill(otherEntry, entry)) moved.Add(otherSlot);
+            }
+            foreach (int otherSlot in moved) bar.Remove(otherSlot);
+
+            bool changed = effect.Length > 0 && unassigned.Remove(effect);
             if (!string.IsNullOrEmpty(previous) && !previous.StartsWith("Action/"))
             {
                 string previousEffect = BoundGemEffect(previous) ?? previous;
-                if (previousEffect != effect) changed |= unassigned.Add(previousEffect);
+                bool keptElsewhere = previousEffect != effect
+                    && bar.Any(kv => kv.Key != slot && SameSkill(kv.Value, previous));
+                if (previousEffect != effect && !keptElsewhere) changed |= unassigned.Add(previousEffect);
             }
             if (changed) CharacterSaves.ChangeModuleData(character, UnassignedKey, _ => string.Join('|', unassigned.Order()));
-            CharacterSaves.SetSkillBar(character, slot, entry);
+            if (moved.Count > 0) CharacterSaves.UpdateSkillBar(character, moved, [(slot, entry)]);
+            else CharacterSaves.SetSkillBar(character, slot, entry);
             return true;
         });
     }
