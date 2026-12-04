@@ -428,6 +428,12 @@ public sealed class MapDevice
                 }
             }
             if (area is null) { why = $"{maps[0].Name} opens no known area."; return null; }
+            // A map's own modifier can override the area level: the unique Synthesis maps carry
+            // MapMonsterLevelOverrideSynthesisGuardian_ (81) while their tier would open 82, and Blight's synthetic
+            // maps do the same with map_item_level_override.
+            if (mods is not null && maps[0].Mods.Count > 0
+                && _runs.Of(maps, mods).Get(Stat.MapItemLevelOverride) is int levelOverride and > 0)
+                area = area with { Level = levelOverride };
             var extras = slots.Where(s => !s.IsMap).ToList();
             if (!_runs.FragmentsAllowed(extras, area.Level, out why)) return null;
             PantheonCatalog.Soul? pantheonSoul = null;
