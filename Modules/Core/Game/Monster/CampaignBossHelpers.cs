@@ -383,13 +383,32 @@ internal static class CampaignBossHelpers
     public static async Task SetGateLocked(Player runner, ArenaGate gate, bool locked)
     {
         if (gate.Locked == locked) return;
+        // A door never shuts on a player: the lock waits until whoever stands in its hull has walked out. Closing anyway
+        // put the hull over the player's own cell in Barrier, and every move out of it was then refused (the Grand
+        // Arena's Daresso doors, live report 2026-12-04: the player could not move at all).
+        if (locked && gate.HasBlockage && Pinned(runner, gate)) return;
         gate.Locked = locked;
+        // A type without TriggerableBlockage has no client collision at all (the Grand Arena's Daresso doors), so its
+        // transition state is a decorative clip and its only real effect would be a server-side Barrier the client knows
+        // nothing about: an invisible wall. Nothing is sent for such a gate.
+        if (!gate.HasBlockage) return;
         byte state = locked ? gate.LockedState : gate.UnlockedState;
         await SendWorldRecord(runner, gate.Id, InstanceEntities.TransitionableUpdate(gate.Id, (byte)gate.TransitionableIndex, state), null);
-        if (gate.HasBlockage)
-            await SendWorldRecord(runner, gate.Id, InstanceEntities.BlockageUpdate(gate.Id, locked), null);
+        await SendWorldRecord(runner, gate.Id, InstanceEntities.BlockageUpdate(gate.Id, locked), null);
         foreach (var p in ActivePlayers(runner))
             SyncGateForPlayer(p, gate);
+    }
+
+    /// <summary>Whether any player of the instance stands in the gate's hull (a closing gate waits for them).</summary>
+    static bool Pinned(Player runner, ArenaGate gate)
+    {
+        var hull = GateBarrierCells(runner, gate);
+        if (hull.Count == 0) return false;
+        double now = AreaTime(runner);
+        foreach (var p in ActivePlayers(runner))
+            if (p.PlayerLife > 0 && !p.Paused && hull.Contains(p.Walk.Position(now)))
+                return true;
+        return false;
     }
 
     static HashSet<(int X, int Y)> GateBarrierCells(Player player, ArenaGate gate)
@@ -409,10 +428,23 @@ internal static class CampaignBossHelpers
         return [];
     }
 
-    public static void SyncGateForPlayer(Player player, ArenaGate gate)
+    public static void SyncGateForPlayer(Player player, ArenaGate gate) => SyncGateForPlayer(player, gate, AreaTime(player));
+
+    internal static void SyncGateForPlayer(Player player, ArenaGate gate, double now)
     {
         var map = SyncedGateStates.GetValue(player, _ => []);
         if (map.TryGetValue(gate.Id, out bool applied) && applied == gate.Locked)
+            return;
+        if (!gate.HasBlockage)
+        {
+            // No TriggerableBlockage in the type: the client has no collision for it, so the server must not invent one.
+            map[gate.Id] = gate.Locked;
+            ApplyGateBlocking(player, gate, locked: false);
+            return;
+        }
+        // Deferred, not dropped: the stored state stays unlocked, so the next tick tries again once the player is clear.
+        if (gate.Locked && player.PlayerLife > 0 && !player.Paused
+            && GateBarrierCells(player, gate).Contains(player.Walk.Position(now)))
             return;
         map[gate.Id] = gate.Locked;
         ApplyGateBlocking(player, gate, gate.Locked);
