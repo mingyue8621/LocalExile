@@ -274,6 +274,12 @@ internal static class Act6To8Driver
                 !boss.Dead && boss.ActionGeneration == gen
                     ? SendWorldRecord(runner, id, InstanceProtocol.ChannelFinished(id, seq), $"0x01ae boss 0x{id:x} channel 0x{seq:x4} ended")
                     : Task.CompletedTask);
+        // A skill whose .act has no key for its action — or none at all, Brutus' BrutusHook and BrutusGroundSlam carry
+        // no Animation row — plays no clip on the client, and this path never runs Monsters.MonsterSwingCore's own
+        // substitute (MonsterSkillClips): send the model's matching clip right after the action.
+        if (sent && boss.Variety is { } variety)
+            await MonsterSkillClips.PlayMissing(runner, id, variety.Id, effect,
+                log is null ? null : $"0x01b2 boss 0x{id:x}");
         return sent ? gen : null;
     }
 

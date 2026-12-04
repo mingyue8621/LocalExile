@@ -36,7 +36,15 @@ public static class MonsterSkillClips
     {
         if (a.Summon is { KeepsAttack: false } || a.Effect is not int row || m.Variety is not { } variety)
             return Task.CompletedTask;
-        if (For(variety.Id, Game.SkillsFor(player).EffectId(row)) is not { } clip) return Task.CompletedTask;
+        return PlayMissing(player, id, variety.Id, row, log);
+    }
+
+    /// <summary>The same substitute clip for a skill cast outside <see cref="Monsters.MonsterSwingCore"/>: a
+    /// hand-scripted controller's 0x1ab (Act6To8Driver.CastAction and its callers) never runs that path, and a boss
+    /// whose skill carries no Animation row at all (Brutus' BrutusHook and BrutusGroundSlam) stands still otherwise.</summary>
+    public static Task PlayMissing(Player player, uint id, string? varietyId, int effectRow, string? log)
+    {
+        if (For(varietyId, Game.SkillsFor(player).EffectId(effectRow)) is not { } clip) return Task.CompletedTask;
         return Game.SendWorldRecord(player, id, InstanceProtocol.AnimationUpdate(id, 0, clip.Index, 1f),
             log is null ? null : $"{log}, its .act has no key for it: plays {clip.Name} #{clip.Index}");
     }

@@ -210,6 +210,10 @@ public static class Act9To10Encounters
                        targetObjectId: targetObjectId),
                    .. InstanceProtocol.ActionEnded(bossId)],
             $"[{tag}] {SkillsFor(runner).EffectId(effect)}");
+        // A skill whose .act has no key for its action plays no clip on the client; this path does not run
+        // Monsters.MonsterSwingCore's own substitute, so send the model's clip here (MonsterSkillClips).
+        if (sent && boss.Variety is { } variety)
+            await MonsterSkillClips.PlayMissing(runner, bossId, variety.Id, effect, $"[{tag}] 0x01b2 boss 0x{bossId:x}");
         return sent ? (generation, atk) : null;
     }
 

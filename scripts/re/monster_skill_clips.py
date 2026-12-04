@@ -7,7 +7,8 @@
 # Why the table exists: a monster skill's action clip is chosen on the client from the GrantedEffects row's Animation,
 # then that Animation's Id looked up in the model's .act (root or stance chain; monster_contacts.stance_entry only walks
 # the stance it is in). 110 variety/effect pairs in 3.29 name an Animation whose Id the .act does not have, so the actor
-# stands still through the cast (audit 2026-12-04, scripts/re/monster_skill_coverage.py + ot_components.py).
+# stands still through the cast (audit 2026-12-04, scripts/re/monster_skill_coverage.py + ot_components.py). A skill
+# whose Animation row is NULL has no row to ask for at all and stands still the same way (Brutus).
 #
 # Only the pairs whose rig does carry the matching motion are listed. The ones left out on purpose:
 #   * no motion on the rig at all: ThaumaturgyMoltenEruptionDaemon (bubbles.ao, idle/start only), BarghestBoss (no
@@ -108,6 +109,27 @@ DECISIONS = {
     ("Metadata/Monsters/LeagueHarvest/Green/HarvestDevourerT3", "GTHarvestDevourerSummonShroomRing"): 'summon',
     ("Metadata/Monsters/LeagueExpedition/Zombies/ExpeditionZombieLargeExplodeOnDeath", "GSExpeditionZombieOnDeath"):
         'death_explosion_01',
+
+    # Skills whose GrantedEffects.Animation is NULL: the client has no row to ask the .act for and plays nothing at
+    # all (Brutus' chain hook and ground slam, live 2026-12-04; his spiked ground carries SpellAreaOfEffect and plays).
+    # The same Brute.ao/rig.amd serve every variety below; Act6To8Driver.CastAction sends this clip after its 0x1ab.
+    ("Metadata/Monsters/Brute/BossBrute", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/BossBrute", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/BossBruteStandalone", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/BossBruteStandalone", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/BossBruteGAUNTLET", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/BossBruteGAUNTLET", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/MapBossBrute", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/MapBossBrute", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/MapBossBruteStandalone", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/MapBossBruteStandalone", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/MapBossBruteStandaloneAtlasUber", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/MapBossBruteStandaloneAtlasUber", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/MapBossBruteShaper", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/MapBossBruteShaper", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/EndlessLedge2BossBrute", "BrutusHook"): 'spellcast_chain_out',
+    ("Metadata/Monsters/Brute/EndlessLedge2BossBrute", "BrutusGroundSlam"): 'groundslam2',
+    ("Metadata/Monsters/Brute/MapBossBrutePantheon", "BrutusHook"): 'spellcast_chain_out',
 }
 
 def main():
