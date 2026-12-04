@@ -407,20 +407,13 @@ public static partial class Game
                     && frameStart + 1e-9 >= player.LockstepActionBackswingUntil;
                 bool earlySkillCancel = free && player.LockstepCastWindow is { } cw
                     && frameStart < cw.Start + cw.Duration;
-                bool attackReadyForSkill = earlySkillCancel
-                    || (player.NextAttackAt <= queueHorizon && player.LockstepActionBackswingUntil <= queueHorizon);
-                bool canStartSkill = LockstepSkillCanStart(player, player.LockstepSkill.Skill);
-                if (skillFree && !canStartSkill && player.LockstepSkill.Pending)
-                {
-                    // Temporary diagnosis (remove with the investigation): the pending use is dropped here with no
-                    // other trace, so print the reason the skill cannot start.
-                    var waitingGem = GemSkillEffects(player).FirstOrDefault(g => g.Id == player.LockstepSkill.Skill);
-                    Console.WriteLine($"[gateway] {player.Connection.Remote} lockstep skill 0x{player.LockstepSkill.Skill:x4}"
-                        + $" {(waitingGem.Name ?? "(not a gem skill)")}: cannot start (disabled:"
-                        + $" {GemSkillInstanceDisabled(player, waitingGem.Effect, player.LockstepSkill.Skill) ?? "no"}"
-                        + $", mana {player.PlayerMana})");
-                    player.LockstepSkill.ClearPending();
-                }
+                int? effect = null;
+                bool canStartSkill = player.LockstepSkill.Active && LockstepSkillCanStart(player, player.LockstepSkill.Skill, out effect);
+                // Due consumes a released tap. Leave it queued until the frame containing the next leap.
+                double leapRepeatAt = LockstepLeapRepeatAt(player, effect, frameStart);
+                bool attackReadyForSkill = leapRepeatAt <= queueHorizon && (earlySkillCancel
+                    || player.NextAttackAt <= queueHorizon && player.LockstepActionBackswingUntil <= queueHorizon);
+                if (skillFree && !canStartSkill && player.LockstepSkill.Pending) player.LockstepSkill.ClearPending();
                 // Pinned (a spike trap's risen spikes: Pins.cs): no walk starts, and a use waits, as it walks up.
                 bool pinned = Pinned(player, at);
                 if (free && !pinned && attackReadyForUse && player.LockstepUse is { } candidate
@@ -852,6 +845,7 @@ public static partial class Game
         player.LockstepCastWindow = null;
         double prevEnd = earlyCancel ? frameStart
             : Math.Max(player.LockstepActionBackswingUntil, Math.Max(player.NextAttackAt, player.LockstepBusyUntil));
+        prevEnd = Math.Max(prevEnd, LockstepLeapRepeatAt(player, gem.Name is null ? null : gem.Effect, frameStart));
         double actualStart = prevEnd > frameStart && prevEnd <= frameEnd ? prevEnd : frameStart;
         player.LockstepActionStartedAt = actualStart;
         player.LockstepActionScheduledAt = actualStart;
@@ -900,11 +894,15 @@ public static partial class Game
 
     // Whether the requested skill can actually start right now (enabled and payable). Checked before HoldLockstepSkill
     // so an unpayable cast (e.g. insufficient mana) does not advance LockstepBusyUntil and block subsequent Moves.
-    static bool LockstepSkillCanStart(Player player, ushort skillId)
+    static bool LockstepSkillCanStart(Player player, ushort skillId) => LockstepSkillCanStart(player, skillId, out _);
+
+    static bool LockstepSkillCanStart(Player player, ushort skillId, out int? effect)
     {
+        effect = null;
         if (skillId == 0) return false;
         var gem = GemSkillEffects(player).FirstOrDefault(g => g.Id == skillId);
         if (gem.Name is null) return true;
+        effect = gem.Effect;
         if (GemSkillInstanceDisabled(player, gem.Effect, skillId) is not null) return false;
         if (SkillsFor(player).VaalBudget(gem.Effect, gem.Level) is not null) return true;
         if (PaysOnUse(player, skillId, gem.Effect) && !CanPaySkillCost(player, skillId)) return false;
