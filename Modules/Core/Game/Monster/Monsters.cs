@@ -2689,6 +2689,10 @@ public static partial class Game
             ? (a.Summon is not null ? $"0x01d1 monster 0x{id:x} ({m.Label}) summons, cast time {seconds:0.00} s"
                 : $"0x01ab monster 0x{id:x} ({m.Label}) attacks the player with {(a.Effect is int used ? SkillsFor(player).EffectId(used) : null) ?? "its attack"} 0x{a.SkillId:x4}, attack time {seconds:0.00} s")
             : null)) return false;
+        // A skill whose .act has no key for its action plays no clip on the client: send the model's matching clip right
+        // after the action (MonsterSkillClips).
+        await MonsterSkillClips.PlayIfMissing(player, id, m, a,
+            ServerTrace.Combat || ServerTrace.Ai ? $"0x01b2 monster 0x{id:x} ({m.Label})" : null);
         if (MonsterKitHooks.HasActionLifecycleObservers && BossKits.EffectOf(m, a) is int observedEffect)
         {
             MonsterKitHooks.NotifyActionLifecycle(player, id, m, observedEffect, MonsterKitHooks.ActionLifecyclePhase.Started, startedAt);

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using GameServer.Core;
+using GameServer.Core.Diagnostics;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
 using GameServer.Core.World;
@@ -564,6 +565,10 @@ public static partial class MonsterSkills
             return InstanceProtocol.ActionStarted(id, from.X, from.Y, target.X, target.Y, a.SkillId, seq, player.MonsterOrderFlags,
                 targetObjectId: targetObject);
         }, $"0x01ab monster 0x{id:x} ({m.Label}) uses {use.Shape} skill 0x{a.SkillId:x4}, {seconds:0.00} s")) return;
+        // A skill whose .act has no key for its action plays no clip on the client: send the model's matching clip right
+        // after the action (MonsterSkillClips).
+        await MonsterSkillClips.PlayIfMissing(player, id, m, a,
+            ServerTrace.Combat || ServerTrace.Ai ? $"0x01b2 monster 0x{id:x} ({m.Label})" : null);
         if (!await WaitMonsterActionTime(player, id, m, action,
             startedAt + seconds * (StanceContact(player, m, a, seq) ?? .6) + warpDelay)) return;
         switch (use.Shape)

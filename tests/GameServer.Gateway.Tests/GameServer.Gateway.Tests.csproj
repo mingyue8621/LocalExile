@@ -16,6 +16,10 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- MonsterSkillClipTests: the same file the server reads, so the test covers what ships. Generated locally
+         (scripts/re/monster_skill_clips.py), like every other data/*.json. -->
+    <Content Include="..\..\data\monster-skill-clips.json" Link="data/monster-skill-clips.json"
+             Condition="Exists('..\..\data\monster-skill-clips.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\GameServer.Gateway\GameServer.Gateway.csproj" />
