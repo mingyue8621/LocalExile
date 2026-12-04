@@ -416,10 +416,14 @@ public static class AreaExits
         var list = rooms.Select(r =>
         {
             (string[] Descriptions, string? Row, int Into)? more = links?.Extra.TryGetValue(r, out var found) == true ? found : null;
+            var descriptions = Descriptions(more is { } m ? r.Descriptions.Concat(m.Descriptions) : r.Descriptions);
+            // The Vaal side area placed as an extra room names no exit on its node (see IsVaalSideAreaRoom): its arch is
+            // the way in, group 1.
+            if (!descriptions.Any(d => d.Kind == ExitKind.SideArea) && IsVaalSideAreaRoom(r))
+                descriptions.Add(new Description(ExitKind.SideArea, 1, true, null));
             return new LayoutRoom
             {
-                Room = r, Points = Points(files, r),
-                Descriptions = Descriptions(more is { } m ? r.Descriptions.Concat(m.Descriptions) : r.Descriptions),
+                Room = r, Points = Points(files, r), Descriptions = descriptions,
                 UnpairedLink = links?.Unpaired.Contains(r) == true,
                 LinkFeature = more?.Row,
                 LinkInto = more?.Into ?? -1,
@@ -445,6 +449,16 @@ public static class AreaExits
         }
         return points;
     }
+
+    /// <summary>A Vaal side area an area's graph has no node for is rolled as the ExtraTerrainFeatures row "VaalSideArea"
+    /// instead (<c>0x1420460e0</c>): its room (<c>vaal_side_area.arm</c>, the arch <c>portal_vaal_inmap.ao</c>) is placed
+    /// with the row's +0x29 "sidearea" and a node that names no exit, so nothing else tells the arch it is the way in. The
+    /// row only goes into the pool when the area rolled the side area (every map rolls it by chance), so the room's
+    /// presence is the roll: the arch takes group 1 (the parent's WorldAreas VaalArea list, else the map side areas, gives
+    /// the destination). Not the room of a side area's own layout: that one is placed without the row (its own
+    /// <c>vaal_side_area.arm</c> is the way back, which the module makes from its unused objects).</summary>
+    static bool IsVaalSideAreaRoom(PlacedRoom r) =>
+        r.FeatureDescriptions.Any(d => d.Equals("sidearea", StringComparison.OrdinalIgnoreCase));
 
     static List<Description> Descriptions(IEnumerable<string> descriptions)
     {

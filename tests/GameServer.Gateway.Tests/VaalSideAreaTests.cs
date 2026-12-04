@@ -125,4 +125,67 @@ public class VaalSideAreaTests
         Assert.Equal("MapSideArea1_3", AreaTransitionCatalog.VaalSideArea("MapWorldsBeach", 1)?.Id);
         Assert.Null(AreaTransitionCatalog.VaalSideArea("MapWorldsBeach", 2));
     }
+
+    [Fact]
+    public void TheVaalSideAreaExtraRoomArchIsTheWayIn()
+    {
+        // A graph with no side area node rolls the area as the ExtraTerrainFeatures row "VaalSideArea" (0x1420460e0):
+        // its room is placed with the row's "sidearea" and a node that names no exit (MapWorldsInfestedValley,
+        // 2026-12-05), so the room's presence is the roll and its arch the way in (group 1).
+        var room = Room("vaal_side_area", 0, []) with { Feature = "VaalSideArea", FeatureDescriptions = ["sidearea"] };
+
+        var (exits, _) = AreaExits.Resolve(Files(), [Record(room)], [At(30, 27)]);
+
+        var exit = Assert.Single(exits);
+        Assert.Equal(ExitKind.SideArea, exit.Kind);
+        Assert.Equal(1, exit.Number);
+        Assert.True(exit.Enabled);
+    }
+
+    [Fact]
+    public void ASideAreaRoomsOwnArchIsNoSecondWayIn()
+    {
+        // A side area's own layout places the same room without the row: that arch is the way back, which the module makes
+        // from the layout's unused objects — never a kind 2 gate into another side area.
+        var (exits, _) = AreaExits.Resolve(Files(), [Record(Room("vaal_side_area", 0, []))], [At(30, 27)]);
+
+        Assert.Equal(ExitKind.Unused, Assert.Single(exits).Kind);
+    }
+
+    [Fact]
+    public void AMapWithoutAVaalAreaListRollsAMapSideArea()
+    {
+        // 49 of 641 map areas list a VaalArea row; the rest (Infested Valley) still roll the side area, whose pool is the
+        // MapSideArea rows. The pick follows the instance's seed, so a reopening map keeps the one it rolled.
+        ushort valley = AreaTransitionCatalog.HashOf("MapWorldsInfestedValley")!.Value;
+        var exit = new PlacedExit(At(30, 27), ExitKind.SideArea, 1, true, null, null, "vaal_side_area.arm", "the area's only exit");
+
+        string? Destination(uint seed)
+        {
+            var notes = new List<string>();
+            var gate = Assert.Single(AreaTransitionCatalog.FromExits("MapWorldsInfestedValley", valley, [], [exit], notes, seed: seed));
+            Assert.Equal(2, gate.Kind);
+            Assert.Null(gate.TeleportTo);
+            return AreaTransitionCatalog.IdOf(gate.DestinationHash16);
+        }
+
+        var first = Destination(1785868957);
+        Assert.StartsWith("MapSideArea", first);
+        Assert.Equal(first, Destination(1785868957));
+        Assert.True(AreaTransitionCatalog.IsVaalArea(first!));
+    }
+
+    [Fact]
+    public void AnAreaThatListsNoneAndIsNoMapCreatesNothing()
+    {
+        ushort act = AreaTransitionCatalog.HashOf("1_1_2")!.Value;
+        var notes = new List<string>();
+        var exit = new PlacedExit(At(30, 27), ExitKind.SideArea, 1, true, null, null, "side_entrance.arm", "its only exit");
+
+        // The Coast names three, so its own slot 1 still resolves; a campaign area outside the atlas has neither list nor
+        // pool. Infested Valley's pool answer is no map side area for a non-map id.
+        Assert.Null(AreaTransitionCatalog.VaalSideArea("MapWorldsInfestedValley", 0));
+        Assert.NotNull(AreaTransitionCatalog.VaalSideArea("MapWorldsInfestedValley", 1));
+        Assert.Empty(AreaTransitionCatalog.FromExits("MapSideArea1_1", act, [], [exit], notes));
+    }
 }

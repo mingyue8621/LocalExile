@@ -310,7 +310,7 @@ public static class AreaTransitionCatalog
         // Izaro's arena's ways out (boss_portals.arm "entranceNdisabled", "teleportNdisabled") open when he falls: in a room
         // of today's Labyrinth they are created, marked LayoutDisabled, and shown by the fight (IzaroFights.Beaten).
         var placed = FromExits(area.Id, area.Hash16, labyrinth ?? area.Connections ?? [], level.Exits, notes, level.Entrances,
-            openDisabled: labyrinth is not null);
+            openDisabled: labyrinth is not null, seed: seed);
         if (area.Id == LabyrinthDay.Plaza) placed.AddRange(LabyrinthEntrances(area.Hash16, level, notes));
         return placed;
     }
@@ -353,7 +353,8 @@ public static class AreaTransitionCatalog
     /// Reef), or a town's exit no tile marks (Karui Shores' camp.arm "entrance1" to Oriath, as the atlas's point-only
     /// exits); a quest gate on the destination still applies (Quests.FlagToEnter).</summary>
     public static List<AreaTransitionObject> FromExits(string areaId, ushort areaHash, IReadOnlyList<AtlasConnection> connections,
-        IReadOnlyList<PlacedExit> exits, List<string> notes, IReadOnlyList<EntrancePoint>? entrances = null, bool openDisabled = false)
+        IReadOnlyList<PlacedExit> exits, List<string> notes, IReadOnlyList<EntrancePoint>? entrances = null, bool openDisabled = false,
+        uint seed = 0)
     {
         var placed = new List<AreaTransitionObject>();
         foreach (var e in exits)
@@ -397,7 +398,7 @@ public static class AreaTransitionCatalog
                     notes.Add($"{what}: sidearea{e.Number} ({e.Why}), the area kept no Vaal side area, not created");
                     break;
                 case ExitKind.SideArea:
-                    if (VaalSideArea(areaId, e.Number) is not { } vaal)
+                    if (VaalSideArea(areaId, e.Number, seed) is not { } vaal)
                     {
                         notes.Add($"{what}: sidearea{e.Number} ({e.Why}), but {areaId} lists no Vaal side area for it, not created");
                         break;
@@ -444,13 +445,17 @@ public static class AreaTransitionCatalog
     /// <summary>The Vaal side area a parent area's side area slot leads to: its WorldAreas <c>VaalArea</c> list (rows of
     /// <c>IsVaalArea</c> areas, in the game's order), slot N (the graph's "sideareaN", numbered from 1) taking the N-th.
     /// The lists are per parent area and already say which side areas it may roll (The Coast [Concealed Cavity, Strange
-    /// Sinkhole, Remote Gulch]; a map's, e.g. Beach's [Sunken Shingle]), so no roll is needed here. Null when the area
-    /// lists none or the slot is past the list's end.</summary>
-    public static (string Id, ushort Hash16)? VaalSideArea(string areaId, int number)
+    /// Sinkhole, Remote Gulch]; a map's, e.g. Beach's [Sunken Shingle]), so no roll is needed here. A map whose list is
+    /// empty (most of them: 49 of 641 list any) still rolls the side area, so the pool of <c>MapSideArea…</c> rows stands
+    /// in, picked by the instance's <paramref name="seed"/> so the map keeps the one it rolled. Null when the area lists
+    /// none and is no map, or the slot is past the list's end.</summary>
+    public static (string Id, ushort Hash16)? VaalSideArea(string areaId, int number, uint seed = 0)
     {
-        if (VaalAreas?.GetValueOrDefault(areaId) is not { Count: > 0 } candidates) return null;
-        int index = number - 1;
-        return index >= 0 && index < candidates.Count ? candidates[index] : null;
+        if (number < 1) return null;
+        if (VaalAreas?.GetValueOrDefault(areaId) is { Count: > 0 } candidates)
+            return number <= candidates.Count ? candidates[number - 1] : null;
+        if (MapAreaIds?.Contains(areaId) != true || MapSideAreas is not { Count: > 0 } pool) return null;
+        return pool[(int)((seed * 2654435761u ^ (uint)number) % (uint)pool.Count)];
     }
 
     /// <summary>Whether <paramref name="areaId"/> is a Vaal side area (WorldAreas <c>IsVaalArea</c>): its room
@@ -461,11 +466,19 @@ public static class AreaTransitionCatalog
 
     static HashSet<string>? VaalAreaIds = default!;
 
+    /// <summary>The <c>MapSideArea…</c> rows, by id (the pool a map without a <c>VaalArea</c> list rolls into).</summary>
+    static List<(string Id, ushort Hash16)>? MapSideAreas = default!;
+
+    /// <summary>The WorldAreas rows that are maps (<c>IsMapArea</c>).</summary>
+    static HashSet<string>? MapAreaIds = default!;
+
     static Dictionary<string, List<(string Id, ushort Hash16)>> LoadVaalAreas()
     {
         var map = new Dictionary<string, List<(string Id, ushort Hash16)>>(StringComparer.Ordinal);
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        if (!ClientTables.Has("WorldAreas")) { VaalAreaIds = ids; return map; }
+        var maps = new HashSet<string>(StringComparer.Ordinal);
+        var sideAreas = new List<(string Id, ushort Hash16)>();
+        if (!ClientTables.Has("WorldAreas")) { VaalAreaIds = ids; MapAreaIds = maps; MapSideAreas = sideAreas; return map; }
         try
         {
             var rows = ClientTables.Table("WorldAreas").ToList();
@@ -474,6 +487,7 @@ public static class AreaTransitionCatalog
                 if (r.Text("Id") is { } id)
                 {
                     if (r.Bool("IsVaalArea")) ids.Add(id);
+                    if (r.Bool("IsMapArea")) maps.Add(id);
                     if (r.Int("HASH16") is var h and > 0) byIndex[r.Index] = (id, (ushort)h);
                 }
             foreach (var r in rows)
@@ -483,14 +497,20 @@ public static class AreaTransitionCatalog
                 foreach (int key in r.Ints("VaalArea"))
                     if (byIndex.TryGetValue(key, out var candidate)) list.Add(candidate);
                 if (list.Count > 0) map[id] = list;
+                if (r.Bool("IsVaalArea") && id.StartsWith("MapSideArea", StringComparison.Ordinal))
+                    sideAreas.Add((id, byIndex.TryGetValue(r.Index, out var self) ? self.Hash16 : (ushort)0));
             }
-            Console.WriteLine($"[gateway] Vaal side areas: {ids.Count} areas, {map.Count} parent areas list them");
+            sideAreas.RemoveAll(s => s.Hash16 == 0);
+            sideAreas.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+            Console.WriteLine($"[gateway] Vaal side areas: {ids.Count} areas, {map.Count} parent areas list them, {sideAreas.Count} map side areas");
         }
         catch (Exception ex) when (ex is InvalidCastException or InvalidOperationException or KeyNotFoundException)
         {
             Console.WriteLine($"[gateway] WorldAreas VaalArea: {ex.Message}");
         }
         VaalAreaIds = ids;
+        MapAreaIds = maps;
+        MapSideAreas = sideAreas;
         return map;
     }
 
