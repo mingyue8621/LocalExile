@@ -8,10 +8,12 @@ namespace GameServer.Core.Protocol.Instance;
 /// Animated, InteractionAction, HideoutDoodad, StateMachine, MinimapIcon). Components are written in the type's order
 /// (<paramref name="Components"/>: the deserialized ones, data/object-types.json); a type with any other component is
 /// refused (<see cref="CanSerialize"/>). StateMachine: one value per shared state (<paramref name="States"/>, in the
-/// type's order), no timers.
+/// type's order) and <paramref name="StateTimers"/> idle timers (0 s, not paused), the count the type declares in
+/// <c>define_shared_timer</c> — the client throws when either count differs from the type's own
+/// (10-chat-and-commands.md).
 /// </summary>
 public sealed record HideoutObject(int GridX, int GridY, float Rotation, IReadOnlyList<string> Components, HideoutDoodad? Doodad = null,
-    IReadOnlyList<int>? States = null, string? Model = null)
+    IReadOnlyList<int>? States = null, string? Model = null, int StateTimers = 0)
 {
     public IReadOnlyList<string> Components { get; init => field = Owned.List(value); } = Owned.List(Components);
     public IReadOnlyList<int>? States { get; init => field = Owned.List(value); } = Owned.List(States);
@@ -33,8 +35,9 @@ public sealed record HideoutObject(int GridX, int GridY, float Rotation, IReadOn
                 case "InteractionAction": w.U8(0); break;
                 case "HideoutDoodad": (Doodad ?? throw new ArgumentException("a HideoutDoodad component needs its doodad")).Write(w); break;
                 case "StateMachine":
-                    w.U8((byte)(States?.Count ?? 0)).U8(0);
+                    w.U8((byte)(States?.Count ?? 0)).U8((byte)StateTimers);
                     foreach (int v in States ?? []) w.CompactI(v).U8(0);   // value, flags
+                    for (int i = 0; i < StateTimers; i++) w.F32(0).U8(0);  // f32 seconds left, paused
                     break;
                 case "MinimapIcon": w.U8(0); break;
                 case "TriggerableBlockage": w.U8(0); break;                       // not blocked (QuestObject's form)

@@ -256,10 +256,11 @@ public sealed partial class MercenaryModule
     {
         var banner = HideoutCatalog.Hideouts.FirstOrDefault()?.Doodads.FirstOrDefault(d => d.Name == HideoutBanners[key]);
         if (banner is null || HideoutCatalog.DoodadByHash(banner.Hash) is not ({ } type, { Length: > 0 } models)
-            || HideoutCatalog.TypeOf(type) is not var (components, states) || !HideoutObject.CanSerialize(components)) return null;
+            || HideoutCatalog.TypeOf(type) is not var (components, states, timers) || !HideoutObject.CanSerialize(components)) return null;
         uint id = player.TakeObjectId();
-        // One value per shared state: the client refuses a StateMachine whose count differs from its type's.
-        var obj = new HideoutObject(at.X, at.Y, at.Rotation, components, new HideoutDoodad(banner.Hash, 0), [.. states.Select(_ => 0)], models[0]);
+        // One value per shared state and one idle timer per declared one: the client refuses a StateMachine whose
+        // counts differ from its type's.
+        var obj = new HideoutObject(at.X, at.Y, at.Rotation, components, new HideoutDoodad(banner.Hash, 0), [.. states.Select(_ => 0)], models[0], timers);
         await SendWorldCreate(player, id, () => InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(type), obj.Blob()),
             $"0x02bb mercenary banner 0x{id:x} (key {key}) at ({at.X}, {at.Y})");
         await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), $"0x01a9 mercenary banner 0x{id:x} enters wake zone");

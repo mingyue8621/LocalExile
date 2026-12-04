@@ -65,12 +65,12 @@ static class BenchFeature
     {
         var scene = player.CurrentHideoutScene;
         if (LeagueFor(player).Rules.CraftingBench && scene?.Bench is { } bench
-            && HideoutCatalog.TypeOf(bench.Type!) is var (components, states)
+            && HideoutCatalog.TypeOf(bench.Type!) is var (components, states, timers)
             && HideoutObject.CanSerialize(components))
         {
             uint benchId = player.TakeObjectId();
             var obj = new HideoutObject(bench.X, bench.Y, bench.Rotation, components,
-                new HideoutDoodad(bench.Hash, (byte)bench.Variation), [.. states.Select(_ => 0)]);
+                new HideoutDoodad(bench.Hash, (byte)bench.Variation), [.. states.Select(_ => 0)], StateTimers: timers);
             await global::Game.SendWorldCreate(player, benchId, () => InstanceEntities.CreateObject(benchId,
                 InstanceEntities.ObjectTypeHash(bench.Type!), obj.Blob()),
                     $"0x02bb create crafting bench 0x{benchId:x} left of guild stash at ({bench.X}, {bench.Y})", wake: true, awaitBirth: false);
@@ -88,13 +88,13 @@ static class BenchFeature
         if (!LeagueFor(player).Rules.CraftingBench || player.CurrentHideoutScene is not null) return;
         if (HideoutCatalog.ByArea(player.Layout.Hash) is not null) return;
         if (TownBench.In(player.Layout.Hash) is not { } bench) return;
-        if (HideoutCatalog.TypeOf(bench.Type) is not var (components, states) || !HideoutObject.CanSerialize(components))
+        if (HideoutCatalog.TypeOf(bench.Type) is not var (components, states, timers) || !HideoutObject.CanSerialize(components))
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} crafting bench: {bench.Type} has no serialisable components (data/object-types.json)");
             return;
         }
         uint benchId = player.TakeObjectId();
-        var obj = new HideoutObject(bench.X, bench.Y, bench.Rotation, components, States: [.. states.Select(_ => 0)], Model: bench.Model);
+        var obj = new HideoutObject(bench.X, bench.Y, bench.Rotation, components, States: [.. states.Select(_ => 0)], Model: bench.Model, StateTimers: timers);
         await global::Game.SendWorldCreate(player, benchId, InstanceEntities.CreateObject(benchId,
             InstanceEntities.ObjectTypeHash(bench.Type), obj.Blob()),
             $"0x02bb create crafting bench 0x{benchId:x} at ({bench.X}, {bench.Y}) of {player.Layout.Id}");

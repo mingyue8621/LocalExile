@@ -10,7 +10,7 @@ public static partial class Game
         if (!player.Character.LeagueQuestFlags.Contains(Quests.League.UnlockedMapDevice)) return;
         if (HideoutFurniture(player) is not { } scene) return;
         var d = scene.Device;
-        if (HideoutCatalog.TypeOf(d.Type!) is not var (components, states) || !HideoutObject.CanSerialize(components))
+        if (HideoutCatalog.TypeOf(d.Type!) is not var (components, states, timers) || !HideoutObject.CanSerialize(components))
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} hideout doodad {d.Name} ({d.Type}): unknown type or unsupported components, not created");
             return;
@@ -18,7 +18,7 @@ public static partial class Game
         uint id = player.TakeObjectId();
         // "active" 1: the map device stands open and idle (its .ot: per-player quest flag MapDeviceActive).
         var obj = new HideoutObject(d.X, d.Y, d.Rotation, components, new HideoutDoodad(d.Hash, (byte)d.Variation),
-            [.. states.Select(s => s == "active" ? 1 : 0)]);
+            [.. states.Select(s => s == "active" ? 1 : 0)], StateTimers: timers);
         await SendWorldCreate(player, id, InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(d.Type!), obj.Blob()),
             $"0x02bb create hideout doodad 0x{id:x} {d.Name} ({d.Type}) at ({d.X}, {d.Y}), components {string.Join(", ", components)}");
         await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), $"0x01a9 hideout doodad 0x{id:x} enters wake zone");
@@ -46,20 +46,20 @@ public static partial class Game
     /// them the client crashes (live 2026-11-22, the magma cube), so it is refused.</summary>
     public static bool ServableMapDevice(string type) =>
         !type.EndsWith("/PuzzleCubeMapDevice", StringComparison.Ordinal)
-        && HideoutCatalog.TypeOf(type) is var (components, _) && HideoutObject.CanSerialize(components);
+        && HideoutCatalog.TypeOf(type) is var (components, _, _) && HideoutObject.CanSerialize(components);
 
     // A device variant's separate button (HideoutCatalog.MapDeviceButton), at its offset turned with the device.
     static async Task SpawnMapDeviceButton(Player player, uint device, HideoutCatalog.Doodad d)
     {
         if (HideoutCatalog.MapDeviceButton(d.Hash, d.Variation) is not var (type, dx, dy)) return;
-        if (HideoutCatalog.TypeOf(type) is not var (components, states) || !HideoutObject.CanSerialize(components))
+        if (HideoutCatalog.TypeOf(type) is not var (components, states, timers) || !HideoutObject.CanSerialize(components))
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} map device button {type}: unknown type or unsupported components, not created");
             return;
         }
         var (x, y) = DeviceCell(d, dx, dy);
         uint id = player.TakeObjectId();
-        var obj = new HideoutObject(x, y, d.Rotation, components, null, [.. states.Select(_ => 0)]);
+        var obj = new HideoutObject(x, y, d.Rotation, components, null, [.. states.Select(_ => 0)], StateTimers: timers);
         await SendWorldCreate(player, id, InstanceEntities.CreateObject(id, InstanceEntities.ObjectTypeHash(type), obj.Blob()),
             $"0x02bb create map device button 0x{id:x} ({type}) at ({x}, {y}) for device 0x{device:x}");
         await SendWorldRecord(player, id, InstanceProtocol.EnterWakeZone(id), $"0x01a9 map device button 0x{id:x} enters wake zone");
