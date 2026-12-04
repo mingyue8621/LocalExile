@@ -448,7 +448,9 @@ static class BenchFeature
         {
             if (recipe.Mod is not { } mod || !recipe.Unlocks.Any(freshSet.Contains)) continue;
             if (mod.Row < 0 || mod.Row >= modsTable.Count) continue;
-            uint hash32 = unchecked((uint)modsTable[mod.Row].Int("HASH32"));
+            // HASH32 is an unsigned 32-bit hash: reading it through Int() runs checked((int)long) inside
+            // ClientRow, so any value above int.MaxValue threw OverflowException and killed the award send.
+            uint hash32 = modsTable[mod.Row].UInt("HASH32");
             if (hash32 == 0 || !sent.Add(hash32)) continue;
             await Send(player, InstanceProtocol.CraftAward(hash32),
                 $"0x01d6 craft award: {mod.Id} (HASH32 0x{hash32:x8})");
