@@ -254,6 +254,11 @@ public static partial class Game
             drops.AddRange(PartyCurrency(player, drops, rng));
             if (!noMaps && RollMapDropForKill(player, m.Level, m.Rarity, mapTier, rng, modded?.MapRelated ?? 1) is { } mapDrop)
                 drops.Add(mapDrop);
+            // The map's legendary map. Its boss is the kill a player meets one on; a non-boss unique monster rolls
+            // it at a fraction of that chance, so a map full of rares is not a legendary-map farm of its own.
+            if (!noMaps && RollUniqueMapForKill(player, m.Level, m.Rarity, mapTier, rng,
+                    (modded?.MapRelated ?? 1) * (m.Rarity == MonsterRarity.Unique && !isBoss ? 0.15 : 1)) is { } uniqueMapDrop)
+                drops.Add(uniqueMapDrop);
             // GoldAmountCore already applies the monster rarity multiplier (e.g. 15x Unique), so pass player+area IIR/IIQ
             // rather than monster/boss IIR/IIQ to avoid double-multiplying Act Boss gold stacks.
             if (DropsFor(player).Gold(

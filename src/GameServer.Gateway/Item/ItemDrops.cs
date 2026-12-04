@@ -1495,8 +1495,39 @@ public sealed class ItemDrops
         return new(item, type);
     }
 
-    // Why a map did not drop, once per reason: "the Atlas drops no maps" needs the branch it stopped in, and the
-    // chance alone is 0.4% on a normal monster, so silence looks the same as a broken table (2026-11-14).
+    /// <summary>A legendary map (UniqueMaps; <see cref="ItemCatalog.MapStock"/> holds the playable identities) of a
+    /// tier near the map being run. Only areas with a tier roll one, and only names whose UniqueMaps row is not
+    /// drop-disabled (Untainted Paradise, the Beachheads, Perandus Manor, The Tower of Ordeals are shop-only). A map
+    /// boss is where a player meets one (2% a kill); rares and ordinary monsters roll it at a fraction of that, and
+    /// the same map-drop chance factor and quantity the generic map drop takes applies. The map item is unidentified,
+    /// as unique drops are.</summary>
+    public Drop? UniqueMap(int monsterLevel, MonsterRarity monster, int mapTier, Random rng, double chanceFactor = 1,
+        int increasedRarity = 0)
+    {
+        if (mapTier <= 0 || catalog.MapStock.Count == 0) return null;
+        double chance = monster switch
+        {
+            MonsterRarity.Unique => 0.020,
+            MonsterRarity.Rare => 0.0008,
+            MonsterRarity.Magic => 0.0001,
+            _ => 0.00001,
+        };
+        double multiplier = SystemSettings.Default.DropMultiplier("maps");
+        if (multiplier <= 0 || chanceFactor <= 0) return null;
+        chance = Math.Min(1, chance * multiplier * Math.Max(0, chanceFactor));
+        if (chance <= 0 || rng.NextDouble() >= chance) return null;
+        var pool = catalog.MapStock.Where(e => e.Item.Rarity == ItemRarity.Unique && !e.DropDisabled && e.Tier > 0).ToList();
+        if (pool.Count == 0) return null;
+        // A legendary map within two tiers of the one being run, so its area is one the character can play; if the
+        // pool has none that close, any of them.
+        var near = pool.Where(e => Math.Abs(e.Tier - mapTier) <= 2).ToList();
+        var options = near.Count > 0 ? near : pool;
+        var choice = options[rng.Next(options.Count)];
+        if (catalog.ByHash(choice.Item.TypeHash) is not { Supported: true } type) return null;
+        byte itemLevel = (byte)Math.Clamp(monsterLevel + ItemLevelBonus(monster), 1, 100);
+        return new(choice.Item with { ItemLevel = itemLevel, Identified = false }, type);
+    }
+
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> MapRefusals = new();
     static void MapRefused(string why)
     {

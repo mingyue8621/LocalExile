@@ -11,6 +11,11 @@ public static class NessaMapStock
     {
         /// <summary>An Originator-influenced copy of a map key (the MapZanaInfluenced implicit).</summary>
         public bool Originator { get; init; }
+
+        /// <summary>A unique map the game does not drop (UniqueMaps.IsDropDisabled: Untainted Paradise, the
+        /// Beachheads, Perandus Manor, The Tower of Ordeals): the development shop still sells it, a map's drops
+        /// never roll it.</summary>
+        public bool DropDisabled { get; init; }
     }
 
     /// <summary>Built once by the item catalog (<see cref="ItemCatalog.MapStock"/>), when it is made.</summary>
@@ -47,9 +52,14 @@ public static class NessaMapStock
         var uniques = ClientTables.Table("UniqueMaps");
         var words = ClientTables.Table("Words");
         var visuals = ClientTables.Table("ItemVisualIdentity");
-        foreach (var unique in uniques.GroupBy(r => r.Text("Name"))
-            .Select(g => g.First()).OrderBy(r => r.Text("Name")))
+        foreach (var group in uniques.GroupBy(r => r.Text("Name")).OrderBy(g => g.Key))
         {
+            // A name can repeat (Cortex, Pillars of Arun, Poorjoy's Asylum): keep a row the game drops when one says it
+            // may, and treat the name as drop-disabled only when every row does.
+            var unique = group.First();
+            foreach (var candidate in group)
+                if (candidate.BoolOrNull("IsDropDisabled") != true) { unique = candidate; break; }
+            bool dropDisabled = group.All(r => r.BoolOrNull("IsDropDisabled") == true);
             int area = unique.Int("WorldAreasKey");
             var match = byUniqueArea[area]
                 .Select(r => (Row: r, Type: items.Row(r.Int("BaseItemTypesKey"))))
@@ -68,7 +78,10 @@ public static class NessaMapStock
                 Rarity = ItemRarity.Unique, NameWords = [word],
                 VisualIdentity = (ushort)visuals[unique.Int("ItemVisualIdentityKey")].Int("HASH16")
             };
-            result.Add(new(type, item, name, match.Type is null ? 16 : match.Row.Int("Tier")));
+            result.Add(new(type, item, name, match.Type is null ? 16 : match.Row.Int("Tier"))
+            {
+                DropDisabled = dropDisabled,
+            });
         }
         return result;
     }

@@ -208,6 +208,29 @@ public static partial class Game
     internal static int SocketedVoidstoneMask(Player player) =>
         MapBossFights.CachedVoidstoneMask(PersonalStashOf(player), ItemsFor(player));
 
+    /// <summary>A legendary map from a map kill (<see cref="ItemDrops.UniqueMap"/>): the map's own drop modifiers
+    /// (no-map-drops, increased map item drops, quantity) apply as they do to a generic map, and a campaign area
+    /// (no tier) never rolls one. A map boss is the one kill whose chance a player will actually see.</summary>
+    public static ItemDrops.Drop? RollUniqueMapForKill(Player player, int level, MonsterRarity rarity, int tier, Random rng,
+        double chanceFactor)
+    {
+        if (tier <= 0) return null;
+        var mods = MapModsOf(player);
+        if (mods is not null)
+        {
+            if (mods.Get(Stat.MapMonsterNoMapDrops) > 0) return null;
+            int explicitMods = mods.Get(Stat.MapNumberOfExplicitMods);
+            if (explicitMods == 0) explicitMods = mods.ExplicitMods.Count;
+            long increased = 100L + mods.Get(Stat.MapMapItemDropChancePlusPct)
+                + (long)mods.Get(Stat.MapMapItemDropChancePlusPctPerMapMod) * explicitMods;
+            chanceFactor *= Math.Max(0L, increased) / 100.0;
+            chanceFactor *= MapDropFactor(mods, Stat.MapMapItemDropChancePlusPctFinalFromUberMod,
+                Stat.MapUnscaledMapItemDropChancePlusPctFinalFromUberMod);
+        }
+        chanceFactor *= ItemQuantityFactor(player);
+        return DropsFor(player).UniqueMap(level, rarity, tier, rng, chanceFactor, IncreasedItemRarity(player));
+    }
+
     /// <summary>A map's extra drops: a card from each monster of the card-dropping magic packs, and the map's card and
     /// scarab drop factors (its increased and more modifiers multiplied, 1 for none) on the base map chances
     /// (<c>drop_card_chance_pct</c>, <c>drop_scarab_chance_pct</c>, ItemDrops.Roll): a factor f adds the base chance
