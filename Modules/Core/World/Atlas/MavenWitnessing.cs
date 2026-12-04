@@ -1015,6 +1015,18 @@ public static class MavenWitnessing
             "0x02c9 MavenBossFightRules (112) sub-id 0 initial ring state");
     }
 
+    /// <summary>The id of the <c>MavenBrainBoss</c> in the area — the entity whose <c>.ot</c> owns the ring functions — or 0.</summary>
+    internal static uint BrainEntityId(Player player) =>
+        RingSender(player.Area.Monsters.Select(m => (m.Key, m.Value.Variety?.Id)));
+
+    /// <summary>Picks the 0x001e sender: the brain instance, never entity 0 (which names no actor on the client).</summary>
+    internal static uint RingSender(IEnumerable<(uint Id, string? Variety)> monsters)
+    {
+        foreach (var (id, variety) in monsters)
+            if (string.Equals(variety, MavenBrainBossVariety, StringComparison.Ordinal)) return id;
+        return 0;
+    }
+
     /// <summary>Handles kills inside <c>MavenHub</c>, <c>MavenBoss</c>, and off-Atlas <c>Void1..6</c> boss areas.</summary>
     internal static async Task OnMonsterKilled(Player player, MonsterInfo monster)
     {
@@ -1028,20 +1040,33 @@ public static class MavenWitnessing
         {
             if (monster.VarietyId == MavenBossVariety)
             {
+                // 0x001e carries the event name plus the entity that raised it (reader 0x1421a44a0 hands both to every
+                // ruleset's slot 3). Both ring events are MavenBrainBoss.ot functions — its Functions block is
+                // "StartRings = { DispatchRulesetEvent( maven_boss_start_rings ); }", same for StopRings — and the client
+                // scripts address the brain through "globals.brain_boss", set on construction. So the sender must be
+                // the brain in the arena; with none, the 0x001e is not sent at all (0x02c9 still drives the visuals).
+                uint brain = BrainEntityId(player);
                 foreach (var peer in InstancePeers(player))
                 {
-                    await Send(peer, RulesetEventPacket(0, "maven_boss_start_rings"),
-                        "0x001e MavenBossFightRules maven_boss_start_rings");
+                    if (brain != 0)
+                        await Send(peer, RulesetEventPacket(brain, "maven_boss_start_rings"),
+                            $"0x001e MavenBossFightRules maven_boss_start_rings (brain 0x{brain:x})");
+                    else
+                        Console.WriteLine($"[gateway] {peer.Connection.Remote} maven_boss_start_rings: no {MavenBrainBossVariety} in {MavenBossAreaId}, 0x001e skipped");
                     await Send(peer, MavenBossStartRingsPacket(),
                         "0x02c9 MavenBossFightRules (112) sub-id 2 start rings");
                 }
             }
             else if (monster.VarietyId == MavenBrainBossVariety)
             {
+                // The brain raising its own StopRings: killed monsters keep their world id (MonsterInfo.ObjectId), which
+                // is what the client resolves the function on during the death frame.
+                uint brain = monster.ObjectId;
                 foreach (var peer in InstancePeers(player))
                 {
-                    await Send(peer, RulesetEventPacket(0, "maven_boss_stop_rings"),
-                        "0x001e MavenBossFightRules maven_boss_stop_rings");
+                    if (brain != 0)
+                        await Send(peer, RulesetEventPacket(brain, "maven_boss_stop_rings"),
+                            $"0x001e MavenBossFightRules maven_boss_stop_rings (brain 0x{brain:x})");
                     await Send(peer, MavenBossStopRingsPacket(),
                         "0x02c9 MavenBossFightRules (112) sub-id 1 stop rings");
                     if (!peer.Character.LeagueQuestFlags.Contains(LqfMavenVoidstoneUnlocked))

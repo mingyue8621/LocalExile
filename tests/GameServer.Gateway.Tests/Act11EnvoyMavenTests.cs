@@ -199,4 +199,17 @@ public sealed class Act11EnvoyMavenTests
             Assert.True(npc.Supported, $"{id} must be supported by NpcObject");
         }
     }
+
+    [Fact]
+    public void Ring_events_are_raised_by_the_brain_never_by_entity_zero()
+    {
+        // MavenBrainBoss.ot owns StartRings/StopRings (both call DispatchRulesetEvent), so 0x001e must name the brain.
+        Assert.Equal(0x2a1u, MavenWitnessing.RingSender([(0x2a1u, MavenWitnessing.MavenBrainBossVariety)]));
+        // A Maven-only arena holds no brain: the caller then sends no 0x001e at all — entity 0 names no actor to run it.
+        Assert.Equal(0u, MavenWitnessing.RingSender([(0x1u, MavenWitnessing.MavenBossVariety)]));
+        Assert.Equal(0u, MavenWitnessing.RingSender([]));
+        // Other monsters ahead of it do not change the pick.
+        Assert.Equal(9u, MavenWitnessing.RingSender(
+            [(1u, "Metadata/Monsters/Skeletons/Skeleton"), (9u, MavenWitnessing.MavenBrainBossVariety)]));
+    }
 }
