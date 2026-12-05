@@ -83,7 +83,7 @@ public static class DepravedTrinity
     static readonly int[] Effects = [406, 209, 3101, 4995, 6446, 8479, 1490, 8480, 8546, 5573, 5574, 5606, 5607, 8878];
     static readonly Store<InstanceState, Fight> Fights = new();
     static readonly Store<InstanceState, SeedScene> Seeds = new();
-    sealed class CleanupClock { public double Next; }
+    sealed class CleanupClock { public double Next; public int DeadBosses = -1; }
     static readonly Store<InstanceState, CleanupClock> CleanupClocks = new();
     const string SeedType = "Metadata/QuestObjects/Act9/HarvestFinalBossAnimate";
     sealed class SeedScene
@@ -223,15 +223,22 @@ public static class DepravedTrinity
             await SendGroundItem(c, newId, relocated, $"[Rotting Core] carried item 0x{newId:x} to ({x}, {y})");
         }
     }
-    public static List<uint> RetireCreatures(Player c)
+    /// <summary>
+    /// The summons an encounter leaves behind: those whose summoner died, and — once the encounter is over — whatever
+    /// still stands around SinCore and Lilly. The sweep runs on the deaths it can see, never every second: deleting the
+    /// pack in front of a fighting player tears live objects out of the client's animation and hit queues, and the
+    /// client's animation pass then reads a freed actor (native 0xC0000005; live 2026-12-04/05 at 0x1C6C4F2, the
+    /// player inside 2_9_10_2).
+    /// </summary>
+    public static List<uint> RetireCreatures(Player c, bool sweepAround = false)
     {
-        (int X, int Y)[] safe;
-        lock (c.Npcs) safe = [.. c.Npcs.Values.Where(n => n.Npc.Id is "Metadata/NPC/Act9/SinCore" or "Metadata/NPC/Act9/Lilly").Select(n => (n.X, n.Y))];
+        (int X, int Y)[] safe = [];
+        if (sweepAround) lock (c.Npcs) safe = [.. c.Npcs.Values.Where(n => n.Npc.Id is "Metadata/NPC/Act9/SinCore" or "Metadata/NPC/Act9/Lilly").Select(n => (n.X, n.Y))];
         var dead = c.Area.Monsters.Where(m => Dead(m.Value) && (IsBoss(m.Value.Variety) || Souls.Contains(m.Value.Variety?.Id))).Select(m => m.Key).ToHashSet();
         double now = AreaTime(c);
         var gone = c.Area.Monsters.Where(m => m.Value.Hostile && m.Value.OwnerId is null && !Dead(m.Value)
             && (m.Value.SummonerId is uint parent && dead.Contains(parent)
-                || m.Value.Rarity != MonsterRarity.Unique && safe.Any(at => Distance(at, m.Value.Walk.Position(now)) < 65))).ToArray();
+                || safe.Length > 0 && m.Value.Rarity != MonsterRarity.Unique && safe.Any(at => Distance(at, m.Value.Walk.Position(now)) < 65))).ToArray();
         foreach (var (id, monster) in gone)
         {
             monster.Dead = true; monster.Life = 0; monster.NoRewards = true; monster.ActionGeneration++;
@@ -322,8 +329,16 @@ public static class DepravedTrinity
             if (now >= clock.Next)
             {
                 clock.Next = now + 1;
-                foreach (uint id in RetireCreatures(c))
-                    await SendWorldRemoval(c, id, "[Rotting Core] encounter creature retired");
+                // Sweep on the dead, not on the clock. Retiring a pack the player is still fighting, every second,
+                // is what the client cannot survive; one pass per boss that actually died is what retail does.
+                int killed = c.Area.Monsters.Values.Count(m => Dead(m) && (IsBoss(m.Variety) || Souls.Contains(m.Variety?.Id)));
+                if (killed != clock.DeadBosses)
+                {
+                    clock.DeadBosses = killed;
+                    bool over = Enumerable.Range(0, 3).All(i => Dead(Soul(c, i)));
+                    foreach (uint id in RetireCreatures(c, sweepAround: over))
+                        await SendWorldRemoval(c, id, "[Rotting Core] encounter creature retired");
+                }
             }
         }
         // Take the fight while its own boss is still in the area; otherwise search for the boss as before, and
