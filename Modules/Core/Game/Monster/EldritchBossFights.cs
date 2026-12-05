@@ -179,7 +179,7 @@ internal sealed class InfiniteHungerFight(uint id, SpawnedMonster boss, Player p
             foreach (var peer in Watchers())
             {
                 var st = AtlasBosses.EffectsOf(peer);
-                st.HungerDrowningStacks = Math.Min(20, st.HungerDrowningStacks + 1);
+                st.HungerDrowningStacks = Math.Min(AtlasBosses.HungerDrowningMaxStacks, st.HungerDrowningStacks + 1);
                 peer.Area.Buffs.Set(peer.Id, new(AtlasBosses.HungerDrowningRow, id, Stacks: (ushort)st.HungerDrowningStacks, U68: Buff.Seconds(6)));
                 await RefreshPlayerStats(peer);
                 await Hit(peer, tick, peer.Walk.Position(now));

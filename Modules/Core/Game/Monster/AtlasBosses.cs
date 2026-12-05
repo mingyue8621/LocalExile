@@ -240,6 +240,13 @@ static class AtlasBosses
     internal const ushort BlackStarSunlightRow = 1989; // blackstar_sunlight ("Annihilating Light")
     internal const ushort BlackStarMoonlightRow = 1990; // blackstar_moonlight ("Crushing Darkness")
     internal const ushort HungerDrowningRow = 2028; // infinite_hunger_drowning_debuff ("Drowning")
+
+    /// <summary>Stacks the Drowning Mire may build to. Retail lets them climb to 20 (-2% action speed each), but the
+    /// client crashes on the seventh: five dumps on 12-05 all fault at RVA 0x17C457F (`movd xmm3,[rcx]`, RCX = 0) about
+    /// 10.5 s into the phase, i.e. on the 0x1b4 batch that carries <c>action_speed_-% = 14</c>; the batch at 12 (= 6
+    /// stacks) does not fault. Capping the stat at six keeps the mire, its damage over time and the escape vortex, and
+    /// stops the fight at the value the client has been seen to survive.</summary>
+    internal const int HungerDrowningMaxStacks = 6;
     internal const ushort EaterLivewireRow = 2037; // tangle_tentacle_orb_zapped ("Livewire")
     internal const ushort EaterDrowningRow = 2043; // tangle_drowning ("Drowning")
     internal const ushort ExarchSearingRuneRow = 2056; // cleansing_fire_snake_debuff ("Searing Rune")
@@ -607,7 +614,7 @@ static class AtlasBosses
             sources[Stat.BaseCannotBeDamaged] = sources.GetValueOrDefault(Stat.BaseCannotBeDamaged) + 1;
         if (state.HungerDrowningStacks > 0)
         {
-            int stacks = Math.Min(state.HungerDrowningStacks, 20);
+            int stacks = Math.Min(state.HungerDrowningStacks, HungerDrowningMaxStacks);
             sources[Stat.ActionSpeedMinusPct] = sources.GetValueOrDefault(Stat.ActionSpeedMinusPct) + stacks * 2;
             sources[Stat.MovementVelocityPlusPct] = sources.GetValueOrDefault(Stat.MovementVelocityPlusPct) - stacks * 2;
         }
