@@ -568,6 +568,8 @@ public sealed class VillageTownState
     /// <summary>Gold burn remainder in gold-seconds (<c>0..3599</c>), matching <c>0x1424c574a</c>.</summary>
     public uint GoldBurnRemainder { get; set; }
     public long LastSimulatedUtc { get; set; }
+    /// <summary>Unprocessed simulation interval retained when the event-step guard is reached.</summary>
+    public double PendingSimulationSeconds { get; set; }
     public long LastRerollUtc { get; set; }
     public long RerollCostGold { get; set; } = 2_000;
     public long SuperRerollCostGold { get; set; } = 16_000;
@@ -753,7 +755,8 @@ public sealed class VillageTownState
         List<Operations.VillageSharedInventories.SavedSharedItem>? DisenchantItems = null,
         List<Operations.VillageSharedInventories.SavedSharedItem>? MappingItems = null,
         long NextGoldTransferId = 1,
-        PendingGoldTransfer? PendingGoldTransfer = null);
+        PendingGoldTransfer? PendingGoldTransfer = null,
+        double PendingSimulationSeconds = 0);
 
     public VillageStore.TownSnapshot ToStoreSnapshot()
     {
@@ -775,7 +778,8 @@ public sealed class VillageTownState
             DisenchantItems.Count > 0 ? [.. DisenchantItems] : null,
             MappingItems.Count > 0 ? [.. MappingItems] : null,
             NextGoldTransferId,
-            PendingGoldTransfer);
+            PendingGoldTransfer,
+            PendingSimulationSeconds);
 
         var townRow = new VillageStore.TownRow(
             Account,
@@ -887,6 +891,8 @@ public sealed class VillageTownState
                 if (extra is not null)
                 {
                     state.GoldBurnRemainder = extra.GoldBurnRemainder % 3600u;
+                    state.PendingSimulationSeconds = double.IsFinite(extra.PendingSimulationSeconds)
+                        ? Math.Max(0, extra.PendingSimulationSeconds) : 0;
                     if (extra.ProductionProgress is { Length: > 0 })
                     {
                         int n = Math.Min(extra.ProductionProgress.Length, state.ProductionProgress.Length);
@@ -1050,6 +1056,7 @@ public sealed class VillageTownState
         TreasuryGold = parsed.TreasuryGold;
         GoldBurnRemainder = parsed.GoldBurnRemainder;
         LastSimulatedUtc = parsed.LastSimulatedUtc;
+        PendingSimulationSeconds = parsed.PendingSimulationSeconds;
         LastRerollUtc = parsed.LastRerollUtc;
         RerollCostGold = parsed.RerollCostGold;
         SuperRerollCostGold = parsed.SuperRerollCostGold;
