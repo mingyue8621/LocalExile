@@ -885,6 +885,16 @@ public static partial class Game
                 // (read from the official client's own description files, 2026-12-06).
                 stats[Stat.IntermediaryFireSkillDotAreaDamageToDealPerMinute] = perMinute;
                 stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] = perMinute;
+                // The character panel's Offence tab draws its first row ("Damage per Second") from
+                // CharacterPanelStats row 10: Keys1 = hundred_times_damage_per_second (679, ContextFlags [1] = skill
+                // context), Keys3 = skill_show_average_damage_instead_of_dps (2144). Both are skill-scoped, so the row
+                // reads this record and stays empty for any skill that publishes no DPS - attacks always have
+                // (WeaponStats / the melee branch), while Righteous Fire, which deals only its life-and-shield DoT,
+                // never did. hundred_times_* is the value times one hundred, so the per-second figure is * 100 / 60
+                // of the per-minute total above (live 2026-12-06: the Offence tab showed only the chill and shock
+                // effectiveness rows).
+                stats[Stat.HundredTimesDamagePerSecond] = (int)Math.Round(perMinute * 100.0 / 60.0,
+                    MidpointRounding.AwayFromZero);
             }
             // Movement and other skills whose base flag asks the panel for Damage per Use rather than per second.
             if (Stat.SkillShowAverageDamageInsteadOfDps is var showAverage)
