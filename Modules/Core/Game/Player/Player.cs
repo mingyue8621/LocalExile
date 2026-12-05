@@ -2010,6 +2010,27 @@ public static partial class Game
         IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own) =>
         ScaleRighteousFireDps(RighteousFireBaseDps(player, rf, self: false), playerStats, own);
 
+    // The skill panel's "Deals X Fire Damage per second to nearby enemies": righteous_fire_base_fire_damage_to_deal_per_minute
+    // (0x3848, a virtual stat). The client draws the row from it and derives none of its value (as with the ailment rows),
+    // so the panel needs the final per-minute figure the burn deals: the maximum life and energy shield shares (or the
+    // mana shares of Righteous Fire of the Mana variant), through the increases and multipliers ScaleRighteousFireDps
+    // applies. Called while the skill's stats are built, so it reads no active burn: the same inputs the cast would take.
+    internal static int RighteousFirePanelDamagePerMinute(Player player,
+        IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own)
+    {
+        int Own(uint key) => own.GetValueOrDefault(key);
+        int lifePct = Own(Stat.BaseRighteousFirePctOfMaxLifeToDealToNearbyPerMinute);
+        int shieldPct = Own(Stat.BaseRighteousFirePctOfMaxEnergyShieldToDealToNearbyPerMinute);
+        int manaPct = Own(Stat.BaseRighteousFirePctOfMaxManaToDealToNearbyPerMinute);
+        // The client's stat set always carries them (4200 each); a record without them is the level-1 gem's own base.
+        if (lifePct == 0 && shieldPct == 0 && manaPct == 0) lifePct = shieldPct = 4200;
+        double basis = (player.PlayerMaxLife * (double)lifePct
+            + player.Pools.EnergyShield * (double)shieldPct
+            + player.Pools.Mana * (double)manaPct) / 6000d;
+        return (int)Math.Round(ScaleRighteousFireDps(basis, playerStats, own) * 60,
+            MidpointRounding.AwayFromZero);
+    }
+
     static double ScaleRighteousFireDps(double basis,
         IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own)
     {

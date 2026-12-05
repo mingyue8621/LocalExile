@@ -869,6 +869,13 @@ public static partial class Game
                     if (stat is var key)
                         stats[key] = value;
             }
+            // Righteous Fire's tooltip damage row (righteous_fire_base_fire_damage_to_deal_per_minute, 0x3848): its damage
+            // is a share of maximum life and energy shield, so no hit feeds the panel. The client draws the row from this
+            // stat and derives none of its value, as with the ailment rows above; without it the panel showed only the
+            // duration and area rows (live 2026-12-05).
+            if (SkillsFor(player).EffectId(effect) is "RighteousFire" or "RighteousFireAltX")
+                stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] =
+                    RighteousFirePanelDamagePerMinute(player, playerStats, own);
             // Movement and other skills whose base flag asks the panel for Damage per Use rather than per second.
             if (Stat.SkillShowAverageDamageInsteadOfDps is var showAverage)
                 stats[showAverage] = Get(Stat.BaseSkillShowAverageDamageInsteadOfDps) != 0 ? 1 : 0;
