@@ -42,7 +42,7 @@ public static partial class Game
 
     static bool IsStormBurst(string? effect) => effect is "StormBurst" or "StormBurstAltX" or "StormBurstAltY";
 
-    static StormBurstChannel? BeginStormBurst(Player player, ushort skill, ushort sequence, SupportedGem gem, int action)
+    internal static StormBurstChannel? BeginStormBurst(Player player, ushort skill, ushort sequence, SupportedGem gem, int action)
     {
         var source = CaptureGemSourceLifetimeLocked(player, skill, gem.Effect);
         if (source is null) return null;
@@ -161,25 +161,33 @@ public static partial class Game
             {
                 orb.Remove?.Invoke();
                 if (!valid || at >= orb.Expires) continue;
-                long remainingJumps = (orb.Expires - at) / burst.Interval;
-                double scale = Math.Max(1, burst.DamagePerJump * remainingJumps / 100d);
-                StormBurstHit(channel, burst, gem, orb, burst.ExplosionRadius, scale, "release");
+                // The release is the orb's last zap: StormBurstHit scales every zap, this one included, by the
+                // remaining-zap bonus the client tables carry (see ZapMore).
+                StormBurstHit(channel, burst, gem, orb, burst.ExplosionRadius, 1, "release");
             }
             burst.Orbs.Clear();
         }
+
+        // storm_burst_new_damage_+%_final_per_remaining_teleport_zap (9019, 75 at every gem level, see the shipped
+        // GrantedEffectStatSets StormBurst row): every zap deals 75% more damage per zap the orb still has left,
+        // the zap being made included. With 1200 ms of life and a 400 ms jump that is x3.25, x2.5, x1.75, x1 for the
+        // three jumps and the release — the damage the client's per-second figure is drawn from.
+        double ZapMore(StormBurstChannel burst, StormBurstOrb orb) => burst.DamagePerJump == 0 || burst.Interval <= 0 ? 1
+            : 1 + burst.DamagePerJump * Math.Max(0, (orb.Expires - Runtime.Now) / burst.Interval) / 100d;
 
         void StormBurstHit(AimedPulseChannel channel, StormBurstChannel burst,
             (ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem, StormBurstOrb orb, int radius,
             double scale, string phase)
         {
             var at = orb.Position;
+            double more = orb.More * scale * ZapMore(burst, orb);
             if (ServerTrace.Projectiles)
                 Console.WriteLine($"[gateway] {Player.Connection.Remote} {gem.Name} orb {orb.Number} {phase} at ({at.X}, {at.Y})"
-                    + $" aim=({channel.Aim.X}, {channel.Aim.Y}) radius={radius} scale={scale:0.##} t={ProjectileWorldTime(Player):0.000}");
+                    + $" aim=({channel.Aim.X}, {channel.Aim.Y}) radius={radius} more={more:0.##} t={ProjectileWorldTime(Player):0.000}");
             var hit = AreaSkillHitForUse(null, Player, channel.Skill, gem, at, at, immediate: true,
                 sequence: burst.Sequence, criticalRoll: orb.Critical, radiusOverride: radius,
                 scheduledSession: this, triggeredCurrent: () => Active && Player.PlayerLife > 0,
-                hitAndAilmentMore: orb.More * scale, nearbyOnly: true,
+                hitAndAilmentMore: more, nearbyOnly: true,
                 targetFilter: (id, p) => Player.Area.Monsters.TryGetValue(id, out var monster) && !monster.WorldHidden
                     && (Player.Layout.Sight is not { } sight || !ClientPathfinder.LineBelow(at, p, sight, 1)));
             if (!hit.IsCompleted) throw new InvalidOperationException("Storm Burst contact must not yield.");
