@@ -33,5 +33,9 @@ public class RighteousFirePanelTests
         // Level 1 Righteous Fire burns 70% of maximum life and energy shield a second, with no gear or passives.
         double expected = (player.PlayerMaxLife + player.Pools.EnergyShield) * .7 * 60;
         Assert.InRange(perMinute, expected * .95, expected * 1.05);
+        // The tooltip's own row is the skill-DoT aggregate, not the base key: the client keeps the base one for its
+        // numbers and draws "Deals X Fire Damage per second" from these two (live 2026-12-05, second report).
+        Assert.Equal(perMinute, rows.GetValueOrDefault(Stat.FireSkillDotDamageToDealPerMinute));
+        Assert.Equal(perMinute, rows.GetValueOrDefault(Stat.FireSkillDotAreaDamageToDealPerMinute));
     }
 }

@@ -874,8 +874,16 @@ public static partial class Game
             // stat and derives none of its value, as with the ailment rows above; without it the panel showed only the
             // duration and area rows (live 2026-12-05).
             if (SkillsFor(player).EffectId(effect) is "RighteousFire" or "RighteousFireAltX")
-                stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] =
-                    RighteousFirePanelDamagePerMinute(player, playerStats, own);
+            {
+                int perMinute = RighteousFirePanelDamagePerMinute(player, playerStats, own);
+                stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] = perMinute;
+                // The line itself is the skill-DoT aggregate, as every other damage-over-time skill carries it
+                // (fire_skill_dot_damage_to_deal_per_minute and its area form): the client draws "Deals X Fire Damage
+                // per second" from these, and showed nothing while only the base key above was published
+                // (live 2026-12-05, second report).
+                stats[Stat.FireSkillDotDamageToDealPerMinute] = perMinute;
+                stats[Stat.FireSkillDotAreaDamageToDealPerMinute] = perMinute;
+            }
             // Movement and other skills whose base flag asks the panel for Damage per Use rather than per second.
             if (Stat.SkillShowAverageDamageInsteadOfDps is var showAverage)
                 stats[showAverage] = Get(Stat.BaseSkillShowAverageDamageInsteadOfDps) != 0 ? 1 : 0;
