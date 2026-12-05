@@ -8,11 +8,14 @@ using static Program;
 /// <summary>
 /// Act 6 — The Karui Fortress (<c>2_6_5</c>) Tukohama, Karui God of War encounter controller:
 /// <list type="bullet">
-/// <item>Perimeter Scorching Ray (<c>TukohamaPuiTotemBeam[5789]</c>) and fire-mortar totems
-/// (<c>PuiTotemTukohamaMinion[4255]</c>, <c>NoRewards = true</c>) placed at cached <c>BeamTotemSpawner</c> markers.</item>
+/// <item>One <b>invulnerable</b> Scorching Ray totem (<c>TukohamaPuiTotemBeam[5789]</c>, <i>Tukohama's Suffering</i>,
+/// its row <c>MonsterCannotBeDamaged</c>) at the arena's <c>BeamTotemSpawner</c>, as the fight opens in retail; a map
+/// layout's extra markers are destructible fire-mortar totems (<c>PuiTotemTukohamaMinion[4255]</c>, <c>NoRewards</c>).</item>
 /// <item><b>50% HP Invulnerability Phase</b>: <c>CampaignBossHelpers.SetInvulnerable</c> + <c>tukohama_shield</c> (848),
-/// summoning tethered <c>TukohamaShieldTotem[5793]</c> (<i>Tukohama's Protection</i>) at <c>ShieldingTotemSpawner</c>
-/// markers that must be destroyed to drop Tukohama's shield and resume damage (persisted via <c>SyncSavedPhases</c>).</item>
+/// summoning <b>four</b> <c>TukohamaShieldTotem[5793]</c> (<i>Tukohama's Protection</i>) at the arena's four
+/// <c>ShieldingTotemSpawner</c> pylons; all four must be destroyed to drop Tukohama's shield and resume damage
+/// (persisted via <c>SyncSavedPhases</c>; the shield breaks by itself after 90 s so a totem nobody can reach never
+/// stalls the fight).</item>
 /// <item><c>TukohamaSunderTotem[5792]</c> (<i>Tukohama's Servant</i>) &amp; <c>TukohamaSlamTotem[5795]</c>
 /// (<i>Tukohama's Frenzy</i>) plus telegraphed <c>TukohamaSunder[6664]</c> and <c>TukohamaSlam[6665]</c>.</item>
 /// </list>
@@ -90,6 +93,7 @@ public static class TukohamaEncounter
         uint bossId;
         (int X, int Y) center;
         bool initialized, cleaned, stopped, shieldPhaseActive;
+        double shieldStartedAt;
         double nextChaseAt, nextSunderAt, nextSlamAt, nextTotemAt, nextPerimeterPulseAt, nextCombatTotemPulseAt;
         int perimeterSweepStep;
 
@@ -161,8 +165,16 @@ public static class TukohamaEncounter
             if (shieldPhaseActive)
             {
                 bool anyShieldAlive = shieldTotems.Any(id => runner.Area.Monsters.TryGetValue(id, out var st) && Alive(st));
-                if (!anyShieldAlive)
+                // A protection totem that cannot be reached or damaged would otherwise keep Tukohama invulnerable
+                // forever; after ninety seconds the shield breaks on its own so the quest can always be finished.
+                bool stuck = anyShieldAlive && now - shieldStartedAt > 90.0;
+                if (!anyShieldAlive || stuck)
                 {
+                    if (stuck)
+                    {
+                        await RetireMonsters(runner, shieldTotems);
+                        Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: Tukohama's Protection timed out; totems removed so the fight can end");
+                    }
                     shieldPhaseActive = false;
                     shieldTotems.Clear();
                     SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
@@ -170,7 +182,8 @@ public static class TukohamaEncounter
                     phases.Finish();
                     nextSunderAt = now + 2.5;
                     nextSlamAt = now + 5.5;
-                    Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: Tukohama's Protection destroyed; shield dropped");
+                    if (!stuck)
+                        Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: Tukohama's Protection destroyed; shield dropped");
                 }
                 return;
             }
@@ -183,6 +196,7 @@ public static class TukohamaEncounter
             if (!phases.Active && phases.Completed < 1 && phases.Begin(boss.Life, boss.MaxLife))
             {
                 shieldPhaseActive = true;
+                shieldStartedAt = now;
                 SetInvulnerable(runner, bossId, boss, true, ShieldBuffRow);
                 boss.Walk.Teleport(center.X, center.Y, now);
                 await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, center.X, center.Y), null);
@@ -253,30 +267,40 @@ public static class TukohamaEncounter
 
         async Task SpawnPerimeterTotems(Player runner, SpawnedMonster boss)
         {
+            // The fight opens with one Scorching Ray totem at the arena's own marker (Tukohama's Suffering; its row
+            // carries MonsterCannotBeDamaged 9033, so it is not a target). This used to alternate Rage/Beam totems and
+            // mark every one of them invulnerable, which put a destructible-looking fire totem in the middle of the
+            // arena that could never be hit — players read it as "the totems cannot be damaged" and stalled.
             List<(int X, int Y)> spots = beamSpots.Count > 0
                 ? beamSpots
-                : [.. Enumerable.Range(0, 4).Select(i => RingSpot(runner, center, i * (Math.PI / 2.0) + Math.PI / 4.0, 32))];
+                : [cachedMiddle ?? RingSpot(runner, center, Math.PI / 4.0, 32)];
             for (int i = 0; i < spots.Count && i < 6; i++)
             {
-                string variety = (i & 1) == 0 ? RageTotem : BeamTotem;
+                // Extra markers (map layouts) are Rage totems: destructible, unlike the opening beam.
+                string variety = i == 0 ? BeamTotem : RageTotem;
                 uint tid = await SpawnAdd(runner, variety, boss.Level, spots[i], bossId, perimeterTotems,
                     ownedCurrent: () => !stopped && !cleaned && Alive(boss));
                 if (tid != 0 && runner.Area.Monsters.TryGetValue(tid, out var tm))
-                    SetInvulnerable(runner, tid, tm, true, CannotBeDamagedBuff);
+                    SetInvulnerable(runner, tid, tm, i == 0, CannotBeDamagedBuff);
             }
         }
 
         async Task SpawnShieldTotems(Player runner, SpawnedMonster boss, double now)
         {
-            List<(int X, int Y)> spots = shieldSpots.Count > 0
-                ? shieldSpots
-                : [RingSpot(runner, center, 0, 22), RingSpot(runner, center, Math.PI, 22)];
-            for (int i = 0; i < spots.Count && i < 3; i++)
+            // Retail: four Tukohama's Protection totems at the arena's four ShieldingTotemSpawner pylons; all four
+            // must die before the shield drops. The controller used to spawn at most three and never checked that a
+            // totem was actually damageable, so a fight could stall on a protection totem nobody could hit.
+            var spots = new List<(int X, int Y)>(shieldSpots);
+            for (int i = spots.Count; i < 4; i++)
+                spots.Add(RingSpot(runner, center, Math.Tau * i / 4.0, 22));
+            for (int i = 0; i < spots.Count && i < 4; i++)
             {
                 uint tid = await SpawnAdd(runner, ShieldTotem, boss.Level, spots[i], bossId, shieldTotems,
                     rarity: MonsterRarity.Unique, ownedCurrent: () => !stopped && !cleaned && Alive(boss));
-                if (tid != 0)
-                    await SpawnTimedEffect(runner, effects, spots[i], ShieldBeamArt, now + 4.5, scale: 1.15f);
+                if (tid == 0) continue;
+                if (runner.Area.Monsters.TryGetValue(tid, out var tm))
+                    SetInvulnerable(runner, tid, tm, false, CannotBeDamagedBuff);
+                await SpawnTimedEffect(runner, effects, spots[i], ShieldBeamArt, now + 4.5, scale: 1.15f);
             }
             if (shieldTotems.Count == 0)
             {
