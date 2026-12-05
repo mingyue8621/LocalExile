@@ -39,14 +39,22 @@ public static class MonsterSkillClips
         return PlayMissing(player, id, variety.Id, row, log);
     }
 
+    /// <summary>A substitute clip is only for an actor the client still holds: once the death screen is up the client
+    /// has dropped its own actor, and the clip then reads a freed object (live 2026-12-05 at 0x1BA5E6A, about 3 s after
+    /// the death screen with 30 clips in the last 8 s; the 0x1B2 handler is a client plugin's GetObjectType).</summary>
+    public static bool CanPlay(Player player, uint id) =>
+        player.PlayerLife != 0 && player.Area.Monsters.ContainsKey(id);
+
     /// <summary>The same substitute clip for a skill cast outside <see cref="Monsters.MonsterSwingCore"/>: a
     /// hand-scripted controller's 0x1ab (Act6To8Driver.CastAction and its callers) never runs that path, and a boss
     /// whose skill carries no Animation row at all (Brutus' BrutusHook and BrutusGroundSlam) stands still otherwise.</summary>
     public static Task PlayMissing(Player player, uint id, string? varietyId, int effectRow, string? log)
     {
+        if (!CanPlay(player, id)) return Task.CompletedTask;
         if (For(varietyId, Game.SkillsFor(player).EffectId(effectRow)) is not { } clip) return Task.CompletedTask;
         return Game.SendWorldRecord(player, id, InstanceProtocol.AnimationUpdate(id, 0, clip.Index, 1f),
-            log is null ? null : $"{log}, its .act has no key for it: plays {clip.Name} #{clip.Index}");
+            log is null ? null : $"{log}, its .act has no key for it: plays {clip.Name} #{clip.Index}",
+            still: () => CanPlay(player, id));
     }
 
     static Dictionary<string, Dictionary<string, Clip>> Load()

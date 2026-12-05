@@ -83,7 +83,15 @@ public static class DepravedTrinity
     static readonly int[] Effects = [406, 209, 3101, 4995, 6446, 8479, 1490, 8480, 8546, 5573, 5574, 5606, 5607, 8878];
     static readonly Store<InstanceState, Fight> Fights = new();
     static readonly Store<InstanceState, SeedScene> Seeds = new();
-    sealed class CleanupClock { public double Next; public int DeadBosses = -1; }
+    sealed class CleanupClock
+    {
+        public double Next;
+        public int DeadBosses = -1;
+        // Creatures retired at the end of the encounter stay in the area until the client has seen them die: a
+        // removal delivered in the same frame as the death is a removal of a live actor, and the client's script and
+        // animation passes then keep a reference to the freed object (live 2026-12-05 at 0x1C6C4F2).
+        public readonly List<(uint Id, double At)> Retiring = [];
+    }
     static readonly Store<InstanceState, CleanupClock> CleanupClocks = new();
     const string SeedType = "Metadata/QuestObjects/Act9/HarvestFinalBossAnimate";
     sealed class SeedScene
@@ -241,10 +249,30 @@ public static class DepravedTrinity
                 || safe.Length > 0 && m.Value.Rarity != MonsterRarity.Unique && safe.Any(at => Distance(at, m.Value.Walk.Position(now)) < 65))).ToArray();
         foreach (var (id, monster) in gone)
         {
+            // Marked dead here, removed by RetireDue once the client has seen the zero life: a creature deleted
+            // straight out of the client's world is what the animation queue and SinCore's script tripped over.
             monster.Dead = true; monster.Life = 0; monster.NoRewards = true; monster.ActionGeneration++;
-            c.Area.Monsters.Remove(id); c.Instance.World.MonsterOrigins.TryRemove(id, out _);
         }
         return [.. gone.Select(m => m.Key)];
+    }
+    /// <summary>How long a retired creature keeps its zero life visible before its removal goes out.</summary>
+    const double RetireDelaySeconds = 0.6;
+    /// <summary>Six removals per frame: one sweep that deletes dozens of live actors in a single tick is what tears the
+    /// client's animation list (live 2026-12-05 at 0x1C6C4F2, SinCore's script reporting an empty location first).</summary>
+    const int RetireBatch = 6;
+    static async Task RetireDue(Player c, CleanupClock clock, double now)
+    {
+        int sent = 0;
+        for (int i = 0; i < clock.Retiring.Count && sent < RetireBatch;)
+        {
+            if (clock.Retiring[i].At > now) { i++; continue; }
+            uint id = clock.Retiring[i].Id;
+            clock.Retiring.RemoveAt(i);
+            if (!c.Area.Monsters.Remove(id, out _)) continue;
+            c.Instance.World.MonsterOrigins.TryRemove(id, out _);
+            await SendWorldRemoval(c, id, "[Rotting Core] encounter creature retired");
+            sent++;
+        }
     }
     public static (int X, int Y)? Destination(Player c, AreaTransitionObject t)
     {
@@ -337,9 +365,14 @@ public static class DepravedTrinity
                     clock.DeadBosses = killed;
                     bool over = Enumerable.Range(0, 3).All(i => Dead(Soul(c, i)));
                     foreach (uint id in RetireCreatures(c, sweepAround: over))
-                        await SendWorldRemoval(c, id, "[Rotting Core] encounter creature retired");
+                    {
+                        await SendWorldRecord(c, id, InstanceProtocol.LifeUpdate(id, 0),
+                            "[Rotting Core] encounter creature dies", still: () => c.Area.Monsters.ContainsKey(id));
+                        clock.Retiring.Add((id, now + RetireDelaySeconds));
+                    }
                 }
             }
+            if (clock.Retiring.Count > 0) await RetireDue(c, clock, now);
         }
         // Take the fight while its own boss is still in the area; otherwise search for the boss as before, and
         // step nothing when the area has none.
