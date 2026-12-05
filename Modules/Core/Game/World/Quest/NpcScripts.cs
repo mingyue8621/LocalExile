@@ -332,6 +332,10 @@ public static partial class Game
             return;
         }
         await SetLeagueQuestFlags(player, [Quests.League.UnlockedHideouts, Quests.League.HaveHideout]);
+        // Quest flag 2037 (QuestFlags "HaveThisHideout"): quest "hideout" (WorldAreas' little tracker) keeps
+        // "this hideout is yours" pending without it, and the client only clears it when the hideout is claimed.
+        if (!ClientHasQuestFlag(player, Quests.HaveThisHideout))
+            await SetQuestFlags(player, [Quests.HaveThisHideout]);
         if (player.Connection.PlayerSent && !player.Closed && !player.LeavingArea)
         {
             await Send(player, InstanceMicrotransactions.HideoutUnlocks(AccountCampaignHideoutRows(player)),

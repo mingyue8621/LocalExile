@@ -197,8 +197,12 @@ static class BenchFeature
         await RefreshBenchBalance(player);
         if (HideoutCatalog.ByArea(player.Layout.Hash) is not null)
         {
+            // "Safe and Sound" ends at the hideout bench: 201 is the craft itself, 202 is the step Helena's
+            // "Crafting Bench" option (NPCTalk 1870, finish league flag 202) marks as received.
             if (!player.Character.LeagueQuestFlags.Contains(Quests.League.CraftedItemAtBench))
                 await SetLeagueQuestFlags(player, [Quests.League.CraftedItemAtBench]);
+            if (!player.Character.LeagueQuestFlags.Contains(Quests.League.HideoutCraftingMissionReceived))
+                await SetLeagueQuestFlags(player, [Quests.League.HideoutCraftingMissionReceived]);
         }
     }
 

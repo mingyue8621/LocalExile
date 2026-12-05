@@ -98,7 +98,9 @@ static partial class QuestobjectsRules
             return;
         }
 
-        var claim = HideoutCatalog.ClaimForClaimArea(areaId) ?? HideoutCatalog.ClaimForSpawnArea(areaId);
+        // Only the claim subarea is the hideout: the area that lists it (The Dread Thicket, a map) carries the
+        // "hideout" entrance room too, and claiming from that room unlocked a hideout the player never entered.
+        var claim = HideoutCatalog.ClaimForClaimArea(areaId);
         if (claim is null) return;
 
         bool isStandaloneClaimArea = string.Equals(claim.ClaimAreaId, areaId, StringComparison.OrdinalIgnoreCase);
@@ -149,20 +151,12 @@ static partial class QuestobjectsRules
         if (!helenaForPlayer && Npcs.Place(new NpcCatalog.Placement(HelenaClaimNpc, helenaAt.X, helenaAt.Y, helenaRot)) is { Supported: true } helena)
             await SpawnNpc(player, helena, helenaAt.X, helenaAt.Y, helenaRot);
 
-        if (isStandaloneClaimArea)
-        {
-            state.Entered = true;
-            if (!ClientHasQuestFlag(player, Quests.HideoutFound))
-                await SetQuestFlags(player, [Quests.HideoutFound]);
-            await CheckHideoutClaimCleared(player, state);
-        }
-        if (state.Cleared)
-        {
-            if (!ClientHasQuestFlag(player, Quests.HideoutCleared))
-                await SetQuestFlags(player, [Quests.HideoutCleared]);
-            if (!AccountUnlockedHideouts(player).Contains(state.Claim.AreaId))
-                await UnlockHideoutForPlayer(player, state.Claim.AreaId, $"cleared {state.Claim.Name}");
-        }
+        // Nothing is claimed by walking in or by clearing: NPCs.dat gives HelenaClaim the options that do it --
+        // "Clear the Hideout" (NPCTalk 1864/1865, whose start flag is HideoutFound 2036), "Congratulations"
+        // (UnlockHideout / 2040) and "Create Hideout" (create_hideout). Re-entering a cleared one only restores
+        // the flag the quest log needs.
+        if (state.Cleared && !ClientHasQuestFlag(player, Quests.HideoutCleared))
+            await SetQuestFlags(player, [Quests.HideoutCleared]);
     }
 
     internal static async Task TickHideoutClaim(Player player)
@@ -170,13 +164,10 @@ static partial class QuestobjectsRules
         if (!ClaimStates.TryGetValue(player.Area, out var state)) return;
         if (state.Cleared) return;
         var pos = player.Walk.Position(AreaTime(player));
-        if (!state.Entered && InsideBounds(pos, state.Bounds))
-        {
-            state.Entered = true;
-            if (!ClientHasQuestFlag(player, Quests.HideoutFound))
-                await SetQuestFlags(player, [Quests.HideoutFound]);
-        }
-        if (state.Entered)
+        if (!state.Entered && InsideBounds(pos, state.Bounds)) state.Entered = true;
+        // HideoutFound (2036) comes from Helena's "Clear the Hideout" option; until the player has taken that
+        // step the hideout is not counted as cleared, however empty the room happens to be.
+        if (state.Entered && ClientHasQuestFlag(player, Quests.HideoutFound))
             await CheckHideoutClaimCleared(player, state);
     }
 
@@ -195,9 +186,9 @@ static partial class QuestobjectsRules
         foreach (var peer in peers)
         {
             if (peer.Closed || peer.LeavingArea) continue;
+            // The unlock itself is Helena's: "Create Hideout" (NPCTalk 1868) or "Congratulations" (1866).
             if (!ClientHasQuestFlag(peer, Quests.HideoutCleared))
                 await SetQuestFlags(peer, [Quests.HideoutCleared]);
-            await UnlockHideoutForPlayer(peer, state.Claim.AreaId, $"cleared {state.Claim.Name}");
         }
     }
 
