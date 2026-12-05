@@ -877,11 +877,18 @@ public static partial class Game
             {
                 int perMinute = RighteousFirePanelDamagePerMinute(player, playerStats, own);
                 stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] = perMinute;
-                // The panel's "Deals X Fire Damage per second" row is drawn from base_fire_damage_to_deal_per_minute
-                // (353) alone: client.db Stats has it IsPublic=1, IsScalable=1, DotFlag=[6] (per-minute to per-second),
-                // while fire_skill_dot_damage_to_deal_per_minute (5971) is IsPublic=0 and its area form (5981) carries
-                // no DotFlag - both were published and the client still drew nothing (official panel screenshot
-                // 2026-12-06). Publish the same final per-minute amount on all three; only 353 is what the panel reads.
+                // The panel's "Deals X Fire Damage per second" row is the VIRTUAL fire-DoT total,
+                // fire_damage_to_deal_per_minute (1999, client Stats row 1998): IsPublic=1, IsVirtual=1,
+                // ContextFlags=[6] (FireDot), Semantics=3. Client tables never list it in any stat set or per-level row
+                // (0 of 1,299 stat sets; 352 is in 111 per-level rows instead), so the client's stat calculator is what
+                // normally produces it - and a network stat snapshot does not run that calculator. A DoT panel row
+                // therefore needs the server to publish it. Its neighbours on the same chain are published too; both are
+                // IsPublic=0 so they cannot draw a second row (official panel 2026-12-06, third report).
+                stats[Stat.FireDamageToDealPerMinute] = perMinute;
+                stats[Stat.IntermediaryFireDamageToDealPerMinute] = perMinute;
+                stats[Stat.VirtualBaseSkillFireDamageToDealPerMinute] = perMinute;
+                // base_fire_damage_to_deal_per_minute (353) is the same amount's base input key: 111 per-level rows carry
+                // it for other DoT skills, and this panel had no other source for the row.
                 stats[Stat.BaseFireDamageToDealPerMinute] = perMinute;
                 stats[Stat.FireSkillDotDamageToDealPerMinute] = perMinute;
                 stats[Stat.FireSkillDotAreaDamageToDealPerMinute] = perMinute;
