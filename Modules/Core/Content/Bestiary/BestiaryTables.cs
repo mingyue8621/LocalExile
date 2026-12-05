@@ -47,6 +47,14 @@ public static partial class BestiaryTables
     /// chaos-goatmen ones).</summary>
     public const string FallbackTag = "einharmaps";
 
+    /// <summary>The campaign areas whose fixed mission is Einhar's, by WorldAreas Id: the FixedMissions rows whose
+    /// <c>__col1</c> is the Bestiary mission type (1) and whose <c>__col6</c> is EinharMissionComplete (112) — in 3.29.3c
+    /// The Riverways and The Northern Forest; the same table puts Niko in The Mines and The Crystal Veins with
+    /// DelveEncounterComplete (68). Einhar waits in one of these while the flag is unset, and that mission alone opens the
+    /// Menagerie [ESTIMATE for the column names: FixedMissions names none, the meaning is read from the four groups it
+    /// holds].</summary>
+    public static IReadOnlySet<string> FixedAreas { get; private set; } = new HashSet<string>();
+
     /// <summary>The CoreLeagues row of the Bestiary, looked up by its Id (a bit of MapDisableLeagues).</summary>
     public static int LeagueRow => leagueRow;
 
@@ -54,6 +62,13 @@ public static partial class BestiaryTables
     public static void LoadGameData()
     {
         leagueRow = ClientTables.TableOrEmpty("CoreLeagues").FirstOrDefault(r => r.TextOrNull("Id") == "Bestiary").Index;
+        {
+            var areas = ClientTables.TableOrEmpty("WorldAreas");
+            FixedAreas = new HashSet<string>(ClientTables.TableOrEmpty("FixedMissions")
+                .Where(r => r.IntOrNull("__col1") == 1 && r.IntOrNull("__col6") == Quests.League.EinharMissionComplete)
+                .Select(r => r.IntOrNull("__col0") is int row && row >= 0 && row < areas.Count ? areas[row].TextOrNull("Id") : null)
+                .OfType<string>(), StringComparer.Ordinal);
+        }
         missions = [.. ClientTables.TableOrEmpty("EinharMissions").Select(r => new Mission(
             r.TextOrNull("Id") ?? "", r.IntOrNull("__col1") ?? 0, r.IntOrNull("__col2") ?? 0,
             r.IntOrNull("__col3") ?? 0, r.IntOrNull("__col4") ?? 0, r.IntOrNull("__col7") ?? 0))];

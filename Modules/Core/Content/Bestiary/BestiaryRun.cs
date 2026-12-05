@@ -29,6 +29,12 @@ public sealed class BestiaryRun
     public string Key { get; init; } = Guid.NewGuid().ToString("N");
     public byte Level { get; init; }
 
+    /// <summary>The campaign's fixed mission (FixedMissions: The Riverways and The Northern Forest, while
+    /// <see cref="Quests.League.EinharMissionComplete"/> is unset): Einhar is waiting in the area when the first character
+    /// arrives, and this mission alone unlocks the Menagerie. A map's or a later campaign area's random mission only
+    /// captures beasts.</summary>
+    public bool Intro { get; init; }
+
     /// <summary>The mission's beasts, placed first, captured as they are killed.</summary>
     public IReadOnlyList<Beast> Beasts { get { lock (gate) return [.. beasts]; } }
 

@@ -174,12 +174,16 @@ public sealed partial class BestiaryEncounter
         bool isMap = MapDevices.IsMapArea(layout.Hash);
         bool hardMode = LeagueFor(player).HardMode;
         int? forced = ForcedChance(Environment.GetEnvironmentVariable("Game_LEAGUE_CHANCES"));
-        bool guaranteedIntro = !isMap && layout.Id == "1_2_2"
+        // The campaign's fixed mission: FixedMissions puts Einhar in The Riverways and The Northern Forest while
+        // EinharMissionComplete (112) is unset, and that mission is what opens the Menagerie. Everything else -- a later
+        // area's campaign roll or a map's -- is a master mission and only comes once the Menagerie is unlocked.
+        bool intro = !isMap && BestiaryTables.FixedAreas.Contains(layout.Id)
             && !player.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete);
+        if (!intro && !player.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked)) return;
         bool campaignRoll = !isMap && !IsNonCombatHub(player) && BestiaryTables.LeagueRow >= 0
             && LeagueChances.Current.ChanceOf(layout.Id, BestiaryTables.LeagueRow, alternate: hardMode).Chance is > 0 and var campChance
             && (campChance >= 100 || rng.Next(100) < campChance);
-        if (!guaranteedIntro && !campaignRoll && !Rolled(layout.Id, stats, isMap, rng, hardMode, forced)) return;
+        if (!intro && !campaignRoll && !Rolled(layout.Id, stats, isMap, rng, hardMode, forced)) return;
         if (BestiaryTables.PlanFor(layout.Id, area.Level, rng, stats) is not { } plan) return;
         var taken = area.Taken.ToList();
         var arrival = AreaPopulation.Reachable(layout.GridW, layout.GridH, walkable, (layout.SpawnX, layout.SpawnY));
@@ -193,7 +197,7 @@ public sealed partial class BestiaryEncounter
             }
             return null;
         }
-        var run = new BestiaryRun { MissionId = plan.Mission.Id, Level = area.Level };
+        var run = new BestiaryRun { MissionId = plan.Mission.Id, Level = area.Level, Intro = intro };
         var live = new Live(run, rng);
         // A real map's saved area stats already include the opener's Atlas bonuses.
         var rageSources = MapRunOf(player) is not null && instance.KeptAreaStats is { Count: > 0 } mapStats
@@ -231,6 +235,9 @@ public sealed partial class BestiaryEncounter
         if (stopped) return;
         lives.AddOrUpdate(instance, live);
         Keep(instance, live);
+        // The fixed mission has Einhar waiting in the area, not coming when a beast is brought low: mark him arrived so the
+        // first tick places him next to the character (Act 2's "Talk to Einhar in the Riverways to begin the Hunt").
+        if (intro) run.TryArrive();
         int placedRed = run.Beasts.Count(b => b.Red), placedYellow = run.Beasts.Count(b => !b.Red);
         Console.WriteLine($"[bestiary] {layout.Id}: mission {plan.Mission.Id}, {run.Total} beast(s) ({placedRed} red, {placedYellow} yellow), level {area.Level}");
     }
@@ -432,13 +439,16 @@ public sealed partial class BestiaryEncounter
         if (capture.First) await ArriveEinhar(player, live, cell);
         await SendEffect(player, live, BestiaryEffects.HarpoonBody(cell, live.Rng.NextDouble() * 2 * Math.PI), BestiaryEffects.HarpoonLifeFrames, "harpoon");
         // Unlock the Menagerie on first capture, and mark Einhar's mission complete (for Hideout Einhar) on the last capture.
+        // Only the campaign's fixed mission (Act 2's Riverways, FixedMissions) opens the Menagerie, on its last capture; a
+        // map's or a later area's random mission just captures the beasts. Both flags are the fixed mission's own.
         bool firstMissionComplete = false;
+        bool opensMenagerie = live.Run.Intro && capture.Last;
         foreach (var peer in Clients(player))
         {
             var missing = new List<int>();
-            if (!peer.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked))
+            if (opensMenagerie && !peer.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked))
                 missing.Add(Quests.League.MenagerieUnlocked);
-            if (capture.Last && !peer.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete))
+            if (opensMenagerie && !peer.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete))
             {
                 missing.Add(Quests.League.EinharMissionComplete);
                 firstMissionComplete = true;

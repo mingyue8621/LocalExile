@@ -19,8 +19,13 @@ public sealed class BestiarySulphiteScarabTests
         var type = Program.Items.Find("Metadata/Items/Scarabs/" + leaf)!;
         return new(type.Hash, type.Class, type.Name, type.Row, [], 0) { BaseId = type.Id };
     }
-    static void Enable(Player player) => player.LeagueModule = new(new League("scarab-test", "Standard", false, false),
-        new HashSet<string>(["Game", "Bestiary", "Delve"]));
+    static void Enable(Player player)
+    {
+        player.LeagueModule = new(new League("scarab-test", "Standard", false, false),
+            new HashSet<string>(["Game", "Bestiary", "Delve"]));
+        // A map's Einhar is the master mission: it only comes once the campaign's fixed mission opened the Menagerie.
+        player.Character.LeagueQuestFlags.Add(Quests.League.MenagerieUnlocked);
+    }
     static JsonObject State(BestiaryEncounter encounter, Player player)
     {
         var json = new JsonObject();

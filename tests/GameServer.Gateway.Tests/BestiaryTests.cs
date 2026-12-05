@@ -71,6 +71,20 @@ public class BestiaryTests
         Assert.Empty(BestiaryTables.PlanFor("MapAtziri1", 30, new Random(1))!.Reds);
     }
 
+    /// <summary>The campaign's fixed mission is the areas FixedMissions names for Einhar (mission type 1, league flag
+    /// EinharMissionComplete): Act 2's The Riverways and The Northern Forest. The Old Fields, where the module used to place it,
+    /// is not one of them, and neither is a map.</summary>
+    [Fact]
+    public void The_fixed_mission_is_the_areas_the_client_names()
+    {
+        BestiaryTables.LoadGameData();
+        Assert.Contains("1_2_7", BestiaryTables.FixedAreas);
+        Assert.Contains("1_2_8", BestiaryTables.FixedAreas);
+        Assert.DoesNotContain("1_2_2", BestiaryTables.FixedAreas);
+        Assert.All(BestiaryTables.FixedAreas, id =>
+            Assert.False(ClientTables.Table("WorldAreas").First(a => a.Text("Id") == id).Bool("IsMapArea")));
+    }
+
     /// <summary>One instance's mission from its first kill to its last: Einhar comes once, at the first capture; a kill of
     /// anything else or of a beast already taken changes nothing; the last capture completes the mission. A player who comes
     /// in later (a party member, a portal re-entry) reads the same flags, since the mission is the instance's. The effect

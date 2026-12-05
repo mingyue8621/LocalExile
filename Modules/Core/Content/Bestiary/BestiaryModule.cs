@@ -4,10 +4,13 @@ using GameServer.Modding;
 namespace GameServer.Modules.Bestiary;
 
 /// <summary>
-/// Bestiary: Einhar's mission in campaign Act 2+ and map areas, plus Menagerie World panel pin &amp; <c>/menagerie</c>.
-/// A new instance rolls it from the area's league/master-mission stats (<see cref="BestiaryEncounter.Rolled"/>); the area then
-/// holds the EinharMissions row's red beast and yellow beasts, captured as they are killed (<see cref="BestiaryEncounter"/>).
-/// Einhar arrives when a beast is first brought low and leaves after the last.
+/// Bestiary: Einhar's fixed mission in Act 2 (The Riverways and The Northern Forest, FixedMissions) while
+/// <see cref="Quests.League.EinharMissionComplete"/> is unset, his random master mission in later campaign areas and maps once
+/// the Menagerie is unlocked, plus Menagerie World panel pin &amp; <c>/menagerie</c>. Einhar waits in the fixed mission's area
+/// from the start; elsewhere a new instance rolls it from the area's league/master-mission stats
+/// (<see cref="BestiaryEncounter.Rolled"/>). The area then holds the EinharMissions row's red beast and yellow beasts,
+/// captured as they are killed (<see cref="BestiaryEncounter"/>). Einhar arrives when a beast is first brought low and leaves
+/// after the last; the fixed mission's last capture opens the Menagerie.
 /// </summary>
 public sealed class BestiaryModule : IModule
 {
