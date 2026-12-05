@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using GameServer.Core.Protocol.Instance;
 using GameServer.Data.Terrain.Generation;
 
 static partial class QuestobjectsRules
@@ -12,6 +13,8 @@ static partial class QuestobjectsRules
         public required HideoutCatalog.ClaimInfo Claim { get; init; }
         public required (int X0, int Y0, int X1, int Y1) Bounds { get; init; }
         public bool Entered;
+        public bool SawHostiles;
+        public double EnteredAt;
         public bool Cleared;
     }
 
@@ -52,6 +55,13 @@ static partial class QuestobjectsRules
             if (InsideBounds(pos, bounds)) count++;
         }
         return count;
+    }
+
+    static bool AnyLivingHostiles(Player player)
+    {
+        foreach (var monster in player.Area.Monsters.Values)
+            if (monster.Life != 0 && !monster.Dead && monster.Hostile) return true;
+        return false;
     }
 
     static (int X, int Y) NearestWalkable(AreaLayout layout, (int X, int Y) anchor, (int X0, int Y0, int X1, int Y1) bounds)
@@ -151,24 +161,39 @@ static partial class QuestobjectsRules
         if (!helenaForPlayer && Npcs.Place(new NpcCatalog.Placement(HelenaClaimNpc, helenaAt.X, helenaAt.Y, helenaRot)) is { Supported: true } helena)
             await SpawnNpc(player, helena, helenaAt.X, helenaAt.Y, helenaRot);
 
-        // Nothing is claimed by walking in or by clearing: NPCs.dat gives HelenaClaim the options that do it --
-        // "Clear the Hideout" (NPCTalk 1864/1865, whose start flag is HideoutFound 2036), "Congratulations"
-        // (UnlockHideout / 2040) and "Create Hideout" (create_hideout). Re-entering a cleared one only restores
-        // the flag the quest log needs.
-        if (state.Cleared && !ClientHasQuestFlag(player, Quests.HideoutCleared))
-            await SetQuestFlags(player, [Quests.HideoutCleared]);
+        // Retail clears the hideout by killing every guard in this subarea: Helena's "Clear the Hideout" line and the
+        // congratulations note are flavour, and the arch in the parent area is a real door into this subarea (the
+        // level generator rolls the discoverable hideout from Hideouts.dat's SpawnAreas and chance). Re-entering a
+        // cleared one only restores the flags the quest log and the World panel read.
+        if (state.Cleared)
+        {
+            var missing = new List<string>(2);
+            if (!ClientHasQuestFlag(player, Quests.HideoutFound)) missing.Add(Quests.HideoutFound);
+            if (!ClientHasQuestFlag(player, Quests.HideoutCleared)) missing.Add(Quests.HideoutCleared);
+            if (missing.Count > 0) await SetQuestFlags(player, missing);
+        }
     }
 
     internal static async Task TickHideoutClaim(Player player)
     {
         if (!ClaimStates.TryGetValue(player.Area, out var state)) return;
         if (state.Cleared) return;
-        var pos = player.Walk.Position(AreaTime(player));
-        if (!state.Entered && InsideBounds(pos, state.Bounds)) state.Entered = true;
-        // HideoutFound (2036) comes from Helena's "Clear the Hideout" option; until the player has taken that
-        // step the hideout is not counted as cleared, however empty the room happens to be.
-        if (state.Entered && ClientHasQuestFlag(player, Quests.HideoutFound))
-            await CheckHideoutClaimCleared(player, state);
+        double now = AreaTime(player);
+        if (!state.Entered)
+        {
+            if (!InsideBounds(player.Walk.Position(now), state.Bounds)) return;
+            state.Entered = true;
+            state.EnteredAt = now;
+        }
+        // Clearing is what claims it, so the room has to be entered first and either have held a hostile (the usual
+        // hideout) or have had a moment to spawn its guards (a hideout whose packs never came): otherwise an empty
+        // room's first tick would claim it by walking in, and so would a room whose monsters stand outside it.
+        if (!state.SawHostiles)
+        {
+            if (LivingHostilesInBounds(player, state.Bounds) > 0) state.SawHostiles = true;
+            else if (now - state.EnteredAt < 3.0 || AnyLivingHostiles(player)) return;
+        }
+        await CheckHideoutClaimCleared(player, state);
     }
 
     static async Task CheckHideoutClaimCleared(Player player, HideoutClaimState state)
@@ -186,10 +211,37 @@ static partial class QuestobjectsRules
         foreach (var peer in peers)
         {
             if (peer.Closed || peer.LeavingArea) continue;
-            // The unlock itself is Helena's: "Create Hideout" (NPCTalk 1868) or "Congratulations" (1866).
-            if (!ClientHasQuestFlag(peer, Quests.HideoutCleared))
-                await SetQuestFlags(peer, [Quests.HideoutCleared]);
+            var flags = new List<string>(2);
+            if (!ClientHasQuestFlag(peer, Quests.HideoutFound)) flags.Add(Quests.HideoutFound);
+            if (!ClientHasQuestFlag(peer, Quests.HideoutCleared)) flags.Add(Quests.HideoutCleared);
+            if (flags.Count > 0) await SetQuestFlags(peer, flags);
+            await GrantClaimedHideout(peer, state.Claim);
         }
+    }
+
+    /// <summary>Clearing the claim subarea grants its hideout, as in retail: the template joins the account's unlocked
+    /// list, and the first hideout the account ever claims becomes its home, so the World panel and <c>/hideout</c>
+    /// work without a trip to Helena. Later clears only add their template to the picker.</summary>
+    static async Task GrantClaimedHideout(Player player, HideoutCatalog.ClaimInfo claim)
+    {
+        await UnlockHideoutForPlayer(player, claim.AreaId, $"cleared {claim.ClaimAreaId ?? claim.AreaId}");
+        if (HomeHideout(player) is not null && player.Character.LeagueQuestFlags.Contains(Quests.League.HaveHideout)) return;
+        if (CreateAccountHideout(player, claim.AreaId) is not { } area) return;
+        if (HideoutCatalog.ByAreaId(area) is not { } hideout) return;
+        await SetLeagueQuestFlags(player, [Quests.League.UnlockedHideouts, Quests.League.HaveHideout]);
+        // Quest flag 2037 (QuestFlags "HaveThisHideout"): quest "hideout" (WorldAreas' little tracker) keeps
+        // "this hideout is yours" pending without it, and the client only clears it when the hideout is claimed.
+        if (!ClientHasQuestFlag(player, Quests.HaveThisHideout))
+            await SetQuestFlags(player, [Quests.HaveThisHideout]);
+        if (player.Connection.PlayerSent && !player.Closed && !player.LeavingArea)
+        {
+            await Send(player, InstanceMicrotransactions.HideoutUnlocks(AccountCampaignHideoutRows(player)),
+                $"0x01f6 campaign hideout unlocks (claimed {hideout.Name})");
+            await SendWorldRecord(player, player.Id,
+                InstanceEntities.PlayerHideoutsUpdate(player.Id, hideout.Hash16, GameEvents.ResolveGuildHideoutHash(player) ?? 0),
+                $"0x02bc claimed hideout: {hideout.Name}");
+        }
+        Console.WriteLine($"[gateway] {CharacterName(player)} claimed {hideout.AreaId} as their hideout");
     }
 
     internal static void OnHideoutClaimKill(KillContext kill)

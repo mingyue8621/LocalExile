@@ -35,4 +35,20 @@ public class HideoutClaimTests
         Assert.NotEmpty(claim.Ints("TopologiesKeys"));
         Assert.Equal("HideoutForest", areas.First(a => a.Text("Id") == "HideoutForest").Text("Id"));
     }
+
+    [Fact]
+    public void EveryDiscoverableHideoutNamesAnEnterableClaimSubarea()
+    {
+        // Clearing that subarea is what grants the hideout (Rules.HideoutClaim), so each discoverable row's
+        // ClaimSideArea must be a real WorldAreas id and must resolve back to its own hideout area.
+        var ids = GameServer.Core.ClientTables.Table("WorldAreas").Select(a => a.Text("Id")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var claims = HideoutCatalog.Claims.Where(c => c.ClaimAreaId is not null).ToList();
+        Assert.True(claims.Count >= 26, $"only {claims.Count} hideouts name a claim subarea");
+        foreach (var claim in claims)
+        {
+            Assert.Contains(claim.ClaimAreaId!, ids);
+            Assert.Equal(claim.AreaId, HideoutCatalog.ClaimForClaimArea(claim.ClaimAreaId!)?.AreaId);
+            Assert.True(HideoutCatalog.ByAreaId(claim.AreaId) is not null, claim.AreaId);
+        }
+    }
 }
