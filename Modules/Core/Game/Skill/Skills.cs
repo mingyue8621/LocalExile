@@ -877,10 +877,12 @@ public static partial class Game
             {
                 int perMinute = RighteousFirePanelDamagePerMinute(player, playerStats, own);
                 stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] = perMinute;
-                // The line itself is the skill-DoT aggregate, as every other damage-over-time skill carries it
-                // (fire_skill_dot_damage_to_deal_per_minute and its area form): the client draws "Deals X Fire Damage
-                // per second" from these, and showed nothing while only the base key above was published
-                // (live 2026-12-05, second report).
+                // The panel's "Deals X Fire Damage per second" row is drawn from base_fire_damage_to_deal_per_minute
+                // (353) alone: client.db Stats has it IsPublic=1, IsScalable=1, DotFlag=[6] (per-minute to per-second),
+                // while fire_skill_dot_damage_to_deal_per_minute (5971) is IsPublic=0 and its area form (5981) carries
+                // no DotFlag - both were published and the client still drew nothing (official panel screenshot
+                // 2026-12-06). Publish the same final per-minute amount on all three; only 353 is what the panel reads.
+                stats[Stat.BaseFireDamageToDealPerMinute] = perMinute;
                 stats[Stat.FireSkillDotDamageToDealPerMinute] = perMinute;
                 stats[Stat.FireSkillDotAreaDamageToDealPerMinute] = perMinute;
             }
