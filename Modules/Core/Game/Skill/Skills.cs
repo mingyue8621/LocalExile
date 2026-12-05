@@ -876,22 +876,15 @@ public static partial class Game
             if (SkillsFor(player).EffectId(effect) is "RighteousFire" or "RighteousFireAltX")
             {
                 int perMinute = RighteousFirePanelDamagePerMinute(player, playerStats, own);
+                // The panel's "Deals X Fire Damage per second" row. The client's own popup filter
+                // (metadata/statdescriptions/skillpopup_stat_filters.txt) lists fire_skill_dot_area_damage_per_minute
+                // under righteous_fire, and skill_stat_descriptions.txt binds that description to exactly one stat:
+                // intermediary_fire_skill_dot_area_damage_to_deal_per_minute (8198), formatted per_minute_to_per_second
+                // ("每秒造成 {0} 火焰伤害"). Only that key draws the row. The plain forms (5981, 8196) and the virtual
+                // totals (1999, 353) are bound by no popup description, which is why publishing them drew nothing
+                // (read from the official client's own description files, 2026-12-06).
+                stats[Stat.IntermediaryFireSkillDotAreaDamageToDealPerMinute] = perMinute;
                 stats[Stat.RighteousFireBaseFireDamageToDealPerMinute] = perMinute;
-                // The panel's "Deals X Fire Damage per second" row is the VIRTUAL fire-DoT total,
-                // fire_damage_to_deal_per_minute (1999, client Stats row 1998): IsPublic=1, IsVirtual=1,
-                // ContextFlags=[6] (FireDot), Semantics=3. Client tables never list it in any stat set or per-level row
-                // (0 of 1,299 stat sets; 352 is in 111 per-level rows instead), so the client's stat calculator is what
-                // normally produces it - and a network stat snapshot does not run that calculator. A DoT panel row
-                // therefore needs the server to publish it. Its neighbours on the same chain are published too; both are
-                // IsPublic=0 so they cannot draw a second row (official panel 2026-12-06, third report).
-                stats[Stat.FireDamageToDealPerMinute] = perMinute;
-                stats[Stat.IntermediaryFireDamageToDealPerMinute] = perMinute;
-                stats[Stat.VirtualBaseSkillFireDamageToDealPerMinute] = perMinute;
-                // base_fire_damage_to_deal_per_minute (353) is the same amount's base input key: 111 per-level rows carry
-                // it for other DoT skills, and this panel had no other source for the row.
-                stats[Stat.BaseFireDamageToDealPerMinute] = perMinute;
-                stats[Stat.FireSkillDotDamageToDealPerMinute] = perMinute;
-                stats[Stat.FireSkillDotAreaDamageToDealPerMinute] = perMinute;
             }
             // Movement and other skills whose base flag asks the panel for Damage per Use rather than per second.
             if (Stat.SkillShowAverageDamageInsteadOfDps is var showAverage)
