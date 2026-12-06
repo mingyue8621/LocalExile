@@ -20,6 +20,11 @@ public sealed class InstancePresence
             ? []
             : [.. _players.Values.Where(p => p.Id != id && InGame(p))];
     public Player? Player(uint id) => _players.TryGetValue(id, out var p) && InGame(p) ? p : null;
+    /// <summary>The players in game here now, one by one (no array built; for per-drop loops).</summary>
+    public IEnumerable<Player> InGamePlayers()
+    {
+        foreach (var (_, p) in _players) if (InGame(p)) yield return p;
+    }
     static bool InGame(Player p) => !p.Closed && !p.LeavingArea && p.Connection.PlayerSent;
 }
 
@@ -200,7 +205,7 @@ public partial class Program
         player.PartySize = size;
         int more = size - 1;
         string text = more == 0 ? "组队加成：无"
-            : $"组队加成（{size} 人）：怪物生命 普通 +{50 * more}%、魔法 +{60 * more}%、稀有 +{80 * more}%、传奇 +{100 * more}%；通货掉落 +{23 * more}%";
+            : $"组队加成（{size} 人）：怪物生命 普通 +{50 * more}%、魔法 +{60 * more}%、稀有 +{80 * more}%、传奇 +{100 * more}%；通货与金币 +{100 * more}%、护甲/珠宝/宝石 +{23 * more}%（残酷模式 +{53 * more}%）、传奇物品 +{50 * more}%";
         if (player.Connection.Outbox is { } outbox)
         {
             await outbox(GameServer.Core.Protocol.Instance.InstanceChat.ChatLine(text), $"0x0017 chat line \"{text}\"");
@@ -224,6 +229,7 @@ public sealed partial class InstanceState : IHasComponents
     public void RemovePlayer(uint id) => Presence.RemovePlayer(id);
     public Player[] PlayersExcept(uint id) => Presence.PlayersExcept(id);
     public Player? Player(uint id) => Presence.Player(id);
+    public IEnumerable<Player> InGamePlayers() => Presence.InGamePlayers();
 }
 
 public sealed partial class Player
@@ -253,6 +259,12 @@ public sealed partial class Player
     /// <summary>The party this player is in, counting the player (1: none): Social's parties, and what else sets it (SetPartySize).
     /// Each member beyond the first gives Game.PartyBonus.</summary>
     public int PartySize = 1;
+    /// <summary>The id of the party counted in <see cref="PartySize"/> (0: none, or a size set without a party roster), so
+    /// the party bonus can tell which peers in an area are party members.</summary>
+    public volatile uint PartyId;
+    /// <summary>The party's item allocation mode (0 free for all, 1 short, 2 permanent), as the roster last published it
+    /// to this member (C→S 0x99 sets it); read by the loot rules that allocate drops.</summary>
+    public volatile byte PartyAllocationMode;
     public readonly Dictionary<(uint Peer, ushort Skill), AuraCatalog.Aura> ReceivedAuras = [];
     /// <summary>The open player trade (Program.Social), and the player this one asked to trade with (its PeerId).</summary>
     public PlayerTrade? Trade;

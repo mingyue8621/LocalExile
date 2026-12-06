@@ -2,9 +2,10 @@ using GameServer.Core.Protocol.Instance;
 
 namespace GameServer.Gateway.Tests;
 
-/// <summary>Righteous Fire's skill panel used to show only its duration and area rows: the client draws the damage row
-/// from righteous_fire_base_fire_damage_to_deal_per_minute (0x3848) and derives no value of its own, so the server has to
-/// publish it. 2026-12-05 live report ("正义之火在面板不显示伤害多少").</summary>
+/// <summary>Righteous Fire's skill panel used to show only its duration and area rows. Both rows the player expects are
+/// read off this skill record and never derived: the popup description binds fire_skill_dot_area_damage_per_minute to
+/// intermediary_fire_skill_dot_area_damage_to_deal_per_minute (0x2006), and CharacterPanelStats row 10 reads
+/// hundred_times_damage_per_second for the Offence tab's "Damage per Second". 2026-12-05/06 live reports.</summary>
 public class RighteousFirePanelTests
 {
     [Fact]
@@ -33,9 +34,15 @@ public class RighteousFirePanelTests
         // Level 1 Righteous Fire burns 70% of maximum life and energy shield a second, with no gear or passives.
         double expected = (player.PlayerMaxLife + player.Pools.EnergyShield) * .7 * 60;
         Assert.InRange(perMinute, expected * .95, expected * 1.05);
-        // The tooltip's own row is the skill-DoT aggregate, not the base key: the client keeps the base one for its
-        // numbers and draws "Deals X Fire Damage per second" from these two (live 2026-12-05, second report).
-        Assert.Equal(perMinute, rows.GetValueOrDefault(Stat.FireSkillDotDamageToDealPerMinute));
-        Assert.Equal(perMinute, rows.GetValueOrDefault(Stat.FireSkillDotAreaDamageToDealPerMinute));
+        // The row the client actually draws is the one its own popup description binds: skillpopup_stat_filters.txt lists
+        // fire_skill_dot_area_damage_per_minute under righteous_fire, and skill_stat_descriptions.txt binds that
+        // description to intermediary_fire_skill_dot_area_damage_to_deal_per_minute (0x2006) alone, formatted
+        // per_minute_to_per_second ("每秒造成 {0} 火焰伤害"). Publishing the plain or virtual forms instead drew nothing
+        // (live 2026-12-06, read from the official client's own description files).
+        Assert.Equal(perMinute, rows.GetValueOrDefault(Stat.IntermediaryFireSkillDotAreaDamageToDealPerMinute));
+        // The character panel's Offence tab draws "Damage per Second" from hundred_times_damage_per_second, read off
+        // this same skill record (CharacterPanelStats row 10: Keys1 = 678/679, ContextFlags [1] = skill context).
+        Assert.Equal((int)Math.Round(perMinute * 100.0 / 60.0, MidpointRounding.AwayFromZero),
+            rows.GetValueOrDefault(Stat.HundredTimesDamagePerSecond));
     }
 }

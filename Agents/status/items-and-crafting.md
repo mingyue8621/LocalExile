@@ -633,6 +633,10 @@
   automated coverage. The old live check (2026-10-21) predates these admission checks; native re-acceptance is pending.
   See [13](../docs/protocol/13-items.md), "Orb of Augmentation", and
 - Unique-flask mechanics; Oriath explosion parity, Sap, Brittle and Replica Rumi's Petrified remain open.
+- Retail 3.29 loot parity, checked live (maps, strongboxes, chests, party, Valdo, T17): separate player, area, party
+  and monster quantity/rarity buckets, over-level penalty, tiered unique pools, boss pools and future league reward
+  pools; party allocation modes (0x99, 0x2bb owner).
+  Docs: [drop data](../docs/dev/drop-data-schema.md).
 - Voidbringer loses mana after a successful skill use, independently of the skill cost.
 - Equipped jewel, weapon and flask modifiers affect qualifying hits, projectiles and recovery.
 - Read-only inventories emit `0x00c2` permissions; Heist NPC equipment handles `0x00fd` and controller `0x002d` moves.
