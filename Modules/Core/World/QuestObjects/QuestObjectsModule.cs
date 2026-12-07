@@ -137,7 +137,12 @@ public sealed class QuestObjectsModule : IModule
         GameEvents.Packet(InstanceLabyrinth.CraftResultSelectId).Add(module.Manifest.Id, async (player, bytes) =>
         {
             if (bytes.Length < InstanceLabyrinth.CraftResultSelectLength) return false;
-            await QuestobjectsRules.PickDivineFontResult(player, InstanceLabyrinth.ReadCraftResultSelect(bytes));
+            // 0x02a3 carries the 1-based row of the 0x02a2 result list (same convention as 0x01ee's row + 1 and
+            // 0x028e's 1|2); 0 arrives when the window is closed without a pick.
+            byte row = InstanceLabyrinth.ReadCraftResultSelect(bytes);
+            Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x02a3 Divine Font result row {row} (1-based)");
+            if (row == 0) return true;
+            await QuestobjectsRules.PickDivineFontResult(player, (byte)(row - 1));
             return true;
         });
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (conn, why) => BanditChoices.OnPlayerLeaving(conn, why));

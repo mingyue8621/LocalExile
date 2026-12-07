@@ -17,8 +17,10 @@ public static class InstanceLabyrinth
     public const ushort CraftSelectId = 0x0247;
     public const int CraftSelectLength = 4;
 
-    /// <summary>C→S 0x02a3 (3 bytes, writer 0x140e27920, sender 0x140bca390): choose one result gem index (<c>u8</c>)
-    /// from the <see cref="CraftResultOptionsList"/> list.</summary>
+    /// <summary>C→S 0x02a3 (3 bytes, writer 0x140e27920, sender 0x140bca390): choose one result gem
+    /// (<c>u8</c> = 1-based row of the <see cref="CraftResultOptionsList"/> list, 0 when the window closes without a pick).
+    /// The client's list picks are 1-based throughout: <c>0x01ee</c> is <c>PantheonPanelLayout row + 1</c>
+    /// (<see cref="InstancePantheon"/>), <c>0x028e</c> is <c>1|2</c>; a live 3-gem capture only ever sent <c>01</c>/<c>02</c>.</summary>
     public const ushort CraftResultSelectId = 0x02a3;
     public const int CraftResultSelectLength = 3;
 
@@ -36,6 +38,7 @@ public static class InstanceLabyrinth
 
     public static ushort ReadCraftSelect(ReadOnlySpan<byte> m) => BinaryPrimitives.ReadUInt16BigEndian(m[2..]);
 
+    /// <summary>The raw 1-based row of C→S 0x02a3 (0 = no pick); subtract 1 before indexing a 0-based list.</summary>
     public static byte ReadCraftResultSelect(ReadOnlySpan<byte> m) => m[2];
 
     public static byte[] CraftOptions(IReadOnlyList<ushort> optionHashes, byte remainingUses)
