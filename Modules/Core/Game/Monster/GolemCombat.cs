@@ -222,10 +222,18 @@ public static partial class Game
         }
         double aggroRange = aggressive ? Math.Max(m.AggroRange, AggressiveMinionMinimumRange) : m.AggroRange;
         double ownerRange = defensive ? Math.Min(DefensiveMinionMaximumRange, aggroRange) : 100;
+        // A golem walks beside its owner, so a monster the owner fights from further away sits outside the golem's own
+        // radius and is never a candidate: the client's row gives the summoned Flame Golem MaxAgroRange 50 (MonsterVarieties
+        // FireElementalSummoned) while players fight at 60 and more (live 2026-12-07: "the golem does not attack what I
+        // attack", 120 cells from its own feet). Retail golems answer for what threatens the owner too, so their reach is
+        // the shorter of the two distances; every other minion keeps measuring from itself alone.
+        bool reachFromOwner = g.Definition.IsGolem;
+        double Reach(SpawnedMonster mon, (int X, int Y) at) =>
+            reachFromOwner ? Math.Min(Dist(at, here), Dist(at, owner)) : Dist(at, here);
         var target = player.Area.Monsters.Where(p => MinionMayTarget(p.Value)
                 && (g.Definition.Kind != "HolyArmament" || IsHolyArmamentTarget(player, g, p.Key, p.Value)))
             .Select(p => (p.Key, M: p.Value, At: p.Value.Walk.Position(now)))
-            .Where(t => !whispers && IsPrey(player, g.Own, t.Key, t.M, now) || Dist(t.At, here) <= aggroRange
+            .Where(t => !whispers && IsPrey(player, g.Own, t.Key, t.M, now) || Reach(t.M, t.At) <= aggroRange
                 && (!(follows || defensive) || Dist(t.At, owner) <= ownerRange))
             .OrderByDescending(t => !whispers && IsPrey(player, g.Own, t.Key, t.M, now)).ThenBy(t => Dist(t.At, here)).FirstOrDefault();
         if (target.M is null) { if (follows) GolemFollowLocked(player, g, owner, now); return; }
