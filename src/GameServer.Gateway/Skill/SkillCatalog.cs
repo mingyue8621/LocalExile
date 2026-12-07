@@ -30,7 +30,6 @@ public sealed class SkillCatalog
         _artVariantCounts = LoadArtVariantCounts();
         _skillIds = LoadSkillIds();
         _effectActions = LoadEffectActions();
-        _effectActionNames = LoadEffectActionNames();
         _actions = LoadActions();
         _families = new(folder);
         _weaponRestrictions = LoadWeaponRestrictions();
@@ -449,33 +448,6 @@ public sealed class SkillCatalog
         string at when at.StartsWith("EmptyActionAttack", StringComparison.Ordinal) => "Melee",
         _ => null,
     };
-
-    /// <summary>
-    /// The ActionTypes Id of a GrantedEffects row's active skill ("HeavyStrike", "GroundSlam"): the name the class ACT
-    /// keys its animations by, so the server can read which clip the client plays for the skill (AnimationContacts
-    /// .SkillActionContactSeconds), or null when the effect has no active skill or action.
-    /// </summary>
-    public string? ActionTypeName(int effectRow) => _effectActionNames.GetValueOrDefault(effectRow);
-
-    private readonly Dictionary<int, string> _effectActionNames;
-
-    Dictionary<int, string> LoadEffectActionNames()
-    {
-        var result = new Dictionary<int, string>();
-        if (!ClientTables.Has("GrantedEffects") || !ClientTables.Has("ActiveSkills") || !ClientTables.Has("ActionTypes")) return result;
-        var effects = ClientTables.Table("GrantedEffects");
-        var active = ClientTables.Table("ActiveSkills");
-        var actions = ClientTables.Table("ActionTypes");
-        int row = 0;
-        foreach (var effect in effects)
-        {
-            int index = row++;
-            if (effect.IntOrNull("ActiveSkill") is not int a || a < 0 || a >= active.Count) continue;
-            if (active[a].IntOrNull("ActionType") is not int t || t < 0 || t >= actions.Count) continue;
-            if (actions[t].Text("Id") is { Length: > 0 } name) result[index] = name;
-        }
-        return result;
-    }
 
     /// <summary>
     /// A GrantedEffects row's SkillID, 0 for none: the value the client's own skill-stat builder adds as
