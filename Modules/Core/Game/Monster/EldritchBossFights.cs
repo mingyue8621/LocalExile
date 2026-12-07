@@ -179,9 +179,17 @@ internal sealed class InfiniteHungerFight(uint id, SpawnedMonster boss, Player p
             foreach (var peer in Watchers())
             {
                 var st = AtlasBosses.EffectsOf(peer);
-                st.HungerDrowningStacks = Math.Min(AtlasBosses.HungerDrowningMaxStacks, st.HungerDrowningStacks + 1);
-                peer.Area.Buffs.Set(peer.Id, new(AtlasBosses.HungerDrowningRow, id, Stacks: (ushort)st.HungerDrowningStacks, U68: Buff.Seconds(6)));
-                await RefreshPlayerStats(peer);
+                // Only write the row while the stack is still climbing. The client's Drowning bar re-enters
+                // its Buff+0x80 interpolator (0x1417c4540, reached from the row's display backend) on every
+                // re-statement of the row; once the stack is capped, the 7th write re-sends an unchanged
+                // count with a fresh countdown and the client dereferences a null list there. Damage keeps
+                // ticking on the same cadence, and the icon keeps the countdown of the last write.
+                if (st.HungerDrowningStacks < AtlasBosses.HungerDrowningMaxStacks)
+                {
+                    st.HungerDrowningStacks++;
+                    peer.Area.Buffs.Set(peer.Id, new(AtlasBosses.HungerDrowningRow, id, Stacks: (ushort)st.HungerDrowningStacks, U68: Buff.Seconds(6)));
+                    await RefreshPlayerStats(peer);
+                }
                 await Hit(peer, tick, peer.Walk.Position(now));
             }
         }
