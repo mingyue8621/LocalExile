@@ -19,10 +19,10 @@ public class TriggeredAttackTests
             EquipBow(conn, attack, "SupportGemManaforgedArrows");
             var gem = Game.GemSkillEffects(conn).Single(g => g.Name is "Lightning Arrow" or "Tornado Shot");
             Assert.Contains("Manaforged", string.Join(",", Game.SupportedSkill(conn, gem.Id).Supports.Select(s => s.Effect.Id)));
-            // Upstream (TriggerSkills.TriggerOnlyReason): a Manaforged-linked bow skill reports its trigger-only
-            // condition ("only trigger after spending Mana on another bow attack"). The linked copy still fires
-            // from another attack's mana spend; the manual use must not be available, which is what the message says.
-            Assert.Contains("only trigger after spending Mana", Game.GemSkillInstanceDisabled(conn, gem.Effect, gem.Id) ?? "");
+            // Upstream (TriggerSkills.TriggerOnlyReason) now reports one generic line for every trigger-only skill:
+            // "this skill can only be triggered; manual use is unavailable". The linked copy still fires from
+            // another attack's mana spend, which is what the assertion below checks.
+            Assert.Contains("can only be triggered", Game.GemSkillInstanceDisabled(conn, gem.Effect, gem.Id) ?? "");
         });
     }
 
