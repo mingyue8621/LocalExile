@@ -347,8 +347,8 @@ Arcane Might 的区域夹具从武器接触原点测量到其目标的距离。
 Gateway 的测试集合现在默认串行运行，以便让真实的 socket 时限与可回收的 mod 上下文远离无关的目录加载/GC 竞争。
 个别并发测试仍会跑自己的并发任务。
 The three suites are `tests/GameServer.Core.Tests`, `tests/GameServer.Data.Tests` and `tests/GameServer.Gateway.Tests`.
-Gateway tests cover the Gateway and its module interactions; rules for new tests: AGENTS.md.
-The Gateway suite checks that an idle summon tick allocates under 512 bytes after Corpse Pact cleanup.
+Gateway tests cover core Gateway invariants (saves, hot reload, module/mod hosts, client builds, lockstep); `tests/` is
+maintainer-only (`AGENTS.md`, contributors run local tests without committing them).
 
 ## 工具
 
@@ -357,6 +357,8 @@ Pull request checks: a scan of added lines for hidden text, the SQL rules and a 
 files only the maintainer approves ([docs](../docs/dev/pr-checks.md)).
 PR hygiene checks the template, status entries and test budget, and flags possible unused methods for review.
 The Gateway suite checks save round-trips and module cache fields. Separate checks cover docs, SQL and protected files.
+PR hygiene checks the template, status entries and maintainer-only `tests/` policy, and flags possible unused methods.
+The Gateway suite checks save round-trips and framework invariants. Separate checks cover docs, SQL and protected files.
 See the [PR checks](../docs/dev/pr-checks.md) and [review checklist](../docs/dev/review-checklist.md).
 
 用来弄明白协议的一切都在仓库里：`scripts/re/` 下的 Ghidra、Frida 与 Python 脚本，`Tools/` 下我们自己的工具，

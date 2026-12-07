@@ -36,3 +36,21 @@
   城镇 NPC 的任务阶段变体（枯萎的 Dialla、取代 Bannon 的 Innocence、进城后的 Lilly）以及城镇房间里的赛季 NPC
   （`TownNpcs`、[17](../docs/protocol/17-npcs.md) §2）。
 - **完成标准：** 对话选项能播放其文本，Nessa 与 Tarkleigh 能交易，城镇 NPC 会跟随任务进度变化。
+- **Known:** NPC objects, every campaign town's NPCs and the dialogue window (S→C 0x84, C→S 0x85) work
+  ([17](../docs/protocol/17-npcs.md)).
+  The client picks the NPCTalk row itself (`0x141e7d430`).
+  Dialogue quest flags and the class gem choices in reward offers 0 and 8 are implemented and live-checked.
+- **Start:** the remaining quest reward offers and offer 8's magic-armour choices.
+  NPCDialogueWindow's option handler is `0x1407253a0` / `0x140720d10`.
+  Ordinary shops persist assortments and partial rotation; open: Kirac's refresh button, special and influenced maps.
+  Measure generation weights and progression transitions against the documented local assumptions.
+  Common vendor recipes and transactional quoted settlement are implemented.
+  Verify quote/acceptance in the real client; complete special league/unique recipes and audit all affix sale prices.
+  See [vendor recipes](../docs/protocol/24-vendor-recipes.md) for the remaining scope.
+  The opt-in development Nessa catalogue retains legacy MapWorlds and unique map identities.
+  Complete unique modifiers and unique-area routing remain separate follow-up work.
+  Nessa now stocks generic Map (Tier N) keys, the tier-17 Nightmare Map, an Originator Maps tab and separate unique
+  map identities. Complete unique modifiers and unique-area routing remain separate follow-up work.
+  Quest-stage variants of town NPCs (Dialla withered, Innocence in Bannon's place, Lilly in town) and the league NPCs
+  of the town rooms (`TownNpcs`, [17](../docs/protocol/17-npcs.md) §2).
+- **Done when:** talk options play their text, Nessa and Tarkleigh trade, and town NPCs follow quest progress.

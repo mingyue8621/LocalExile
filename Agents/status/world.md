@@ -160,7 +160,9 @@
 - Pause: the Escape menu outside towns and hideouts pauses the area (C→S 0x1d4 → S→C 0x1d3): the Gateway's clock
   stops, monsters neither move nor swing, regeneration and flasks wait, and the client pauses its world;
   closing the menu resumes, and so does the pausing player leaving or another player arriving (#991).
-  Code: `InstancePause.cs`, Gateway (`SetPaused`, `EndEscapePause`).
+  Multi-player areas freeze only when every active framed member is paused, preventing a single paused peer from
+  stalling co-op.
+  Code: `InstancePause.cs`, Gateway (`SetPaused`, `EndEscapePause`, `AreaFrames`).
   Docs: [22](../docs/protocol/22-pause.md).
 
 - 副本分帧会把被拆开的 0x020a 与 0x0059 报文按其主要写入点长度保留为 3 与 16 字节。
@@ -331,6 +333,8 @@
   handles pickup/attack recovery, corpse collision and ground melee/chest approach;
   crowd and predictive gaps remain ([07](../docs/protocol/07-latency-visibility-movement.md) §6).
 - The area driver stops when its last member leaves during frame catch-up.
+  Late-joining peers replay active object life, direct buff and direct stat snapshots, and `ServerLevels` bounds
+  inactive area metadata by LRU.
 
 - Variable-length C→S 0x0130, 0x0138, 0x0279, 0x027f, 0x02a5 and the length-prefixed 0xF7E0 mod envelope are framed
   without dropping trailing messages; C→S 0x0E verifies its SipHash-2-4 digest against per-ticket `Data8`, and C→S 0x7d

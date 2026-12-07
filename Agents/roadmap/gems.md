@@ -79,7 +79,7 @@ Nessa 所有页签上的宝石都是无限库存；在同一次实机核对里�
 - **Next:** implement remaining trigger payloads beyond CWDT projectile spells, attack repeats (Multistrike), Ice Nova's
   repeated rings and Spell Echo's final-repeat stats (Greater and Awakened Spell Echo), projectile branching,
   remaining totem payloads (beams, channels and pulses; monsters do not attack totems;
-  [11](../docs/protocol/11-skills.md) §10g), mine payloads and Icicle Mine's critical aura, minions, leech and
+  [11](../docs/protocol/11-skills.md) §10g), mine payloads, minions, leech and
   conditional effects. Verify Stormblast Mine's armed damage-taken aura and the remaining payloads with the real client.
   Check Barrage's client animation and per-arrow contacts against its ordered server release.
   Cyclone's item-granted badge letters/colours and supported panel values were checked with the real client.
@@ -103,3 +103,19 @@ Nessa 所有页签上的宝石都是无限库存；在同一次实机核对里�
   已存经验与固有需求不变。
   用真实客户端核对物品加成这条路径，并覆盖其余特殊的跨物品与条件词缀。
 - **觉醒辅助：** 它们的效果替代普通版本而不是叠加；其等级需求从 72 起。
+- **Quality:** check Gemcutter's Prism live, and that quality stats change the skill (`SkillCatalog.EffectStats`).
+- **Getting gems:** quest rewards, the town gem vendors and monster drops are in (every `QuestRewardOffers` row the
+  server can build, by class; the vendors' completed-quest/class progression, Siosa and Lilly, and the 3.29
+  cross-class supports; a 4% gem share of item drops by DropLevel;
+  [19](../docs/protocol/19-gems.md) §5).
+  Remaining: a live check of Lilly and Siosa once Act 6 and The Library are reachable (the towns have no walk-map
+  capture yet).
+- **Corruption and Vaal skills:** Vaal Orb outcomes on gems (one level over the cap, quality up to 23%, the Vaal
+  variant) and supported Vaal skill executors (the Temple's gem corruption has its rules: 13-items.md).
+  Soul collection/budget payloads are implemented; native acceptance remains in skills-and-combat.
+  Goes with item corruption (#60).
+- **Bonus levels:** local all-gem, active/support and GemTags family level/quality bonuses now feed the effective gem
+  calculation, including Empower; stored experience and intrinsic requirements are unchanged.
+  Verify the item-bonus path with the real client and cover remaining special cross-item and conditional modifiers.
+- **Awakened supports:** their effects override their regular versions instead of stacking;
+  their level requirements start at 72.

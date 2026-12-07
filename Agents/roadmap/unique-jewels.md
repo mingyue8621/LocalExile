@@ -242,9 +242,9 @@
 - **Abyss jewels (9):** they fit allocated passive sockets and equipment Abyss sockets (items status); only the
   Stygian Vise rolls its Abyss socket so far, and the Gaze and Historic effects need their own consumers.
 - **Cluster jewels (8):** the separate cluster-jewel change (in progress, see
-  [status/progression.md](../status/progression.md)): the item, nesting by size, allocation of the client's own node ids
-  and the theme/notable stats are in; the id-to-node mapping (partly allocated clusters), the keystones, the radius rules
-  and the vendor recipe are not. Reference and measurements: [cluster-jewels](../docs/game/cluster-jewels.md).
+  [status/progression.md](../status/progression.md)): the item, nesting by size, allocation of the client's own node ids,
+  the theme/notable stats, the keystones, the vendor recipe and the radius rules are in; the id-to-node mapping (partly
+  allocated clusters) is not. Reference and measurements: [cluster-jewels](../docs/game/cluster-jewels.md).
 
 ## 建议顺序与验收
 
