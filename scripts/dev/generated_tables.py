@@ -163,23 +163,24 @@ def animation_contacts(doc):
     """Per rig (.ao) its clips: animations[name] = [length ms, earliest contact ms], positions[name] = the contact point,
     cancels[name] = the lock_cancelling time (a null cancel is still listed: cancel_listed), contacts[name] = every
     contact frame [ms, point], indices[name] = the clip's index in the rig; and the default attack's stance pools.
-    clips[name] adds every clip's length, even without a contact, and its named events as ordered ms lists.
-    skillActions[stance] adds the ACT's other actions (the skills' own animations): each stance's parent stance and the
-    actions it declares, each one's animation segments in play order and the effects its .ao assigns to it.
-    singleSkillClips adds the one clip each (stance, skill) pair plays, where the ACT names it."""
-    rigs, clips, frames, events, attacks, actions, skill_clips = [], [], [], [], [], [], []
+    clips[name] adds every clip's length, even without a contact, and its named events as ordered ms lists. views[name]
+    = [source clip, begin ms, end ms or null], melee[name] = the clip's Melee damage windows [[begin ms, end ms]], and
+    actStances / actActions the ACT's stances (with their parent) and each stance's own action entries."""
+    rigs, clips, frames, events, attacks, skill_clips = [], [], [], [], [], []
+    views, melee, act_stances, act_actions = [], [], [], []
     for r, (ao, value) in enumerate(doc.items()):
         rigs.append({"ao": ao, "amd": value.get("amd"), "act": value.get("act")})
-        known = set(value) - {"amd", "act", "animations", "positions", "cancels", "contacts", "indices", "clips",
-                              "defaultAttack", "skillActions", "singleSkillClips"}
+        known = set(value) - {"amd", "act", "animations", "positions", "cancels", "contacts", "indices", "clips", "defaultAttack",
+                              "singleSkillClips", "views", "melee", "actStances", "actActions"}
         if known:
             raise ValueError(f"animation-contacts {ao}: unknown keys {sorted(known)}")
         names = list(dict.fromkeys([*value.get("animations", {}), *value.get("positions", {}), *value.get("cancels", {}),
                                     *value.get("contacts", {}), *value.get("indices", {}), *value.get("clips", {})]))
+        clip_of = {}
         for name in names:
             animation = value.get("animations", {}).get(name)
             full = value.get("clips", {}).get(name)
-            clip = len(clips)
+            clip = clip_of[name] = len(clips)
             clips.append({"rig": r, "name": name,
                           "length": full["length"] if full else animation[0] if animation else None,
                           "contact": animation[1] if animation else None,
@@ -190,24 +191,21 @@ def animation_contacts(doc):
                        for i, f in enumerate(value.get("contacts", {}).get(name) or [])]
             events += [{"clip": clip, "name": event, "ord": i, "ms": ms}
                        for event, times in (full or {}).get("events", {}).items() for i, ms in enumerate(times)]
+        views += [{"rig": r, "name": name, "source": v[0], "begin": v[1], "end": v[2]} for name, v in value.get("views", {}).items()]
+        for name, spans in value.get("melee", {}).items():
+            if name not in clip_of:
+                raise ValueError(f"animation-contacts {ao}: melee windows of an unknown clip {name}")
+            melee += [{"clip": clip_of[name], "ord": i, "begin": b, "end": e} for i, (b, e) in enumerate(spans)]
+        act_stances += [{"rig": r, **s} for s in value.get("actStances", [])]
+        act_actions += [{"rig": r, **a} for a in value.get("actActions", [])]
         for stance, entries in value.get("defaultAttack", {}).items():
             attacks += [{"rig": r, "stance": stance, "ord": i, **flat(a)} for i, a in enumerate(entries)]
-        for stance, entry in value.get("skillActions", {}).items():
-            bodies = entry["actions"]
-            if not bodies:
-                # 一个动作都没声明、全部继承父 stance：仍写一行，服务端靠它知道这个 stance 的父名。
-                actions.append({"rig": r, "stance": stance, "parent": entry.get("parent"), "action": "", "ord": 0,
-                                "animation": None, "source": None, "index": None, "begin": None, "length": None,
-                                "contact": None, "cancel": None, "slow": None, "budget": None, "item": False,
-                                "pair": False, "position": None, "effects": []})
-            for action, body in bodies.items():
-                for i, segment in enumerate(body["segments"]):
-                    actions.append({"rig": r, "stance": stance, "parent": entry.get("parent"), "action": action,
-                                    "ord": i, **flat(segment), "effects": body.get("effects") or []})
         skill_clips.extend({"rig": r, **a} for a in value.get("singleSkillClips", []))
     result = {"animation_rigs": rigs, "animation_clips": clips, "animation_clip_contacts": frames,
-              "animation_clip_events": events, "animation_default_attacks": attacks,
-              "animation_skill_actions": actions}
+              "animation_clip_events": events, "animation_default_attacks": attacks}
+    if views:
+        result |= {"animation_clip_views": views, "animation_clip_melee_windows": melee,
+                   "animation_act_stances": act_stances, "animation_act_actions": act_actions}
     if skill_clips:
         # Preserve the existing ACT rows when adding the three actions used by Crushing Fist.
         skill_clips.sort(key=lambda row: row["skill"] in {"GroundSlam", "GroundSlamOffhand", "SpellAreaOfEffect"})

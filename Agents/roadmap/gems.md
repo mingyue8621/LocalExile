@@ -78,7 +78,7 @@ Nessa 所有页签上的宝石都是无限库存；在同一次实机核对里�
   Item-support records, duplicate resolution, rolled levels and Delve more damage have automated coverage.
 - **Next:** implement remaining trigger payloads beyond CWDT projectile spells, attack repeats (Multistrike), Ice Nova's
   repeated rings and Spell Echo's final-repeat stats (Greater and Awakened Spell Echo), projectile branching,
-  remaining totem payloads (beams, channels and pulses; monsters do not attack totems;
+  remaining totem payloads (beams, channels and pulses; melee monsters now target closer ordinary player totems;
   [11](../docs/protocol/11-skills.md) §10g), mine payloads, minions, leech and
   conditional effects. Verify Stormblast Mine's armed damage-taken aura and the remaining payloads with the real client.
   Check Barrage's client animation and per-arrow contacts against its ordered server release.
