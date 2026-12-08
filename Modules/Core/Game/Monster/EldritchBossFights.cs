@@ -52,16 +52,39 @@ internal sealed class InfiniteHungerFight(uint id, SpawnedMonster boss, Player p
         }
 
         mirePools.RemoveAll(p => p.Until <= now);
-        if (mirePools.Count > 0 && now >= nextPoolTick)
+        // Runs with or without a pool left: the tar stack a player picked up must come off again when the last
+        // pool expires under it.
+        if (now >= nextPoolTick)
         {
             nextPoolTick = now + 0.6;
-            var baseAttack = Attack(player, AtlasBosses.HungerGooEruptionEffect);
-            var tickAttack = baseAttack with { Damage = baseAttack.Damage.Scale(0.28) };
+            var baseAttack = mirePools.Count > 0 ? Attack(player, AtlasBosses.HungerGooEruptionEffect) : null;
+            var tickAttack = baseAttack is { } a ? a with { Damage = a.Damage.Scale(0.28) } : null;
             foreach (var peer in Watchers())
             {
                 var pos = peer.Walk.Position(now);
-                if (mirePools.Any(pool => Distance(pos, pool.Where) <= pool.Radius))
-                    await Hit(peer, tickAttack, pos);
+                bool onTar = mirePools.Count > 0 && mirePools.Any(pool => Distance(pos, pool.Where) <= pool.Radius);
+                // Tar the player wades through always carries the Drowning row: the client draws the sinking model
+                // off that row (its bar interpolator reads the row's first 0x01c1 list word, see BuffRows), and it
+                // faults when a ground pool is under the player and the row is not on it. Outside the mire a pool is
+                // worth one stack, released as soon as the player is clear of every pool; in the mire the phase's own
+                // stack writes below own the row.
+                if (!submerged)
+                {
+                    var st = AtlasBosses.EffectsOf(peer);
+                    if (onTar && st.HungerDrowningStacks == 0)
+                    {
+                        st.HungerDrowningStacks = 1;
+                        peer.Area.Buffs.Set(peer.Id, new(AtlasBosses.HungerDrowningRow, id, Stacks: 1, U68: Buff.Seconds(4)));
+                        await RefreshPlayerStats(peer);
+                    }
+                    else if (!onTar && st.HungerDrowningStacks > 0)
+                    {
+                        st.HungerDrowningStacks = 0;
+                        peer.Area.Buffs.Clear(peer.Id, AtlasBosses.HungerDrowningRow);
+                        await RefreshPlayerStats(peer);
+                    }
+                }
+                if (onTar) await Hit(peer, tickAttack!, pos);
             }
         }
     }
@@ -179,11 +202,9 @@ internal sealed class InfiniteHungerFight(uint id, SpawnedMonster boss, Player p
             foreach (var peer in Watchers())
             {
                 var st = AtlasBosses.EffectsOf(peer);
-                // Only write the row while the stack is still climbing. The client's Drowning bar re-enters
-                // its Buff+0x80 interpolator (0x1417c4540, reached from the row's display backend) on every
-                // re-statement of the row; once the stack is capped, the 7th write re-sends an unchanged
-                // count with a fresh countdown and the client dereferences a null list there. Damage keeps
-                // ticking on the same cadence, and the icon keeps the countdown of the last write.
+                // Only write the row while the stack is still climbing: the count stops at the cap, and a re-statement
+                // of an unchanged count would only restart the icon's countdown. Damage keeps ticking on the same
+                // cadence, and the icon keeps the countdown of the last write.
                 if (st.HungerDrowningStacks < AtlasBosses.HungerDrowningMaxStacks)
                 {
                     st.HungerDrowningStacks++;

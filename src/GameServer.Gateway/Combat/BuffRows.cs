@@ -31,6 +31,9 @@ public static class BuffRows
     static readonly uint[] ChronomancerDefaults = [42u, 100u];
     static readonly uint[] PenanceChargeDefaults = [20u];
     static readonly uint[] WintertideIntensityDefaults = [0u, 1u];
+    // The Drowning bar's sink speed: 0x1417c4540 divides this by 1000.0 and moves the actor's sink depth
+    // (entity +0x288) 15 units in that many milliseconds, i.e. one stack of the bar per second.
+    static readonly uint[] InfiniteHungerSinkingDefaults = [1000u];
 
     /// <summary>The minimum trailing <c>0x01c1</c> list words (<c>Buff+0x80</c>) that the client's native buff backend
     /// reads without a length check, or null when the row's backend accepts an empty list. Prevents client access
@@ -66,6 +69,11 @@ public static class BuffRows
             "PenanceBrandCharge" => PenanceChargeDefaults,
             // LegionRewardDisplay (0x1417c5d00): 5 entries read unchecked.
             "LegionRewardDisplay" => FiveZeros,
+            // The Infinite Hunger's Drowning (infinite_hunger_drowning_debuff): its per-frame bar
+            // interpolator 0x1417c4540 reads Buff+0x80[0] before any length check (`movd xmm3,[rcx]`
+            // at RVA 0x17c457f), so an empty list faults the client the moment the row is shown —
+            // that is the crash the fight kept hitting (RCX = 0 there).
+            "InfiniteHungerSinkingBuff" => InfiniteHungerSinkingDefaults,
             _ => info.Id switch
             {
                 // WinterBrandIntensity (3.29.3d 0x141631f40): [stages, maxStages] read unchecked.
