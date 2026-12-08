@@ -148,11 +148,11 @@ public static class BestiaryAltar
         // MenagerieCraftingBench: Positioned, BaseEvents, Animated, InteractionAction, Transitionable, StateMachine (no shared
         // states), MinimapIcon. Transitionable is outside HideoutObject's set, so it is written as a QuestObject
         // (Transitionable state 1, untransitioned: the type's on_untransition keeps it targetable).
-        if (HideoutCatalog.TypeOf(Type) is not var (components, _)
+        if (HideoutCatalog.TypeOf(Type) is not var (components, _, _)
             || !QuestObject.CanSerialize(components, haveStateMachine: true))
         {
             Console.WriteLine($"[bestiary] {player.Connection.Remote} Blood Altar: {Type} cannot be written "
-                + $"({(HideoutCatalog.TypeOf(Type) is var (c, _) ? string.Join(", ", c) : "unknown type")}); the altar is not placed");
+                + $"({(HideoutCatalog.TypeOf(Type) is var (c, _, _) ? string.Join(", ", c) : "unknown type")}); the altar is not placed");
             return;
         }
         var spawners = ServerLevels.For(player.Layout.Id, player.Seed)?.RoomObjects.Where(o => o.Type == SpawnerType)
