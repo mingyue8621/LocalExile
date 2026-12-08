@@ -4512,7 +4512,11 @@ public static partial class Game
         {
             try
             {
-                if (await Task.WhenAny(death, AreaDelay(player, CorpseDeathWaitSeconds)) != death)
+                using var delayCts = new CancellationTokenSource();
+                var waitTask = PlayerAreaDelay(player, CorpseDeathWaitSeconds, delayCts.Token);
+                var winner = await Task.WhenAny(death, waitTask);
+                delayCts.Cancel();
+                if (winner != death)
                     if (player.Connection.LockstepFrame is { } frame && player.CorpseAwaitsDeathOf(id))
                     {
                         StepWalkers(player, frame.Start);
@@ -4524,7 +4528,7 @@ public static partial class Game
                     await AreaWait(PlayerUpdateRole.MonsterAction, FrameMs);
                 await CorpseCleared(player, id, m);
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { }
         });
         return true;
     }
