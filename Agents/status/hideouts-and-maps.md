@@ -753,6 +753,11 @@
   Recipe unlocks and applying crafts are now implemented; see protocol/21-hideouts.md.
 
 ## 尚未实现
+- A hideout claim area clears only after population finishes and all placed and held-back monsters are dead;
+  `HideoutForest_Claim` spawns Nadia and Aidan, and claim areas without own packs inherit parent area packs so none
+  auto-unlock on entry. Code: `Rules.HideoutClaim.cs`, `Monsters.Population.cs`, `MonsterPacks.cs`.
+
+## Not working yet
 
 - 藏身处：增删装饰树木/帐篷、改变装饰外观尚未实现。
   个人模板选择、保存家宅的登录，以及功能性家具的摆放已实现（[21](../docs/protocol/21-hideouts.md)）。

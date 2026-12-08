@@ -302,3 +302,19 @@
   又把它传下去。
   城镇 NPC 不受影响（`TownNpcs` 会复制角度）；暮光海滩的力场墙属于更老的房间，保留自己的角度
   （[17](../docs/protocol/17-npcs.md) §2）。
+- Campaign-town league NPCs (Einhar, Niko, Alva, Kurai, Jun, Cassia, Divinia, the four Expedition NPCs, Acts 6–10
+  Faustus) are contributed by their owning content modules via `GameEvents.ExtraTownNpcs` and `TownNpcs.PlacementsFor`.
+  `NpcCatalog.TalkSource` reads `NPCs.__col10` and explicit mappings instead of falling back by name; Faustus visitor
+  async-trade shop (`0x008c` / `BuyAsyncTrade`) and `/clear_ignore_list` are wired.
+  Code: `TownNpcs.cs`, `NpcCatalog.cs`, `VendorsFeature.cs`, `FriendsFeature.cs`.
+
+## Not working yet
+
+- Remaining NPC dialogue options, special league shops and quest-stage variants
+  ([17](../docs/protocol/17-npcs.md) "Open");
+  the 346 monster varieties with NPC, ControlZone, BlightTower … components.
+- `data/room-points.json` gives angle 0 to the server objects (NPCs, stashes …) of version 35 and 36 rooms, every town
+  room among them: `RoomFile` (`src/GameServer.Data/Terrain`) reads the third number of a line, which those versions
+  fill with a 0, and `MonsterPacks.LoadObjects` passes it on.
+  Town NPCs do not use it (`TownNpcs` copies the angles); the Twilight Strand's force walls are older rooms and keep
+  theirs ([17](../docs/protocol/17-npcs.md) §2).

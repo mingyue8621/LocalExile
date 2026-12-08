@@ -88,7 +88,7 @@ public static class EarlyActBossPolish
         await enc.Gate.WaitAsync();
         try
         {
-            SyncGatesForPlayer(player, enc.Gates);
+            await PresentGatesForPlayer(player, enc.Gates);
             if (IsMonsterRunner(player))
                 await enc.Step(player, AreaTime(player));
         }

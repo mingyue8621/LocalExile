@@ -73,6 +73,7 @@
   Hailrake's drop is a rule of the engine's table, the chest's flags and hand-in its `.it` Quest component's.
   Code: `MercyMission.cs`, `Act1.cs`, `QuestItems.cs`, `QuestRewardCatalog.cs`.
   Docs: [12](../docs/protocol/12-quests.md) §7.
+- The Dweller's death brings the boat in his arena; it leads to The Submerged Passage's end, by the way to The Ledge.
 ## Partly working
 
 ## 部分实现
@@ -389,6 +390,15 @@
   领主是敌对的，选择来自击杀（剧情跑测器把三个都杀了）；帮助分支奖励的属性（QuestStaticRewards 4–6）在标记置位后生效。
 - 已激活的传送点若把某个任务标记当作准入标记（第一幕的 Hillock 之于海岸），这类角色会跳过该标记带来的世界变化：
   用 OfflineWitch 时，暮光海滩的力墙没有被创建，城门直接开着。
+- Co-op kills: `KilledAll`, `Cleared`, `FreedBy` and the Voidstone are granted to every player in the instance, not
+  only to the one that landed the last hit, so a teammate standing on the Harbour Bridge can enter the Blood
+  Aqueduct; a room NPC a death frees stays freed after a relog (`KilledVarieties` is saved with the character); a
+  quest item's ground drop is private to the character it dropped for and cannot be picked up by another.
+  Code: `SharedKills.cs`, `QuestEngine.cs`, `CharacterSaves`.
+- Act 5's Cathedral Rooftop: the flame wall is created from an `ObjectRule` (it has no `Transitionable`, so it goes
+  when `a5q6-SeenItem` arrives) and the rooftop exit stands only with that flag. Code: `Act5.cs`.
+
+## Not working yet
 
 ## 尚未实现
 

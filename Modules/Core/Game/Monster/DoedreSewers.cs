@@ -99,6 +99,8 @@ public static class DoedreSewers
     static async Task Refresh(Player c)
     {
         c.Pools = PoolsFor(c, c.Pools.Level); c.ApplyMovementSpeed();
+        // The effluents' stacks reach stats through PlayerStatSources: without the mark a frame-built graph keeps the old values.
+        MarkPlayerStats(c, PlayerStatStep.Sources);
         await SendPlayerStatSnapshot(c, () => PlayerStatsOffFrames(c), null);
     }
     static async Task Clear(Player c)
@@ -282,9 +284,16 @@ public static class DoedreSewers
                         {
                             string? model = info.OwnModel ? null : (string.IsNullOrEmpty(placed.Model) ? info.Model : placed.Model);
                             int trIdx = QuestObject.TransitionableIndex(info.Components);
-                            gates.Add(new CampaignBossHelpers.ArenaGate(obj, at.Type, model, placed.X, placed.Y, placed.Rotation, placed.Z,
+                            var gate = new CampaignBossHelpers.ArenaGate(obj, at.Type, model, placed.X, placed.Y, placed.Rotation, placed.Z,
                                 trIdx, Math.Max(2, info.Size), info.Components.Contains("TriggerableBlockage"), 1, 3)
-                            { Locked = !finished });
+                            {
+                                Locked = !finished,
+                                Components = info.Components,
+                            };
+                            gates.Add(gate);
+                            c.Instance.World.SceneObjects[$"ArenaGate/{at.Type}:{placed.X},{placed.Y}"] =
+                                (obj, at.Type, new QuestObject(placed.X, placed.Y, info.Components, placed.Rotation, placed.Z, model,
+                                    TransitionState: (byte)(finished ? 3 : 1), Blocked: gate.HasBlockage && !finished));
                         }
                     }
                 }
@@ -322,7 +331,6 @@ public static class DoedreSewers
         {
             players.RemoveAll(p => p.Closed || p.LeavingArea);
             if (!players.Contains(c)) players.Add(c);
-            CampaignBossHelpers.SyncGatesForPlayer(c, gates);
             if (bound.Add(c) && !sceneBroadcast)
             {
                 sceneBroadcast = true;
@@ -333,6 +341,7 @@ public static class DoedreSewers
                 }
                 foreach (var h in hazards) await BroadcastHazardCreate(c, h with { At = h.Position(AreaTime(c)) });
             }
+            await CampaignBossHelpers.PresentGatesForPlayer(c, gates);
             if (Awake(c) && !boss.Dead && actors.Add(c))
             {
                 var skills = SkillsFor(c, boss.Variety!, boss.Level, Math.Max(0, phase))!;

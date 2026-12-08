@@ -2,7 +2,6 @@ using GameServer.Core.Protocol.Instance;
 using GameServer.Core.World;
 using static Act9To10Encounters;
 using static CampaignBossHelpers;
-using static Game;
 using static Program;
 
 /// <summary>
@@ -20,7 +19,7 @@ using static Program;
 /// <c>ShavronneStormBurst[6583]</c> / <c>ShavronneBallLightning[8515]</c>.</item>
 /// </list>
 /// </summary>
-public static class RottingCoreSoulsEncounter
+internal sealed class RottingCoreSoulsEncounter : IEncounter
 {
     public const string Area = "2_9_10_2";
     public const string DoedreSoul = "Metadata/Monsters/Doedre/DoedreSoul";                  // [6159]
@@ -106,48 +105,55 @@ public static class RottingCoreSoulsEncounter
         [Stat.DoedreAuraDamagePlusPctFinal] = -18,
     };
 
-    static readonly RuleTable<InstanceState, SoulsState> States = new();
+    // Per-instance state: the host owns one encounter object for the area instance.
+    readonly EncounterContext context;
+    SoulsState? state;
 
-    public static async Task Tick(Player player)
+    public RottingCoreSoulsEncounter(EncounterContext context) => this.context = context;
+
+    EncounterOutput Output => context.Output;
+    EncounterMath Formulas => context.Formulas;
+    BossCombat Combat => context.Combat;
+    EncounterRng Rng => context.Rng;
+
+    public Task Bind(Player viewer) => Task.CompletedTask;
+
+    public async Task Step(Player runner, double now)
     {
-        if (player.Layout.Id != Area || !CurrentGameWork || !player.Connection.PlayerSent || player.Closed || player.LeavingArea || player.Paused)
-            return;
-        if (!States.TryGetValue(player.Instance, out var state))
-        {
-            bool present = player.Area.Monsters.Values.Any(m => m.Variety?.Id is DoedreSoul or MaligaroSoul or ShavronneSoul);
-            if (!present) return;
-            state = States.GetValue(player.Instance, _ => new SoulsState(player));
-        }
-        await state.Gate.WaitAsync();
-        try
-        {
-            if (IsMonsterRunner(player))
-                await state.Step(player, AreaTime(player));
-        }
-        finally { state.Gate.Release(); }
+        if (!Current(runner)) return;
+        state ??= HasBoss(runner) ? new SoulsState(this, runner) : null;
+        if (state is null) return;
+        await state.Step(runner, now);
     }
 
-    public static async Task Leaving(Player player)
+    public async Task Leaving(Player player)
     {
         if (player.Layout.Id != Area) return;
-        if (States.TryGetValue(player.Instance, out var state))
-            await state.ReleasePlayerDebuffs(player);
+        if (state is not null) await state.ReleasePlayerDebuffs(player);
     }
 
-    public static IDisposable CleanupOnUnload() => new Cleanup();
-    sealed class Cleanup : IDisposable
+    public void Stop()
     {
-        public void Dispose()
-        {
-            foreach (var pair in States) pair.Value.StopAndClear();
-        }
+        state?.StopAndClear();
+        state = null;
     }
+
+    static bool Current(Player player) =>
+        player.Layout.Id == Area && Game.CurrentGameWork && player.Connection.PlayerSent
+        && !player.Closed && !player.LeavingArea && !player.Paused;
+
+    static bool HasBoss(Player player) =>
+        player.Area.Monsters.Values.Any(m => m.Variety?.Id is DoedreSoul or MaligaroSoul or ShavronneSoul);
 
     sealed record DelayedHit(double At, uint SourceId, SpawnedMonster Source, MonsterAttack Attack, (int X, int Y) Spot, double Radius, string? BurstAo);
 
     sealed class SoulsState
     {
-        public readonly SemaphoreSlim Gate = new(1, 1);
+        readonly RottingCoreSoulsEncounter encounter;
+        EncounterOutput Output => encounter.Output;
+        EncounterMath Formulas => encounter.Formulas;
+        BossCombat Combat => encounter.Combat;
+        EncounterRng Rng => encounter.Rng;
         readonly List<TimedEffect> effects = [];
         readonly List<DelayedHit> hits = [];
         readonly HashSet<uint> boundBosses = [];
@@ -180,8 +186,9 @@ public static class RottingCoreSoulsEncounter
 
         bool stopped;
 
-        public SoulsState(Player owner)
+        public SoulsState(RottingCoreSoulsEncounter encounter, Player owner)
         {
+            this.encounter = encounter;
             var placed = AreaPlacements(owner);
             pillarSpots[0] = placed.Of("Metadata/Monsters/Doedre/DoedreStonePillarSpawnerVulnerability").FirstOrDefault() is { } p0 ? (p0.X, p0.Y) : null;
             pillarSpots[1] = placed.Of("Metadata/Monsters/Doedre/DoedreStonePillarSpawnerTemporalChains").FirstOrDefault() is { } p1 ? (p1.X, p1.Y) : null;
@@ -193,19 +200,19 @@ public static class RottingCoreSoulsEncounter
         {
             stopped = true;
             foreach (var p in cursedPlayers.ToArray())
-                _ = ReleasePlayerDebuff(p, curseHolder);
+                _ = Combat.ReleasePlayerDebuff(p, curseHolder);
             cursedPlayers.Clear();
         }
 
         public async Task ReleasePlayerDebuffs(Player p)
         {
             cursedPlayers.Remove(p);
-            await ReleasePlayerDebuff(p, curseHolder);
+            await Combat.ReleasePlayerDebuff(p, curseHolder);
         }
 
         public async Task Step(Player runner, double now)
         {
-            if (stopped || !CurrentGameWork || runner.Paused) return;
+            if (stopped || !Game.CurrentGameWork || runner.Paused) return;
             await ExpireEffects(runner, effects, now);
             await StepHits(runner, now);
 
@@ -231,7 +238,7 @@ public static class RottingCoreSoulsEncounter
                     await RetireMonsters(runner, doedreAdds);
                     doedreAdds.Clear();
                     foreach (var p in cursedPlayers.ToArray())
-                        await ReleasePlayerDebuff(p, curseHolder);
+                        await Combat.ReleasePlayerDebuff(p, curseHolder);
                     cursedPlayers.Clear();
                 }
                 return;
@@ -264,21 +271,21 @@ public static class RottingCoreSoulsEncounter
                 var stats = activePillar == 0 ? VulnStats : activePillar == 1 ? TempChainsStats : EnfeebleStats;
                 foreach (var p in ActivePlayers(runner))
                 {
-                    bool inAura = p.PlayerLife > 0 && !p.Paused && !InGracePeriod(p)
+                    bool inAura = p.PlayerLife > 0 && !p.Paused && !Formulas.InGracePeriod(p)
                         && Distance(p.Walk.Position(now), activePillarPos) <= 42;
                     if (inAura)
                     {
                         cursedPlayers.Add(p);
-                        await HoldPlayerDebuff(p, curseHolder, buffRow, bossId, stats);
+                        await Combat.HoldPlayerDebuff(p, curseHolder, buffRow, bossId, stats);
                     }
                     else if (cursedPlayers.Remove(p))
                     {
-                        await ReleasePlayerDebuff(p, curseHolder);
+                        await Combat.ReleasePlayerDebuff(p, curseHolder);
                     }
                 }
             }
 
-            if (now < boss.BusyUntil || now < boss.FlinchUntil || MonsterActionFactor(boss, now) == 0) return;
+            if (now < boss.BusyUntil || now < boss.FlinchUntil || Formulas.ActionFactor(boss, now) == 0) return;
 
             var aim = target.Walk.Position(now);
 
@@ -317,7 +324,7 @@ public static class RottingCoreSoulsEncounter
                 if (living < 5)
                 {
                     await CastAction(runner, bossId, boss, DoedreEffects, DoedreZombies, aim, now, DamageType.Chaos, 0.5, 10, "DoedreSoul");
-                    var rng = AreaRng(runner);
+                    var rng = Rng;
                     for (int i = 0; i < 3 && living + i < 5; i++)
                     {
                         var zSpot = RingSpot(runner, aim, rng.NextDouble() * Math.Tau, 14);
@@ -330,7 +337,7 @@ public static class RottingCoreSoulsEncounter
             if (now >= nextDoedreWarp && Distance(pos, aim) < 18)
             {
                 nextDoedreWarp = now + 12.0;
-                var warpTo = RingSpot(runner, aim, AreaRng(runner).NextDouble() * Math.Tau, 24);
+                var warpTo = RingSpot(runner, aim, Rng.NextDouble() * Math.Tau, 24);
                 await CastAction(runner, bossId, boss, DoedreEffects, DoedreWarp, warpTo, now, DamageType.Chaos, 0.9, 12, "DoedreSoul");
                 await TeleportBoss(runner, bossId, boss, warpTo, now);
                 return;
@@ -405,7 +412,7 @@ public static class RottingCoreSoulsEncounter
                 phases.Finish();
             }
 
-            if (now < boss.BusyUntil || now < boss.FlinchUntil || MonsterActionFactor(boss, now) == 0) return;
+            if (now < boss.BusyUntil || now < boss.FlinchUntil || Formulas.ActionFactor(boss, now) == 0) return;
 
             var aim = target.Walk.Position(now);
             double dist = Distance(pos, aim);
@@ -546,7 +553,7 @@ public static class RottingCoreSoulsEncounter
                 await HitCircle(runner, bossId, boss, tAtk, tSpot, 10, () => !stopped && Alive(boss));
             }
 
-            if (now < boss.BusyUntil || now < boss.FlinchUntil || MonsterActionFactor(boss, now) == 0) return;
+            if (now < boss.BusyUntil || now < boss.FlinchUntil || Formulas.ActionFactor(boss, now) == 0) return;
 
             var aim = target.Walk.Position(now);
 
@@ -566,7 +573,7 @@ public static class RottingCoreSoulsEncounter
             if (now >= nextShavTeleport)
             {
                 nextShavTeleport = now + 9.5;
-                var rng = AreaRng(runner);
+                var rng = Rng;
                 var dest = shavTeleportSpots.Count > 0
                     ? shavTeleportSpots[rng.Next(shavTeleportSpots.Count)]
                     : RingSpot(runner, aim, rng.NextDouble() * Math.Tau, 24);
@@ -599,7 +606,7 @@ public static class RottingCoreSoulsEncounter
                 nextStormBurst = now + 4.2;
                 if (await CastAction(runner, bossId, boss, ShavronneEffects, ShavStormBurst, aim, now, DamageType.Lightning, 1.05, 11, "ShavronneSoul", forceSpell: true) is { } burst)
                 {
-                    var rng = AreaRng(runner);
+                    var rng = Rng;
                     for (int i = 0; i < 3; i++)
                     {
                         var orb = i == 0 ? aim : RingSpot(runner, aim, rng.NextDouble() * Math.Tau, 10);

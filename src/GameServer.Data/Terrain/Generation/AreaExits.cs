@@ -14,12 +14,14 @@ public enum ExitKind
     /// <summary>"teleportN[-label]": a gate within the area to the slot of "telepadN" (<see cref="PlacedExit.Target"/>);
     /// "teleportNdisabled-…" starts locked in the game (an arena's way in, a shortcut back).</summary>
     Teleport,
-    /// <summary>"sideareaN": the way into a Vaal side area
-    /// (<see cref="ExtraTerrainFeatures.VaalSideArea"/>, <c>0x142038b70</c>). The node also carries "accessible" when
-    /// the area rolled one: <c>0x142038b70</c> sets exist 100 on the one kept node and clears the descriptions of every
-    /// other in the groups, so a placed room naming "sideareaN" was rolled (N is the group: 1 = the first). The
-    /// destination is not the graph's to say: the parent area's WorldAreas VaalArea list gives it.</summary>
+    /// <summary>"sidearea[N]": the entrance of the Vaal side area the area rolled, in the room whose node the generator
+    /// kept (TileGraphGenerator.SideAreas; the ExtraTerrainFeatures VaalSideArea row's injected room says "sidearea").
+    /// It leads to one of the area's WorldAreas VaalArea rows, which no connection names.</summary>
     SideArea,
+    /// <summary>"sideentrance": the way out of a Vaal side area, in the room a player arrives in. A side area has no
+    /// WorldAreas connection of its own: where it leads is the instance's origin, which the server decides per player
+    /// (Modules/Core/Game/World/VaalSideAreas.cs), so the layout only says which object it is.</summary>
+    SideAreaReturn,
 }
 
 /// <summary>An area transition object of a generated layout with its role: the object, what it is, the description's
@@ -61,7 +63,11 @@ public static class AreaExits
     static readonly Regex EntranceDescription = new(@"^entrance\s*(\d+)(-?disabled)?$", RegexOptions.IgnoreCase);
     static readonly Regex TeleportDescription = new(@"^teleport\s*(\d+)(disabled)?(?:[-=](.*))?$", RegexOptions.IgnoreCase);
     static readonly Regex TelepadDescription = new(@"^telepad\s*(\d+)(?:-.*)?$", RegexOptions.IgnoreCase);
-    static readonly Regex SideAreaDescription = new(@"^sidearea\s*(\d+)$", RegexOptions.IgnoreCase);
+    // The Vaal side area's two node names (TileGraphGenerator.SideAreas; ExtraRoomPool's row says "sidearea"). Only the
+    // plain "sideentrance" is a side area's way out: "sideentrance1"/"2" and "sideentrancedisabled" belong to other
+    // areas' own rooms (the Abyss depths, the Labyrinth trials, the Sanctum foyer chains) and stay unparsed.
+    static readonly Regex SideAreaDescription = new(@"^sidearea\s*(\d*)$", RegexOptions.IgnoreCase);
+    static readonly Regex SideEntranceDescription = new(@"^sideentrance$", RegexOptions.IgnoreCase);
     static readonly Regex EntrancePointName = new(@"^entrance(\d*)$", RegexOptions.IgnoreCase);
     static readonly Regex TeleportPointName = new(@"^(?:telepad|teleport)(\d*)$", RegexOptions.IgnoreCase);
 
@@ -222,6 +228,11 @@ public static class AreaExits
     {
         var exits = new List<PlacedExit>();
         var byRoom = new Dictionary<LayoutRoom, List<PlacedTileObject>>();
+        // A room whose node names an exit of its own (an entrance, a gate) comes before one that names a Vaal side area
+        // link, and that before one that names none (a background fill room): the entrance of a rolled side area belongs
+        // to the room that kept it, and never takes an object from a room that names an exit.
+        bool NamesExit(LayoutRoom r) => r.Descriptions.Any(d => !d.IsTelepad && d.Kind is not (ExitKind.SideArea or ExitKind.SideAreaReturn));
+        bool NamesSideLink(LayoutRoom r) => r.Descriptions.Any(d => d.Kind is ExitKind.SideArea or ExitKind.SideAreaReturn);
         foreach (var o in objects)
         {
             // The room it stands in: if the object was authored by a specific placed room (.arm object line) whose node
@@ -232,10 +243,11 @@ public static class AreaExits
             // room, in one that names none, is the exit room's (The Cathedral Rooftop's Kitava ladder, 3 cells off
             // bossentry.arm in a fill room).
             var room = (o.SourceRoom is { } authored
-                    ? rooms.FirstOrDefault(r => ReferenceEquals(r.Room, authored) && r.Descriptions.Any(d => !d.IsTelepad))
+                    ? rooms.FirstOrDefault(r => ReferenceEquals(r.Room, authored) && (NamesExit(r) || NamesSideLink(r)))
                     : null)
-                ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y) && r.Descriptions.Any(d => !d.IsTelepad))
-                ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y, 23) && r.Descriptions.Any(d => !d.IsTelepad))
+                ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y) && NamesExit(r))
+                ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y, 23) && NamesExit(r))
+                ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y) && NamesSideLink(r))
                 ?? rooms.LastOrDefault(r => r.Contains(o.X, o.Y));
             if (room is null) { exits.Add(new PlacedExit(o, ExitKind.Unused, 0, false, null, null, null, "in no placed room")); continue; }
             if (!byRoom.TryGetValue(room, out var list)) byRoom[room] = list = [];
@@ -392,9 +404,7 @@ public static class AreaExits
             }
             var taken = new HashSet<RoomPoint>(_slots.Where(s => !s.Key.IsTelepad).Select(s => s.Value), ReferenceEqualityComparer.Instance);
             var left = EntrancePoints.Concat(teleportPoints).Where(p => !taken.Contains(p)).ToList();
-            // A side area carries no point of its own (its arch is the object): it must not take a point an entrance or a
-            // gate was left out of.
-            foreach (var d in Descriptions.Where(d => !_slots.ContainsKey(d) && !d.IsTelepad && d.Kind != ExitKind.SideArea))
+            foreach (var d in Descriptions.Where(d => !_slots.ContainsKey(d) && !d.IsTelepad))
             {
                 if (left.Count == 0) break;
                 _slots[d] = left[0];
@@ -416,14 +426,14 @@ public static class AreaExits
         var list = rooms.Select(r =>
         {
             (string[] Descriptions, string? Row, int Into)? more = links?.Extra.TryGetValue(r, out var found) == true ? found : null;
-            var descriptions = Descriptions(more is { } m ? r.Descriptions.Concat(m.Descriptions) : r.Descriptions);
-            // The Vaal side area placed as an extra room names no exit on its node (see IsVaalSideAreaRoom): its arch is
-            // the way in, group 1.
-            if (!descriptions.Any(d => d.Kind == ExitKind.SideArea) && IsVaalSideAreaRoom(r))
-                descriptions.Add(new Description(ExitKind.SideArea, 1, true, null));
+            // The Vaal side area's injected room (the ExtraTerrainFeatures row's `vaal_side_area.arm`, placed when the
+            // graph has no side area nodes) has no graph node of its own: its "sidearea" is the row's description (+0x29).
+            IEnumerable<string> own = r.Feature == ExtraRoomPool.VaalSideAreaRow
+                ? r.Descriptions.Concat(r.FeatureDescriptions) : r.Descriptions;
             return new LayoutRoom
             {
-                Room = r, Points = Points(files, r), Descriptions = descriptions,
+                Room = r, Points = Points(files, r),
+                Descriptions = Descriptions(more is { } m ? own.Concat(m.Descriptions) : own),
                 UnpairedLink = links?.Unpaired.Contains(r) == true,
                 LinkFeature = more?.Row,
                 LinkInto = more?.Into ?? -1,
@@ -450,23 +460,10 @@ public static class AreaExits
         return points;
     }
 
-    /// <summary>A Vaal side area an area's graph has no node for is rolled as the ExtraTerrainFeatures row "VaalSideArea"
-    /// instead (<c>0x1420460e0</c>): its room (<c>vaal_side_area.arm</c>, the arch <c>portal_vaal_inmap.ao</c>) is placed
-    /// with the row's +0x29 "sidearea" and a node that names no exit, so nothing else tells the arch it is the way in. The
-    /// row only goes into the pool when the area rolled the side area (every map rolls it by chance), so the room's
-    /// presence is the roll: the arch takes group 1 (the parent's WorldAreas VaalArea list, else the map side areas, gives
-    /// the destination). Not the room of a side area's own layout: that one is placed without the row (its own
-    /// <c>vaal_side_area.arm</c> is the way back, which the module makes from its unused objects).</summary>
-    static bool IsVaalSideAreaRoom(PlacedRoom r) =>
-        r.FeatureDescriptions.Any(d => d.Equals("sidearea", StringComparison.OrdinalIgnoreCase));
-
     static List<Description> Descriptions(IEnumerable<string> descriptions)
     {
         var list = new List<Description>();
-        var all = descriptions as IReadOnlyCollection<string> ?? descriptions.ToList();
-        // 0x142038b70 flags the one side area node it keeps with "accessible"; the others keep nothing (exist 0).
-        bool accessible = all.Any(d => d.Equals("accessible", StringComparison.OrdinalIgnoreCase));
-        foreach (var d in all)
+        foreach (var d in descriptions)
         {
             if (EntranceDescription.Match(d) is { Success: true } e)
                 list.Add(new Description(ExitKind.Entrance, int.Parse(e.Groups[1].Value), !e.Groups[2].Success, null));
@@ -476,7 +473,9 @@ public static class AreaExits
             else if (TelepadDescription.Match(d) is { Success: true } p)
                 list.Add(new Description(ExitKind.Unused, int.Parse(p.Groups[1].Value), true, null, IsTelepad: true));
             else if (SideAreaDescription.Match(d) is { Success: true } s)
-                list.Add(new Description(ExitKind.SideArea, int.Parse(s.Groups[1].Value), accessible, null));
+                list.Add(new Description(ExitKind.SideArea, s.Groups[1].Value is { Length: > 0 } digits ? int.Parse(digits) : 1, true, null));
+            else if (SideEntranceDescription.Match(d).Success)
+                list.Add(new Description(ExitKind.SideAreaReturn, 0, true, null));
         }
         return list;
     }
@@ -506,7 +505,9 @@ public static class AreaExits
                     let slot = room.SlotOf(d)
                     where slot is not null
                     from o in objects
-                    orderby Usable(o) ? 0 : 1, Distance(slot.X, slot.Y, o), Inward(d) ? 1 : 0
+                    // A node that names an exit and a Vaal side area link (no graph node does today) gives the exit its
+                    // object first; the side link takes what is left.
+                    orderby d.Kind is ExitKind.SideArea or ExitKind.SideAreaReturn ? 1 : 0, Usable(o) ? 0 : 1, Distance(slot.X, slot.Y, o), Inward(d) ? 1 : 0
                     select (d, o, slot);
         var done = new HashSet<Description>(ReferenceEqualityComparer.Instance);
         foreach (var (d, o, slot) in pairs)

@@ -61,7 +61,7 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
     public (int X, int Y) Arrival(ushort? cameFrom, int? entrance = null)
     {
         if (cameFrom is not { } from) return (SpawnX, SpawnY);
-        if (OneWayArrivals.TryGetValue((Hash, from), out var point)) return point;
+        if (OneWayArrivals.TryGetValue((Hash, from), out var point)) return Validated(point);
         var authored = EntranceFrom?.Invoke(from, entrance);
         if (authored is { NamedPoint: true } named)
         {
@@ -74,6 +74,7 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
             if (Walkable is null || Walkable(near.X, near.Y))
                 return near;
         }
+        // The exit back to where the player came from: the paired entrance's when the transfer named one, else any.
         foreach (var (_, t) in AreaTransitions)
             if (t.DestinationHash16 == from && t.TeleportTo is null
                 && (entrance is null || t.Entrance == entrance))
@@ -82,6 +83,17 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
                 if (Walkable is null || Walkable(near.X, near.Y))
                     return near;
             }
+        // A paired entrance the layout has no exit and no point for (the destination's own connections do not pair one to
+        // one, or its room names no such entrance): any exit back is nearer to where the player came from than the area's
+        // spawn is.
+        if (entrance is not null)
+            foreach (var (_, t) in AreaTransitions)
+                if (t.DestinationHash16 == from && t.TeleportTo is null)
+                {
+                    var near = Near((t.GridX, t.GridY));
+                    if (Walkable is null || Walkable(near.X, near.Y))
+                        return near;
+                }
         if (authored is { } fallback)
         {
             var near = Near((fallback.X, fallback.Y));
@@ -94,10 +106,16 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
     /// <summary>Where "Resurrect at Checkpoint" revives: the last gate of this area the player came through (a boss arena's
     /// door, a tower's stairs: <paramref name="gate"/>, its landing cell and the area it belongs to), else next to the area's
     /// waypoint once the character has activated it (waypoints are checkpoints), else where the player entered the area
-    /// (the spawn, set to the arrival on entry).</summary>
-    public (int X, int Y) Checkpoint(bool waypointActivated, (ushort Area, int X, int Y)? gate = null) =>
-        gate is { } g && g.Area == Hash ? (g.X, g.Y)
-            : waypointActivated && Waypoint is { } w ? Near((w.GridX, w.GridY)) : (SpawnX, SpawnY);
+    /// (the spawn, set to the arrival on entry). The waypoint's cell is only taken when it is walkable: a waypoint with no
+    /// walkable cell in reach (a room's marker farther from the floor than the search reaches) would else revive the
+    /// player inside geometry.</summary>
+    public (int X, int Y) Checkpoint(bool waypointActivated, (ushort Area, int X, int Y)? gate = null)
+    {
+        if (gate is { } g && g.Area == Hash) return (g.X, g.Y);
+        if (!waypointActivated || Waypoint is not { } w) return (SpawnX, SpawnY);
+        var near = Near((w.GridX, w.GridY));
+        return Walkable is null || Walkable(near.X, near.Y) ? near : (SpawnX, SpawnY);
+    }
 
     /// <summary>Where passing a gate leaves the checkpoint (<see cref="ClientState.Checkpoint"/>): a gate into a boss room
     /// records the door on the outside, so a death inside the arena revives beside it rather than in the middle of the
@@ -114,9 +132,19 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
                 foreach (int dx in new[] { -r, r })
                 {
                     if (walkable(at.X + dx, at.Y + dy)) return (at.X + dx, at.Y + dy);
+                    // The ring's top and bottom edges: the same offsets with the axes swapped.
                     if (walkable(at.X + dy, at.Y + dx)) return (at.X + dy, at.Y + dx);
                 }
         return at;
+    }
+
+    /// <summary>The cell itself when it is walkable, else the nearest walkable one within reach; without a walk map the
+    /// cell itself. A hardcoded or authored point is never handed out unchecked (<see cref="OneWayArrivals"/>).</summary>
+    private (int X, int Y) Validated((int X, int Y) at)
+    {
+        if (Walkable is not { } walkable || walkable(at.X, at.Y)) return at;
+        var near = Near(at);
+        return walkable(near.X, near.Y) ? near : (SpawnX, SpawnY);
     }
 }
 

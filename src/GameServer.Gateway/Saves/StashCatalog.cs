@@ -61,6 +61,14 @@ public static class StashCatalog
         // The Sovereign (DeepwaterHub): hub.arm's own object line (306, 218, -0.261801), placed at (0, 276) with code 0 by
         // hub.dgr on every seed, so area cell = room cell + (0, 276). The guild stash is its line (293, 219, 0.0799581).
         [DeepwaterHub] = new(306, 494, -0.261801f),
+        // Oriath (2_11_town): fountain.arm's own Stash line (297, 352) 2.83875, at its room cell. epilogue.dgr places the
+        // node "fountain" with rotation I at (299, 299) (TownNpcs), so the cell is (596, 651); the guild stash is the
+        // room's line (284, 354) -3.05725 = the cell (583, 653).
+        [Oriath] = new(596, 651, 2.83875f),
+        // The Karui Shores (2_11_endgame_town): camp.arm's own Stash line (743, 747) -0.785397, at its room cell. island_camp.dgr
+        // places the single node "island_camp" with rotation I at (92, 92) (TownNpcs), so the cell is (835, 839) and the
+        // angle 2 pi - 0.785397.
+        [KaruiShores] = new(835, 839, 2 * MathF.PI - 0.785397f),
     };
 
     /// <summary>A town's guild stash where it has a place of its own (else next to the stash). The campaign towns take
@@ -92,11 +100,21 @@ public static class StashCatalog
         // The Sovereign (DeepwaterHub): hub.dgr places its own guildstash_v01_01.ao line (293, 219, 0.0799581) at
         // (0, 276) on every seed, so the area cell is the room cell + (0, 276).
         DeepwaterHub => new(293, 495, 0.0799581f),
+        // Oriath: fountain.arm's guild stash line (284, 354) -3.05725, the room cell (583, 653), angle 2 pi - 3.05725.
+        Oriath => new(583, 653, 2 * MathF.PI - 3.05725f),
+        // The Karui Shores: camp.arm's guild stash line (724, 766) -0.785397, the room cell (816, 858).
+        KaruiShores => new(816, 858, 2 * MathF.PI - 0.785397f),
         _ => null,
     };
 
     /// <summary>HASH16 of Act 6 Lioneye's Watch (WorldAreas 2_6_town).</summary>
     public const ushort LioneyesWatchAct6 = 0xb0fb;
+
+    /// <summary>HASH16 of Oriath (WorldAreas 2_11_town).</summary>
+    public const ushort Oriath = 0xf580;
+
+    /// <summary>HASH16 of the Karui Shores (WorldAreas 2_11_endgame_town).</summary>
+    public const ushort KaruiShores = 0xb4e7;
 
     /// <summary>HASH16 of the Sarn Encampment (WorldAreas 1_3_town).</summary>
     public const ushort SarnEncampment = 0x0431;
