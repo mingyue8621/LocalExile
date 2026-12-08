@@ -1207,6 +1207,7 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
         {
             RecentEnemyHits.Clear();
             RecentEvents.Clear();
+            LastCritTakenAt = double.NegativeInfinity;
             ElementalAilments.Clear();
             RuleAilments.Clear();
             IncomingAilments.Clear();
