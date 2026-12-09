@@ -21,4 +21,18 @@ public sealed class TukohamaTotemTests
         // The god's own row carries no invulnerability: the shield is the controller's buff, never the data's.
         Assert.False(BossMods.Has(monsters.Find(TukohamaEncounter.Boss), "MonsterCannotBeDamaged"));
     }
+
+    [Fact]
+    public void EveryTotemOfTheShieldPhaseCanActuallyBeSpawned()
+    {
+        var monsters = Game.Monsters;
+
+        // The 50% phase drops the shield only once all four Tukohama's Protection totems are destroyed. A variety the
+        // server cannot serialise would make every spawn return 0, and a phase whose totems never existed can never be
+        // closed: the life gate then pins the god at 50% for good (players report "still invulnerable, cannot be killed").
+        foreach (string variety in (string[])[
+            TukohamaEncounter.ShieldTotem, TukohamaEncounter.SunderTotem, TukohamaEncounter.SlamTotem,
+            TukohamaEncounter.RageTotem, TukohamaEncounter.BeamTotem])
+            Assert.True(monsters.Find(variety)?.Supported == true, $"{variety} is not spawnable");
+    }
 }

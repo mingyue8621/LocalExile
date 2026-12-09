@@ -95,6 +95,9 @@ internal sealed class TukohamaEncounter : IEncounter
         readonly HashSet<uint> combatTotems = [];
         readonly HashSet<uint> shieldTotems = [];
 
+        const double ShieldTimeout = 90.0;
+        const string ShieldStartKey = "Tukohama.shield.started";
+
         uint bossId;
         (int X, int Y) center;
         bool initialized, cleaned, stopped, shieldPhaseActive;
@@ -138,8 +141,17 @@ internal sealed class TukohamaEncounter : IEncounter
 
             SyncSavedPhases(runner.Instance, boss, PhaseKey, PhaseThresholds);
             var pos = boss.Walk.Position(now);
+            var phases = boss.LifePhases!;
             var target = NearestLivingTarget(runner, pos, now, maxRange: 125, awakeId: bossId);
-            if (target is null) return;
+            if (target is null)
+            {
+                // A dead, retreating or checkpoint-returned player leaves the fight without a target. The shield phase
+                // must still advance here: its timer is the only thing that ends it once nobody can reach a totem, and
+                // freezing it is what left the god behind a shield that never dropped.
+                if (shieldPhaseActive || phases.Active)
+                    await StepShieldPhase(runner, boss, phases, now);
+                return;
+            }
 
             if (!initialized)
             {
@@ -167,30 +179,9 @@ internal sealed class TukohamaEncounter : IEncounter
             await StepPerimeterTotems(runner, boss, target, now);
             await StepCombatTotems(runner, boss, target, now);
 
-            var phases = boss.LifePhases!;
-            if (shieldPhaseActive)
+            if (shieldPhaseActive || phases.Active)
             {
-                bool anyShieldAlive = shieldTotems.Any(id => runner.Area.Monsters.TryGetValue(id, out var st) && Alive(st));
-                // A protection totem that cannot be reached or damaged would otherwise keep Tukohama invulnerable
-                // forever; after ninety seconds the shield breaks on its own so the quest can always be finished.
-                bool stuck = anyShieldAlive && now - shieldStartedAt > 90.0;
-                if (!anyShieldAlive || stuck)
-                {
-                    if (stuck)
-                    {
-                        await RetireMonsters(runner, shieldTotems);
-                        Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: Tukohama's Protection timed out; totems removed so the fight can end");
-                    }
-                    shieldPhaseActive = false;
-                    shieldTotems.Clear();
-                    SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
-                    MarkPhaseCompleted(runner.Instance, PhaseKey, phases.Completed);
-                    phases.Finish();
-                    nextSunderAt = now + 2.5;
-                    nextSlamAt = now + 5.5;
-                    if (!stuck)
-                        Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: Tukohama's Protection destroyed; shield dropped");
-                }
+                await StepShieldPhase(runner, boss, phases, now);
                 return;
             }
 
@@ -198,17 +189,10 @@ internal sealed class TukohamaEncounter : IEncounter
             if (boss.Effects[Stat.BaseCannotBeDamaged] != 0)
                 SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
 
-            // 50% HP shield phase: summon tethered TukohamaShieldTotem(s)
+            // 50% HP shield phase: summon the four protection totems that hold the shield up
             if (!phases.Active && phases.Completed < 1 && phases.Begin(boss.Life, boss.MaxLife))
             {
-                shieldPhaseActive = true;
-                shieldStartedAt = now;
-                SetInvulnerable(runner, bossId, boss, true, ShieldBuffRow);
-                boss.Walk.Teleport(center.X, center.Y, now);
-                await Output.SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, center.X, center.Y), null);
-                await SpawnTimedEffect(runner, effects, center, ShieldArt, now + 3.0, scale: 1.3f);
-                await SpawnShieldTotems(runner, boss, now);
-                Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: 50% HP invulnerability phase -> {shieldTotems.Count} Protection totem(s)");
+                await ArmShield(runner, boss, now, resumed: false);
                 return;
             }
 
@@ -291,7 +275,7 @@ internal sealed class TukohamaEncounter : IEncounter
             }
         }
 
-        async Task SpawnShieldTotems(Player runner, SpawnedMonster boss, double now)
+        async Task<int> SpawnShieldTotems(Player runner, SpawnedMonster boss, double now)
         {
             // Retail: four Tukohama's Protection totems at the arena's four ShieldingTotemSpawner pylons; all four
             // must die before the shield drops. The controller used to spawn at most three and never checked that a
@@ -308,13 +292,95 @@ internal sealed class TukohamaEncounter : IEncounter
                     SetInvulnerable(runner, tid, tm, false, CannotBeDamagedBuff);
                 await SpawnTimedEffect(runner, effects, spots[i], ShieldBeamArt, now + 4.5, scale: 1.15f);
             }
-            if (shieldTotems.Count == 0)
-            {
-                // Safety fallback: never strand Tukohama invulnerable if spawn failed.
-                shieldPhaseActive = false;
-                SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
-            }
+            return shieldTotems.Count;
         }
+
+        /// <summary>Raises the 50% shield: the god becomes invulnerable and four Tukohama's Protection totems appear.
+        /// <paramref name="resumed"/> re-arms a shield this controller did not raise (the fight object is rebuilt when
+        /// the area is re-entered, the life gate is not), so the phase can always be broken instead of sitting open
+        /// with no totem to kill.</summary>
+        async Task ArmShield(Player runner, SpawnedMonster boss, double now, bool resumed)
+        {
+            shieldPhaseActive = true;
+            if (resumed && RememberedShieldStart(runner) is double remembered)
+                shieldStartedAt = remembered;
+            else
+            {
+                shieldStartedAt = now;
+                RememberShieldStart(runner, now);
+            }
+            shieldTotems.Clear();
+            SetInvulnerable(runner, bossId, boss, true, ShieldBuffRow);
+            if (!resumed)
+            {
+                boss.Walk.Teleport(center.X, center.Y, now);
+                await Output.SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, center.X, center.Y), null);
+                await SpawnTimedEffect(runner, effects, center, ShieldArt, now + 3.0, scale: 1.3f);
+            }
+            int spawned = await SpawnShieldTotems(runner, boss, now);
+            Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: {(resumed ? "shield phase re-armed" : "50% HP invulnerability phase")} -> {spawned} Protection totem(s)");
+            // Nothing exists to destroy the shield from: close the gate here and now. Leaving it open would clamp every
+            // later hit at the threshold (Combat.cs -> LifePhaseGate.Damage) and pin the god at that life for good.
+            if (spawned == 0)
+                await CloseShieldPhase(runner, boss, boss.LifePhases!, now, "no Protection totem could be summoned");
+        }
+
+        /// <summary>One step of the shield phase: ends it once every protection totem is destroyed, once a surviving
+        /// totem proves it cannot be damaged at all, or once <see cref="ShieldTimeout"/> has passed — a shield with no
+        /// reachable totem would otherwise keep the god invulnerable for the rest of the area.</summary>
+        async Task StepShieldPhase(Player runner, SpawnedMonster boss, LifePhaseGate phases, double now)
+        {
+            if (!shieldPhaseActive)
+                await ArmShield(runner, boss, now, resumed: true);
+            if (!shieldPhaseActive) return;
+
+            bool anyShieldAlive = false, anyShieldDamageable = false;
+            foreach (uint id in shieldTotems.ToArray())
+            {
+                if (!runner.Area.Monsters.TryGetValue(id, out var st) || !Alive(st)) continue;
+                anyShieldAlive = true;
+                anyShieldDamageable |= st.Effects[Stat.BaseCannotBeDamaged] == 0;
+            }
+            bool expired = now - ShieldStartedAt(runner) > ShieldTimeout;
+            if (anyShieldAlive && anyShieldDamageable && !expired) return;
+
+            await CloseShieldPhase(runner, boss, phases, now,
+                !anyShieldAlive ? "Tukohama's Protection destroyed"
+                : expired ? "Tukohama's Protection timed out"
+                : "Tukohama's Protection cannot be damaged");
+        }
+
+        /// <summary>Drops the shield for good: the totems go, the god turns damageable and the life gate is closed so
+        /// damage can carry him under the threshold again.</summary>
+        async Task CloseShieldPhase(Player runner, SpawnedMonster boss, LifePhaseGate phases, double now, string reason)
+        {
+            await RetireMonsters(runner, shieldTotems);
+            shieldTotems.Clear();
+            shieldPhaseActive = false;
+            ForgetShieldStart(runner);
+            SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
+            if (phases.Active)
+            {
+                MarkPhaseCompleted(runner.Instance, PhaseKey, phases.Completed);
+                phases.Finish();
+            }
+            nextSunderAt = now + 2.5;
+            nextSlamAt = now + 5.5;
+            Console.WriteLine($"[gateway] Tukohama 0x{bossId:x}: shield dropped ({reason})");
+        }
+
+        /// <summary>When the shield went up, kept on the instance so a rebuilt controller resumes the same countdown
+        /// instead of starting a fresh one (or, worse, never ending the phase at all).</summary>
+        double? RememberedShieldStart(Player runner) =>
+            runner.Instance.ContentState.TryGetValue(ShieldStartKey, out string? text) && int.TryParse(text, out int at)
+                ? (double)at : null;
+
+        void RememberShieldStart(Player runner, double now) =>
+            runner.Instance.ContentState[ShieldStartKey] = ((int)Math.Floor(now)).ToString();
+
+        void ForgetShieldStart(Player runner) => runner.Instance.ContentState.TryRemove(ShieldStartKey, out _);
+
+        double ShieldStartedAt(Player runner) => RememberedShieldStart(runner) ?? shieldStartedAt;
 
         async Task StepPerimeterTotems(Player runner, SpawnedMonster boss, Player target, double now)
         {
@@ -379,6 +445,7 @@ internal sealed class TukohamaEncounter : IEncounter
         {
             cleaned = true;
             shieldPhaseActive = false;
+            ForgetShieldStart(runner);
             SetInvulnerable(runner, bossId, boss, false, ShieldBuffRow);
             hits.Clear();
             await RetireMonsters(runner, perimeterTotems);
