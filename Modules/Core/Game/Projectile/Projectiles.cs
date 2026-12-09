@@ -506,6 +506,7 @@ public static partial class Game
             ClearVenomGyre();
             ClearStormRain();
             ClearStormOrbs();
+            ClearVaalLightningStrikeOrbs();
             ClearThunderstorms();
             ClearStormbindRunes();
             ClearFusillades();
@@ -534,6 +535,7 @@ public static partial class Game
                 flaskFlushQueued = false;
             }
             Runtime.Clear();
+            vaalCausticTrailStarts?.Clear();
             foreach (var visual in visuals.Values) Player.UntrackProjectileObject(visual.Id);
             visuals.Clear(); flightRays.Clear(); breakSegmentOrigin.Clear(); later.Clear(); output.Writer.TryComplete();
         }
@@ -1432,7 +1434,9 @@ public static partial class Game
                 chance = (int)Math.Clamp((long)Math.Round(chance * Math.Max(0, 1 + pierceCrit / 100.0)), 0, 10000);
             // Base chance/multiplier belong to release; conditional owner state is read at this contact.
             var weaponLocal = shot.WeaponAttack ? shot.WeaponLocal : null;
-            bool critical = RollCriticalStrike(Player, WeaponCriticalChanceOverride(chance, weaponLocal), out bool twiceCritical, shot.SkillStats, attack: !shot.Spell, skillRoll: shot.CriticalRoll, playerStats: player)
+            bool twiceCritical = false;
+            bool critical = target.Effects[Stat.NeverTakeCriticalStrike] == 0
+                && RollCriticalStrike(Player, WeaponCriticalChanceOverride(chance, weaponLocal), out twiceCritical, shot.SkillStats, attack: !shot.Spell, skillRoll: shot.CriticalRoll, playerStats: player)
                 && (shot.Spell || EvasionEntropy.ConfirmsCritical(hitChance, Player.AttackAccuracyRandom));
             rolled = damageRoll.CompleteCriticalMultiplier(rolled, random, critical, criticalDoubleDamage);
             int criticalMultiplier = formCrit?.MultiplierPlus is int bonus and not 0
@@ -1620,7 +1624,15 @@ public static partial class Game
                 if (shot.ConflagrationBurn is { } conflagration)
                     ApplyConflagrationBurn(Player, contact.Target.Id, target, conflagration, at);
             }
-            int maimChance = kineticism ? 100 : shot.MaimChance;
+            bool strongMaim = !immune && hit.Value.Life > 0 && !shot.Spell && shot.MaimMovementSlowPct > 30;
+            if (strongMaim && TryMaimOnHitLocked(target, kineticism ? 100 : shot.MaimChance, 0, at,
+                contact.Projectile.ReactionRandomSource, player.GetValueOrDefault(Stat.EnemiesYouMaimHaveDamageTakenOverTimePlusPct)))
+            {
+                var maims = StrongMaims.GetOrCreateValue(target);
+                maims.ForgetEnded(at);
+                maims.Add(at, at + MaimSeconds, shot.MaimMovementSlowPct);
+            }
+            int maimChance = strongMaim ? 0 : kineticism ? 100 : shot.MaimChance;
             if (!immune && hit.Value.Life > 0 && !shot.Spell && maimChance > 0)
                 TryMaimOnHitLocked(target, maimChance, 0, at, contact.Projectile.ReactionRandomSource,
                     player.GetValueOrDefault(Stat.EnemiesYouMaimHaveDamageTakenOverTimePlusPct));
@@ -1635,7 +1647,7 @@ public static partial class Game
                 BleedOnHitLocked(this, contact.Target.Id, target, shot.Bleed, critical, at,
                     BleedReflected(shot.ActualCaster is null ? player : CharacterPlayerStats(Player)), playerAilmentOwned,
                     playerStats: player, skillStats: shot.SkillStats, cursedBeforeHit: preCursed, physicalHit: physicalBleedHit,
-                    attackHit: shot.DirectAttackContact);
+                    attackHit: shot.DirectAttackContact, ownHit: ownHit);
             if (shot.ActualCaster is null)
                 RageOnHitWithWeaponLocked(Player, attack: !shot.Spell, melee: false, critical,
                     shot.FromTrapOrMine || shot.FromTotem ? null : shot.WeaponClass, shot.SkillStats,
@@ -1682,6 +1694,8 @@ public static partial class Game
             bool valid = p.Use.Payload is not ProjectileOffense owned || owned.Valid?.Invoke() != false;
             if (!valid && value.Kind != ProjectileEventKind.End) return;
             if (value.Kind == ProjectileEventKind.End && !valid) breakSegmentOrigin.Remove(p.Id);
+            if (p.Use.Payload is ProjectileOffense { CausticTrail: not null } trail)
+                VaalCausticTrailEvent(value, trail, valid);
             if (value.Kind == ProjectileEventKind.Spawn && p.ParentId == 0
                 && p.Use.Payload is ProjectileOffense { ScourgePods: > 0 } scourge)
                 ScheduleScourgePods(p, scourge);
@@ -1794,7 +1808,10 @@ public static partial class Game
                     value.Kind == ProjectileEventKind.Area ? value.Radius : null, presentation.AttachEffect,
                     presentation.AttachParent, presentation.EffectAnimatedFlags,
                     spawn ? presentation.SpawnFlags0 : (byte)0, spawn ? presentation.SpawnAnimationWord : 0,
-                    spawn ? presentation.SpawnAnimationValue : 0, spawn ? presentation.SpawnAnimatedId : 0);
+                    spawn ? presentation.SpawnAnimationValue : 0, spawn ? presentation.SpawnAnimatedId : 0,
+                    // A hit's art faces along the flight. Its .ao points the other way from an object's atan2(x, -y): Ice
+                    // Shot's cone opened towards the archer (live 2026-12-08).
+                    rotation: value.Kind == ProjectileEventKind.Hit ? (float)Math.Atan2(-p.Direction.X, p.Direction.Y) : 0);
             }
             // Maintain the 3.29.3c 3D flight height ray for both client-drawn and server-drawn projectiles before any
             // visual-hiding return so simulation terrain-height checks and return slopes match the client 1:1.
@@ -1810,8 +1827,12 @@ public static partial class Game
                 else
                     flightRays[p.Id] = new ProjectileAimHeight.Ray(p.Position, p.Direction.Unit, currentSteps, 0);
             }
-            else if (value.Kind == ProjectileEventKind.End && flightRays.Remove(p.Id, out var removedRay))
-                endRay = removedRay;
+            else if (value.Kind == ProjectileEventKind.End)
+            {
+                if (flightRays.Remove(p.Id, out var removedRay))
+                    endRay = removedRay;
+                OnRound4ProjectileEndLocked(Player, value);
+            }
             // The client draws its own primary projectiles of a skill use; the server still simulates them (contacts,
             // areas and continuation children, which do get objects). Client-predicted zig-zag secondaries stay hidden too.
             if (value.Kind == ProjectileEventKind.Spawn && p.Profile.HideVisual) return;

@@ -1386,6 +1386,9 @@ public static partial class Game
         foreach (var (name, value) in rawAttributes)
             sources[name] = AttributeModifiers.Signed(value);
         AbyssJewels.Count(active, catalog, Stats, sources);
+        ApplyJewelRound5Sources(sources, rawAttributes, sourcesKey.Nodes, tree,
+            HasJewelRound5WeaponStanceStat(sources)
+                ? WeaponProfileFrom(items.Items, inactive.Contains, catalog, activeSet: true, () => false) : null);
         // Per-empty-socket modifiers (The Untouched Soul: Red -> Life, Green -> Accuracy, Blue -> Mana,
         // White -> All Elemental Resistances) multiply by empty sockets on genuine active equipped items.
         EmptySocketPools.Apply(equippedActive, sources);
@@ -2157,6 +2160,18 @@ public static partial class Game
         int fixedMovement = EquipmentInput(Stat.MovementSpeedIsPctOfBase);
         if (fixedMovement > 0)
             bonus = bonus with { MovementVelocityPct = fixedMovement - 100 };
+        if (player.Links.Count > 0 || player.Links.Incoming is not null)
+        {
+            RecordPreLinkMovementVelocityPct(player, bonus.MovementVelocityPct);
+            if (player.Links.Count > 0)
+            {
+                int linkedMove = LinkedPartyMovementVelocityPct(player, sources, bonus.MovementVelocityPct);
+                if (linkedMove != bonus.MovementVelocityPct)
+                    bonus = bonus with { MovementVelocityPct = linkedMove };
+            }
+        }
+        else
+            ClearPreLinkMovementVelocityPct(player);
         if (Stat.NoMovementSpeed is var stopKey && sources.GetValueOrDefault(stopKey) > 0)
             bonus = bonus with { MovementVelocityPct = -100 };
         // "Movement Speed cannot be modified to below Base Value" (PoB CalcDefence: max(mod, 1)). The client bounds
@@ -2303,7 +2318,8 @@ public static partial class Game
             AttackCriticalStrikeChance = DisplayedCriticalChance(player,
                 RawCritical(Stat.DisplayCriticalLinkOverridesMainHandCriticalStrikeChance) != 0 ? RawCritical(Stat.OverrideMainHandCriticalStrikeChancePctFromCriticalLink)
                     : TimelessAndRageMasteryMechanics.ApplySecondSightMeleeCritChance(
-                        AttackBaseCriticalStrike.Chance(!activeWeapon.Unarmed, activeWeapon.Critical, pools.CriticalStrikeChancePct, RawCritical),
+                        AttackBaseCriticalStrike.Chance(!activeWeapon.Unarmed, activeWeapon.Critical,
+                            pools.CriticalStrikeChancePct + JewelRound5AttackCriticalChanceBonusPct(sources, AttackHand.Main), RawCritical),
                         activeWeapon.Melee, RawCritical),
                 RawCritical),
             SpellCriticalStrikeChance = DisplayedCriticalChance(player, SpellCriticalStrike.Chance(

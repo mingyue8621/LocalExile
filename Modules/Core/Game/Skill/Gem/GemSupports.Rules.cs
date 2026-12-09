@@ -215,31 +215,9 @@ public static partial class Game
         int selectedVariant = selectedGemInfo is { Variants.Count: > 0 }
             ? selectedGemInfo.Variant(selected.Place.Gem.GemVariant).Index : 0;
         var gemSkills = SkillsFor(player);
-        bool MatchesSupportedLevelStat(uint key)
-        {
-            if (key == Stat.SupportedActiveSkillGemLevelPlus) return true;
-            if (selectedType is null) return false;
-            int gemRow = selectedType.Row;
-            return key switch
-            {
-                Stat.SupportedElementalSkillGemLevelPlus => SkillGemLevel.HasElementalTag(gemSkills, gemRow, selectedVariant),
-                _ => Stats.Name(key) is { } stat
-                    && stat.StartsWith("supported_", StringComparison.Ordinal)
-                    && stat.EndsWith("_skill_gem_level_+", StringComparison.Ordinal)
-                    && gemSkills.GemHasTag(gemRow, selectedVariant, stat["supported_".Length..^"_skill_gem_level_+".Length]),
-            };
-        }
-        int SupportGemLevels()
-        {
-            int total = 0;
-            foreach (var support in supports)
-                foreach (var (key, value) in support.Stats)
-                    if (value != 0 && MatchesSupportedLevelStat(key))
-                        total += value;
-            return total;
-        }
         int level = EffectiveGemLevel(player, selected.Place.Gem,
-            SupportGemLevels() + LocalBonus(selected.Place.Socket, selected.Place.Gem).Level);
+            ResolveSupportedSkillGemLevelBonus(supports, gemSkills, selectedType?.Row ?? -1, selectedVariant)
+            + LocalBonus(selected.Place.Socket, selected.Place.Gem).Level);
         int quality = Quality(selected.Place.Socket, selected.Place.Gem) + Value(Stat.SupportedActiveSkillGemQualityPct)
             + GemQualityBonus(player, selected.Place.Gem);
         var own = SkillsFor(player).EffectStats(selected.Effect, level, quality).ToDictionary(kv => kv.Item1, kv => kv.Item2);
@@ -1470,7 +1448,8 @@ public static partial class Game
             && skills.IsSpell(gem.Effect)
             && (types.Contains(36) || gem.Supports.Any(support => support.Effect.Added.Contains(36)));
         // Rain attacks have separate projectile-speed/number support tags, but their landing hits are projectiles.
-        if (attack && Get(Stat.BaseIsProjectile) != 0 && ArrowRain(skills.EffectId(gem.Effect)))
+        if (attack && Get(Stat.BaseIsProjectile) != 0
+            && (ArrowRain(skills.EffectId(gem.Effect)) || skills.EffectId(gem.Effect) == VaalRainOfArrowsEffect))
             types.Add(2);
         if (IsStormRain(skills.EffectId(gem.Effect)) && Get(Stat.StormRainDamagePlusPct) is int stormRain and not 0)
             stats[Stat.DamagePlusPct] = ActorScale.Add(Stat.DamagePlusPct, Get(Stat.DamagePlusPct), stormRain);
@@ -1894,7 +1873,9 @@ public static partial class Game
             if (extraBaseCrit != 0)
                 basis = ActorScale.Saturate((long)basis + extraBaseCrit);
             long increased = player.Pools.CriticalStrikeChancePct + extraIncrease
-                + AttackBaseCriticalStrike.IncreasedSum(weapon, name => Own(name));
+                + AttackBaseCriticalStrike.IncreasedSum(weapon, name => Own(name))
+                + (weaponCritical is null && !skills.RequiresShield(gem.Effect)
+                    ? JewelRound5AttackCriticalChanceBonusPct(playerStats, AttackHand.Main) : 0);
             if (skills.IsProjectile(gem.Effect))
                 increased += (long)Player(Stat.ProjectileAttackSkillCriticalStrikeChancePlusPct)
                     + Own(Stat.ProjectileAttackSkillCriticalStrikeChancePlusPct);
@@ -2016,11 +1997,11 @@ public static partial class Game
     public static int SupportedCriticalMultiplier(Player player, ushort skillId) =>
         SupportedCriticalMultiplier(player, skillId, hitWeapon: null);
 
-    static int SupportedCriticalMultiplier(Player player, ushort skillId, SkillCatalog.Unarmed? hitWeapon) =>
-        SupportedCriticalMultiplier(player, SupportedSkill(player, skillId), hitWeapon, CharacterPlayerStats(player));
+    static int SupportedCriticalMultiplier(Player player, ushort skillId, SkillCatalog.Unarmed? hitWeapon, AttackHand? hand = null) =>
+        SupportedCriticalMultiplier(player, SupportedSkill(player, skillId), hitWeapon, CharacterPlayerStats(player), hand);
 
     static int SupportedCriticalMultiplier(Player player, SupportedGem gem, SkillCatalog.Unarmed? hitWeapon,
-        IReadOnlyDictionary<uint, int> playerStats)
+        IReadOnlyDictionary<uint, int> playerStats, AttackHand? hand = null)
     {
         long extra = (long)gem.Stats.GetValueOrDefault(Stat.BaseCriticalStrikeMultiplierPlus) + NightbladeCriticalMultiplier(player, gem.Stats);
         long Sum(uint key) => (long)playerStats.GetValueOrDefault(key) + gem.Stats.GetValueOrDefault(key);
@@ -2064,6 +2045,9 @@ public static partial class Game
             extra += shield.EnergyShield / 10 * per10Shield;
         if (attack && Sum(Stat.CriticalStrikeMultiplierPlusPctWithClawsDaggers) != 0)
             extra += ClawDaggerCriticalBonus(hitWeapon ?? WeaponFor(player), playerStats, gem.Stats);
+        var activeHand = hand ?? (hitWeapon?.OffHand == true ? AttackHand.Off : AttackHand.Main);
+        extra += JewelRound5SkillCriticalMultiplierBonus(skills, gem.Effect, WeaponProfileFor(player, activeSet: true), activeHand,
+            k => ActorScale.Saturate(Sum(k)));
         return CriticalHitMultiplier((long)(attack ? AttackCriticalMultiplier(player, playerStats, gem.Effect, gem.Stats)
             : player.Pools.SpellCriticalStrikeMultiplier) + extra, playerStats, gem.Stats);
     }

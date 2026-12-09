@@ -33,6 +33,10 @@ enchants.
 
 普通制作台的有效配方、解锁以及背包/个人仓库付款都已实现（见状态文档与 protocol/21-hideouts.md）。
 被停用的遗留配方、地图装置配方与其他专用制作台与普通制作台是分开的。
+The ordinary crafting bench supports active recipes, plaque unlocks and payment from the inventory or personal stash.
+The Catacombs and Ancient Pyramid plaques showed the named unlock banner on 3.29.3c ([bench protocol](../docs/protocol/21-hideouts.md)).
+Disabled legacy recipes, map-device recipes and other specialised crafting stations are separate from the ordinary
+bench.
 
 ## 2. 世界
 

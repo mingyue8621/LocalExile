@@ -41,7 +41,8 @@ public static partial class Game
         bool projectileAttack = false, Player? player = null)
     {
         bool dance = get(Stat.KeystoneCrimsonDance) != 0;
-        int rawAggravate = dance ? 0 : get(Stat.BaseAggravateBleedingOnAttackHitChancePct);
+        int rawAggravate = dance ? 0 : ActorScale.Saturate((long)get(Stat.BaseAggravateBleedingOnAttackHitChancePct)
+            + get(Stat.AggravateBleedingOnAttackHitChancePct));
         int aggravate = Math.Clamp(rawAggravate, 0, 100);
         int criticalAggravate = dance ? 0 : (int)Math.Clamp((long)rawAggravate + get(Stat.AggravateBleedingOnAttackCritChancePct), 0, 100);
         int aggravateOlderMs = get(Stat.AggravateBleedingOlderThanMsOnHit);
@@ -172,7 +173,8 @@ public static partial class Game
     internal static List<byte[]>? BleedOnHitLocked(Player player, uint id, SpawnedMonster target,
         MonsterIgnites.Settings settings, bool critical, double now, bool reflect, bool playerOwned,
         IReadOnlyDictionary<uint, int>? playerStats = null, IReadOnlyDictionary<uint, int>? skillStats = null,
-        bool? cursedBeforeHit = null, bool physicalHit = true, bool attackHit = false, bool exerted = false)
+        bool? cursedBeforeHit = null, bool physicalHit = true, bool attackHit = false, bool exerted = false,
+        bool? ownHit = null)
     {
         if (target.Invulnerable || LabyrinthTrials.BleedingBuffRow is not ushort row) return null;
         // Elemental Overload: the ailment is not from a critical strike, so it rolls the hit's chance and aggravate.
@@ -217,7 +219,8 @@ public static partial class Game
                 var stats = CharacterPlayerStats(player);
                 if (!MonsterElementalAilments.CannotInflict("chill", stats.GetValueOrDefault))
                     InflictedLocked(player, target, target.Ailments.WithoutDamage(MonsterElementalAilments.Kind.Chill, 2, now,
-                        stats.GetValueOrDefault, stat => target.Effects[stat]));
+                        stats.GetValueOrDefault, stat => target.Effects[stat]),
+                        countAsInflicted: true, playerStats: stats, recoverOnNewChill: ownHit ?? playerOwned);
             }
         }
         // Rupture Support: the critical strike that inflicted this bleeding also ruptures the target.
@@ -266,9 +269,9 @@ public static partial class Game
     static void BleedOnHitLocked(ProjectileSession session, uint id, SpawnedMonster target,
         MonsterIgnites.Settings settings, bool critical, double now, bool reflect, bool playerOwned,
         IReadOnlyDictionary<uint, int>? playerStats = null, IReadOnlyDictionary<uint, int>? skillStats = null,
-        bool? cursedBeforeHit = null, bool physicalHit = true, bool attackHit = false) =>
+        bool? cursedBeforeHit = null, bool physicalHit = true, bool attackHit = false, bool? ownHit = null) =>
         QueueDotBuff(session, BleedOnHitLocked(session.Player, id, target, settings, critical, now, reflect, playerOwned,
-            playerStats, skillStats, cursedBeforeHit, physicalHit, attackHit),
+            playerStats, skillStats, cursedBeforeHit, physicalHit, attackHit, ownHit: ownHit),
             BleedingLog(id, target, critical, now));
 
     /// <summary>A bleeding monster's mitigation: its physical damage over time taken (resistance, damage taken, Pride;

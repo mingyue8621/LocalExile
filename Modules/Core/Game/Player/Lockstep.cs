@@ -254,7 +254,7 @@ public static partial class Game
                 + $" (now {at:0.000}): reset, no action is held that long");
             player.LockstepBusyUntil = 0;
         }
-        if (ShieldChargeTraveling(player, at)) return false;
+        if (ShieldChargeTraveling(player, at) || VaalCycloneHolds(player, at)) return false;
         if (!MeleeRepeatAllowsMove(player, at)) return false;
         if (at >= player.LockstepBusyUntil) return true;
         if (!player.Connection.LockstepClient) return false;
