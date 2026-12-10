@@ -199,7 +199,7 @@
      Presentation left: dynamic placement weights for barnacle/sea-mine traps, altars, shrines, and brine coral
      (server-only spawn weights), miniboss burrow states, rowboat animation, encounter chest open-clip loot waits,
      and live checks of Cressie's pool leap and the party cases.
-  3. Deferred niche crafting orbs: Resonators, Veiled, Conflict/Dominance, Tempering/Tailoring, Memory orbs.
+  3. Deferred niche crafting orbs: Resonator leftovers, Orb of Intention, Reflecting Mist, Memory orbs.
   4. Global `NPCTalk` league-flag enforcement for the other 139 non-Deepwater NPCs (currently opt-in via
      `GameEvents.NpcUsesLeagueFlags` for NPCs 789–795).
 - **Done when:** an Allflame character plays the full league progression (Coast → The Sovereign → Charts & Voyages →
