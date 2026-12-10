@@ -206,6 +206,9 @@
   message began `008F02`. See [21](../docs/protocol/21-hideouts.md) §5.
 
 ## 部分实现
+- Olmec's Sanctum wing gates and central totems work ([maps](../docs/game/maps.md#in-this-server-today)).
+
+## Partly working
 
 - **传送点到达。** 进入藏身处时，出生点与移动原点都使用保存的精确传送点格子，登录与从其他区域返回也一样。
   实机中玩家与传送点记录用的是同一个保存格。
