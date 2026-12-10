@@ -133,10 +133,26 @@ public static partial class Game
                 var animatedAim = animated is not null
                     ? AnimatedObjectAim(player, animated, target) : null;
                 var aim = m?.Walk.Position(AreaTime(player)) ?? animatedAim ?? here;
-                bool keepTarget = animatedAim.HasValue || target != player.Id && m is (null or { Dead: true })
-                    && (SkillsFor(player).EffectId(effect) is RavenousEffect
-                        || DetonateDeadEffect(SkillsFor(player).EffectId(effect)));
-                player.LockstepSkill.Press(aim, target, skill, flags,
+                string? effectId = SkillsFor(player).EffectId(effect);
+                bool corpseRaise = CorpseRaiseEffect(effectId);
+                uint? pressedTarget = target;
+                bool keepTarget;
+                if (corpseRaise)
+                {
+                    if (target != player.Id && m is { Dead: true })
+                        keepTarget = true;
+                    else
+                    {
+                        pressedTarget = null;
+                        keepTarget = false;
+                    }
+                }
+                else
+                {
+                    keepTarget = animatedAim.HasValue || target != player.Id && m is (null or { Dead: true })
+                        && (effectId is RavenousEffect || DetonateDeadEffect(effectId));
+                }
+                player.LockstepSkill.Press(aim, pressedTarget, skill, flags,
                     (target != player.Id || SelfCastRepeats(player, skill)) && LockstepRepeats(player, skill),
                     keepObjectTarget: keepTarget);
             }
@@ -195,6 +211,10 @@ public static partial class Game
     // Both of these decide whether a use on an object still owns the button press: upstream's ground-pickup rule
     // extended to the stationary interactables (chest, stash, waypoint, transition), which release the press once their
     // walk-up finishes rather than once an item is gone.
+
+    // Upstream's corpse-raise targeting (0x18f): a raise keeps the corpse it was aimed at, any other press drops it.
+    static bool CorpseRaiseEffect(string? effect) => SummonData.Find(effect) is { Corpse: true };
+
     static bool IsLockstepInteractable(Player player, uint target)
     {
         lock (player.Npcs) if (player.Npcs.ContainsKey(target)) return true;
@@ -255,6 +275,7 @@ public static partial class Game
             player.LockstepBusyUntil = 0;
         }
         if (ShieldChargeTraveling(player, at) || VaalCycloneHolds(player, at)) return false;
+        if (player.Walk.Slides && at < player.Walk.ArrivesAt) return false;
         if (!MeleeRepeatAllowsMove(player, at)) return false;
         if (at >= player.LockstepBusyUntil) return true;
         if (!player.Connection.LockstepClient) return false;
@@ -379,6 +400,7 @@ public static partial class Game
             // enforces at most one 0x01ab start per 33 ms tick (30.303 actions/s). Only early-queue once the previous
             // action has actually begun (frameStart >= LockstepActionStartedAt) so +0x1c0 is never overwritten.
             bool canQueueSkill = !ShieldChargeTraveling(player, frameStart)
+                && (!player.Walk.Slides || frameStart >= player.Walk.ArrivesAt)
                 && frameStart >= player.LockstepActionStartedAt - 1e-9
                 && player.LockstepBusyUntil <= queueHorizon
                 && player.LockstepActionBackswingUntil <= queueHorizon;
@@ -754,6 +776,8 @@ public static partial class Game
         var gem = GemSkillEffects(player).FirstOrDefault(g => g.Id == skill);
         if (gem.Name is null) return null;
         var skills = SkillsFor(player);
+        // QuickDodge resolves a fixed offset from the actor, including when aimed across a gap.
+        if (IsDashEffect(skills.EffectId(gem.Effect))) return null;
         if (ShieldChargeBonusPct(player, skill, gem.Effect) != 0)
         {
             int distance = Math.Max(ShieldChargeMaxDistance(player, skill), 1) - 1, size = LivingCollision.PlayerSize + 1;
@@ -1132,6 +1156,8 @@ public static partial class Game
             if (IsTotemSkill(player, skill))
                 return Math.Max(TickSeconds, TotemPlacementSeconds(player, skill, gem.Effect));
             if (SkillsFor(player).IsChannelled(gem.Effect)) return 0;
+            if (IsDashEffect(SkillsFor(player).EffectId(gem.Effect)))
+                return SkillsFor(player).CastTimeMs(gem.Effect) / 1000d / PlayerActionFactor(player);
             // The native spell duration divides the virtual base by cast speed (0x1419f1960).
             // The repeat counter restarts the same action (0x1419e6370); hold through every cast, not just its first.
             // Reuse the cast path's skill-specific speed and action speed; a refused cast holds no action.

@@ -18,7 +18,10 @@ public static partial class Game
         LoadItemisedCorpseData();
         LoadDivineSentinelAuraData();
         LoadGuardianItemAuraRadii();
+        LoadAnimatedGuardianPanelSlots();
         LoadSpectreChildrenData();
+        LoadSpectreConstructs();
+        LoadSpectrePassiveAuras();
         LoadVaalAnimatedWeaponPool();
     }
 
@@ -1045,7 +1048,7 @@ public static partial class Game
             ownedEnergyShield: energyShield,
             damagedLife: wireLife,
             ownedInitialDeath: pools.Fatal,
-            ownedLooks: reflection ? Looks(player, ItemsOf(player)) : SummonLooks(fighter),
+            ownedLooks: reflection ? Looks(player, ItemsOf(player)) : SummonLooks(player, fighter),
             ownedBaseData: baseData,
             ownedAdmission: () => (replacement is null || SummonReplacementCurrentLocked(player, replacement))
                 && (animated?.GuardianGear is not { } guardian || AnimatedGuardianGearCurrentLocked(player, guardian))
@@ -1212,6 +1215,7 @@ public static partial class Game
         if (fighter.Definition.Kind == "Spectre")
         {
             ClearTurtleBoonLocked(player, fighter);
+            ClearSpectreSpecialAuras(player, fighter);
             ClearSpectreTimedPayloadsLocked(player, fighter);
             ClearMinionSoulEaterLocked(player, fighter);
             foreach (var child in player.Summons.Fighters.Values.Where(child => child.Monster.SummonerId == fighter.Id).ToArray())
@@ -1381,6 +1385,7 @@ public static partial class Game
             resetGuard.Retries = 0;
         }
         if (!state.Restored && player.PlayerLife > 0 && !await TryRestoreSummons(player, state)) return;
+        await SyncAnimatedGuardianPanel(player);
         if (state.Fighters.Count == 0 && state.HolyBuff == 0)
         {
             if (HasPendingCorpsePactAura(player))

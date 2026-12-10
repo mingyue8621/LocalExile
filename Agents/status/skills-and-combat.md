@@ -796,6 +796,7 @@
   Decay, Contagion, Essence Drain, damage auras and the ground from Caustic Arrow, Cold Snap, Creeping Frost, Vortex,
   Flame Dash and Desecrate. Damaging Toxic Rain pods, Plague Bearer infection, Corrupting Fever stacks, Bane,
   Soulrend and Pestilent Strike also participate.
+- Faminebind deals nearby chaos damage while equipped, without applying a monster display buff.
 - Decay applies from supported hits and deals chaos damage over time for eight seconds. Repeated hits refresh it.
 - Innervate grants timed global added lightning damage when a supported hit kills a shocked enemy.
 - The Sentinel's shield modifier doubles hits from compatible triggered socketed skills. Triple damage takes precedence.
@@ -819,6 +820,7 @@
   either gem level-up action. The learned supports persist and apply to the ring's socketed skill at native level and zero quality.
 - Veiled and crafted weapon modifiers trigger level 1 Blood Rage on credited kills, with its Life cost and cooldown.
   A stronger active Blood Rage keeps its effect and refreshes on a kill.
+- Cast when Damage Taken can release linked Blood Rage and Righteous Fire after paying the triggered use.
 - Jorrhast's Blacksteel triggers level 20 Animate Weapon on credited kills. It consumes a nearby eligible weapon or
   Lingering Blade, creates the item's extra copy and pays the skill cost when the source is consumed.
 - Hand of the Lords grants Will of the Lords from both item variants. The trap gains damage from glove socket colours
@@ -858,7 +860,8 @@
 - Zorath's crystal opens the Abyssal Bloodline selector. Its Bone Feeders each consume ten corpses to gain an
   eight-second aura. One applies a hex outside the curse limit. The other makes nearby enemies' hit damage unlucky.
 - Arc and nova spell proxies use the supported skill and current time for enemy block and Overpowered.
-- Storm Call: each landing sets a marker that strikes when the duration ends and calls down the others.
+- Storm Call: each landing sets a marker that strikes when the duration ends and calls down the same caster’s others.
+  A normal Storm Call totem places and retires its own markers.
   Docs: [11](../docs/protocol/11-skills.md) Â§9a.
 - Holy Sweep's art: base `skill_art_variation` 2 plus the worn effect's value.
   Docs: [23](../docs/protocol/23-microtransactions.md) Â§3.
@@ -2935,11 +2938,12 @@
   parser depth (28 live-wired formulas verified against C# parity and Gateway tests).
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `CoreQuantities`, `fx_quantities`) preserve retail C#
   defaults under `formula = 'code'` and allow league-scoped runtime and `ModFxData` JSON overrides with `float32`,
-  `cbrt`, IEEE-754 double division, and bounded parser depth (358 live-wired formulas across Core, Player, Combat,
+  `cbrt`, IEEE-754 double division, and bounded parser depth (435 live-wired formulas across Core, Player, Combat,
   Monsters, Items, Flasks, Skills, and Game modules).
 - Audited modifier tables (`fx_modifiers`, `fx_aliases`, `fx_per_attribute`, `fx_item_local`, `fx_aura_effects`) and
   league-scoped overlays drive conditional stats, charge scaling, aura effects, aliases, per-attribute stats,
-  slot-gated item local stats and area modifiers (verified against world.db and Gateway tests).
+  slot-gated item local stats, area modifiers, and projected bundle `fx_rules` (`Bundles.ResolveBundleRules`,
+  `MonsterRules` / `Grants` / `AreaGrants` with `include_rules` guard; verified against world.db and Gateway tests).
 - Warden shocks, failed freezes and ignite replacement now use their own ailment rules. See the combat roadmap.
 - Surveillance increases damage taken around each living totem. Replacing or moving a totem updates its own affected area.
 
@@ -3059,6 +3063,8 @@
   path toward enemies before casting when the spell needs a closer or clear position.
 - Held summon casts each raise their minion: the next cast or a walk does not cancel a cast whose mana was paid.
 - Animated summons keep object targets, and Vaal sentinel skills accept valid owned targets.
+- Lockstep corpse raises keep the selected corpse through the cast acknowledgement and held retargeting. Animated
+  summons use unique and transferred item art. Smiting Guardians publish their impact and Lockstep action end.
 - Righteous Fire's enemy burn with linked supports, plus spell damage scaling for Arcane Devotion.
   Docs: [11](../docs/protocol/11-skills.md) §12.
 - Vaal Righteous Fire spends souls and sacrifices Energy Shield before Life, with an independent timed burn and
@@ -3326,7 +3332,9 @@
   Flame Golem of the Meteor lands on clear terrain within its summoner's skill range.
 - Straight minion projectiles need a clear shot. The Wretched Defiler spectre fires its timed spiral and supports Spell Echo and Returning Projectiles.
 - Spectre roars grant native charges ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
-- Itemised corpses raise native spectres ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
+- Blood Demon Pride ramps per enemy. Spectre proximity, low-life and construct buffs apply to eligible recipients.
+- Itemised spectres cast their ally auras. Animate Guardian shows its gear in the read-only equipment panel.
+  See [minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight).
 - Wraithlord counts socketed Ghastly Eyes ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Holy Strike summons weapon copies ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Holy Relic nova reaches allies ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).

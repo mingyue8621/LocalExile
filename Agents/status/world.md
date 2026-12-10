@@ -356,7 +356,7 @@
   Source: `Modules/Core/World/Shrines`, `src/GameServer.Gateway/World/Shrines`, `ShrineTests`.
   Nova daemons play their native actions; Ice Nova contacts follow the expanding ring. Standing and claimed Shocking
   Shrines use their separate radii and ground counts. The Gull triggers lesser shrines with an initial cooldown and
-  a separate object lifetime; their buffs accept shrine effect and duration modifiers.
+  recovery paused while the object is active; their buffs accept shrine effect and duration modifiers.
   Special shrine rooms share the generated room budget and guard plan; Conqueror buffs can roll influenced rare gear.
   Retained shrines bind to each joining connection without granting spent buffs again.
   Evolution and Apparition Scarabs open their encounters.
@@ -451,6 +451,7 @@
   an attack follows its target to the swing; the tutorial chest blocks paths; players walk through their own totems
   and minions, which still block monsters.
   Dash can cross visible gaps in either direction and continues walking from its landing on the far side.
+  Dash advances during its fixed cast, and held movement resumes from the landing cell.
   Melee hits land at the swing clip's contact keyframe.
   Resync (S→C 0x128): sent on every stun, after a movement skill, on the client's own request (C→S 0x16 command 8) and by `/oos`;
   it corrects errors of 20 cells or more and leaves smaller ones alone.
@@ -577,6 +578,7 @@
   2026-11-09. Not settled: his model can be set back after an order. Code: `IzaroSkills.cs`.
   Normal's last two mechanics: the Chrono Statues' idols rise with him, fill and cast their circles, and go down when he
   leaves; the Lieutenants rise one at a time with their weapons and skills. Checked live 2026-11-11.
+  Curse Fonts rise on lifts, curse arena players, cast empowered curses on death, and return in later trials.
   Coming into an arena the instance already holds retires the Izaro it had — dead, out of life, out of the
   connection's monsters and the instance's origins — and sends 0x02bd for him to every player in the instance, so the
   arena holds one fight rather than two. Checked by the build and the suites; not yet with the client.
