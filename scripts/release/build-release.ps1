@@ -1,4 +1,4 @@
-# Builds a player's release: artifacts\release\LocalExile-v<version>-win-x64.zip and its .sha256, or -linux-x64 under pwsh on
+﻿# Builds a player's release: artifacts\release\LocalExile-v<version>-win-x64.zip and its .sha256, or -linux-x64 under pwsh on
 # Linux (Agents/docs/dev/releases.md).
 # The release workflow runs this; it also runs by hand in a clean checkout (it builds in place: bin\ and obj\ of Release).
 # It needs the .NET SDK and npm, and neither the client nor data\: a package never holds game files, and this refuses one that does.
@@ -184,6 +184,20 @@ do {
     $empty = @(Get-ChildItem $package -Recurse -Directory -Force | Where-Object { -not (Get-ChildItem $_.FullName -Force | Select-Object -First 1) })
     $empty | Remove-Item -Force
 } while ($empty.Count)
+
+# The players' notes are never part of the package: the server launcher and the login launcher each read a copy that
+# sits beside their own exe (the login one re-reads it on every start), so a deploy that forgets to copy it leaves the
+# previous release's 更新说明.md on screen. Copy it to every install on this machine, so building the release is all it
+# takes. A machine without these folders (CI, a clean checkout) simply skips it.
+$notes = Join-Path $repo '更新说明.md'
+if (Test-Path $notes) {
+    foreach ($notesTarget in 'E:\POE1.1\更新说明.md', 'E:\POEClient\更新说明.md') {
+        if (-not (Test-Path (Split-Path $notesTarget -Parent))) { continue }
+        Copy-Item $notes $notesTarget -Force
+        $notesHash = (Get-FileHash $notesTarget -Algorithm MD5).Hash.Substring(0, 8).ToLowerInvariant()
+        Step "notes -> $notesTarget (md5 $notesHash)"
+    }
+}
 
 # -NoZip: the tree under artifacts\release\LocalExile is the deliverable (it is what a deploy copies over the
 # installed server). No zip and no .sha256 are made; nothing is uploaded anywhere either way.
