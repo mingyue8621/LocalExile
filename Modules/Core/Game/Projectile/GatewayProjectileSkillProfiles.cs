@@ -242,7 +242,8 @@ public static class GatewayProjectileSkillProfiles
         // the explicit recipe in ProjectileSkills supplies it. Six lava mortars (one base plus the gem's additional
         // projectiles) lob out along the aim and leave burning areas where they land. The -50% hit/ailment damage
         // with projectiles comes from the skill's own active_skill_hit_ailment_damage_with_projectile_+%_final.
-        else if (effect == "VolcanicFissure")
+        // Upstream 2026-12-12: the Vaal variant is the same fissure with its own effect name, so it shares the recipe.
+        else if (effect is "VolcanicFissure" or Game.VaalVolcanicFissureEffect)
             p = p with
             {
                 // The base count (p.Count, the client's base_number_of_projectiles) plus the gem's own

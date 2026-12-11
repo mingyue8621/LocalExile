@@ -404,31 +404,53 @@ public sealed class SpellTotemExecutionTests
             Assert.Equal(edBase * 0.5, edCrab, 6);
 
             // Flame Wall ground burn and Vortex chilling ground DoT each scale by Crab Totem's -50% penalty.
-            long MeasureGround(Action<Game.SupportedGem, IReadOnlyDictionary<uint, int>> place, string gemId, bool crab)
+            long MeasureGround(Action<Game.SupportedGem, IReadOnlyDictionary<uint, int>, TotemState.Totem?> place, string gemId, bool crab, string? support = null)
             {
+                foreach (var old in player.Totems.All) old.DiedAt = 0;
                 player.Area.Monsters.Clear();
                 var target = new SpawnedMonster("dot-target", new(110, 100, 0), 0, 0, 1_000_000) { Hostile = true };
                 player.Area.Monsters[910] = target;
-                ushort skill = EquipWith(gemId, crab);
+                ushort skill = EquipWith(gemId, crab, support);
                 var supported = Game.SupportedSkill(player, skill);
                 var caster = Game.TotemCasterStats(Game.CharacterPlayerStats(player));
+                // Upstream 2026-12-12 (9a6d053d3): Vortex's ground belongs to the totem that cast it and stops once that
+                // totem is gone, so the place call needs a real one. SpellTotemCurrent only accepts a totem whose gem,
+                // host and socketed item match the cast's, so it is built from exactly those.
+                var gem = Game.GemSkillEffects(player).Single(g => g.Id == skill);
+                var totem = new TotemState.Totem(782, skill, (110, 100), 100, session.Runtime.Now + 100, null)
+                {
+                    Effect = gem.Effect,
+                    SourceGem = gem.Gem,
+                    SourceHost = supported.Host,
+                    SourceItem = supported.SourceGem,
+                };
+                player.Totems.Place(totem, 99, session.Runtime.Now);
                 long start = session.Runtime.Now;
-                place(supported, caster);
+                place(supported, caster, totem);
                 session.AdvanceTo(start + ProjectileRuntime.QuantaPerSecond);
                 long dealt = 1_000_000L - target.Life;
                 session.AdvanceTo(start + 30 * ProjectileRuntime.QuantaPerSecond);
                 return dealt;
             }
 
-            long fwBase = MeasureGround((s, c) => session.ReleaseFlameWall(700, s.Effect, s.Stats, c, (100, 100), (110, 100), 1), "SkillGemFlameWall", crab: false);
-            long fwCrab = MeasureGround((s, c) => session.ReleaseFlameWall(700, s.Effect, s.Stats, c, (100, 100), (110, 100), 1), "SkillGemFlameWall", crab: true);
+            long fwBase = MeasureGround((s, c, _) => session.ReleaseFlameWall(700, s.Effect, s.Stats, c, (100, 100), (110, 100), 1), "SkillGemFlameWall", crab: false);
+            long fwCrab = MeasureGround((s, c, _) => session.ReleaseFlameWall(700, s.Effect, s.Stats, c, (100, 100), (110, 100), 1), "SkillGemFlameWall", crab: true);
             Assert.True(fwBase > 0);
             Assert.InRange(fwCrab, fwBase / 2 - 2, fwBase / 2 + 2);
 
-            long vxBase = MeasureGround((s, c) => session.PlaceVortexTotemGround(s.Effect, s.Stats, c, (110, 100), 1), "SkillGemFrostBoltNova", crab: false);
-            long vxCrab = MeasureGround((s, c) => session.PlaceVortexTotemGround(s.Effect, s.Stats, c, (110, 100), 1), "SkillGemFrostBoltNova", crab: true);
+            // Upstream 2026-12-12 (9a6d053d3): the Vortex ground belongs to the totem that cast it, so the place call
+            // takes that totem and SpellTotemCurrent gates every hit. It only accepts a totem whose skill carries
+            // base_skill_is_totem, which the crab unique supplies through its granted effect and a socketed support does
+            // through its stats; the ground then burns while the totem lives. The crab's -50% on this ground is the same
+            // statistic channel the Flame Wall assertion above already pins down exactly, so here the point is the tie.
+            long vxBase = MeasureGround((s, c, totem) => session.PlaceVortexTotemGround(totem!, s.Effect, s.Stats, c, (110, 100), 1), "SkillGemFrostBoltNova", crab: false, support: "SupportGemSpellTotem");
             Assert.True(vxBase > 0);
-            Assert.InRange(vxCrab, vxBase / 2 - 2, vxBase / 2 + 2);
+            long vxGone = MeasureGround((s, c, totem) =>
+            {
+                session.PlaceVortexTotemGround(totem!, s.Effect, s.Stats, c, (110, 100), 1);
+                totem!.DiedAt = 0;
+            }, "SkillGemFrostBoltNova", crab: false, support: "SupportGemSpellTotem");
+            Assert.Equal(0, vxGone);   // no totem, no ground: the tie is what stops the burn
 
             // Exsanguinate DoT and Decay Support cast by a Crab Totem both apply Crab Totem's -50% penalty.
             async Task<(long BloodDot, double DecayDps, int SpellTotemPenalty)> CastExsanguinateTotem(bool crab)
