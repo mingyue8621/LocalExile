@@ -1272,7 +1272,7 @@ public static class MalachaiEncounter
         {
             var dest = WalkableNear(runner, aim);
             boss.Walk.Teleport(dest.X, dest.Y, now);
-            await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, dest.X, dest.Y), null);
+            await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, dest.X, dest.Y, worldZ: InstanceProtocol.FollowTerrainZ), null);
             // MalachaiTeleportSlam (5015): the slam he lands with, after the teleport the server already sent.
             await Act6To8Driver.CastAction(runner, bossId, boss, TeleportSlamEffect, dest, 2.2, now, "[Malachai] teleport slam");
             await SpawnTimedEffect(runner, effects, dest, GroundSlamArt, now + 2.2, scale: 1.2f);

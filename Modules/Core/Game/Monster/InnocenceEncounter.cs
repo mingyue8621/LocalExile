@@ -319,7 +319,7 @@ public static class InnocenceEncounter
                 activeNova = null;
                 SetInvulnerable(runner, bossId, boss, true, CannotBeDamagedBuff);
                 boss.Walk.Teleport(arenaMiddle.X, arenaMiddle.Y, now);
-                await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, arenaMiddle.X, arenaMiddle.Y), null);
+                await SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, arenaMiddle.X, arenaMiddle.Y, worldZ: InstanceProtocol.FollowTerrainZ), null);
                 // AvariusRaiseStatues (6326) is the granted effect the client plays as his statue-raising cast.
                 await Act6To8Driver.CastAction(runner, bossId, boss, RaiseStatuesEffect, arenaMiddle, 2.2, now, "[Innocence] raise statues");
                 await SpawnTimedEffect(runner, effects, arenaMiddle, ActivateStatuesArt, now + 2.2, scale: 1.2f);

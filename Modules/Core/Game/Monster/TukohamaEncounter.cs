@@ -314,7 +314,7 @@ internal sealed class TukohamaEncounter : IEncounter
             if (!resumed)
             {
                 boss.Walk.Teleport(center.X, center.Y, now);
-                await Output.SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, center.X, center.Y), null);
+                await Output.SendWorldRecord(runner, bossId, InstanceProtocol.Teleport(bossId, center.X, center.Y, worldZ: InstanceProtocol.FollowTerrainZ), null);
                 await SpawnTimedEffect(runner, effects, center, ShieldArt, now + 3.0, scale: 1.3f);
             }
             int spawned = await SpawnShieldTotems(runner, boss, now);

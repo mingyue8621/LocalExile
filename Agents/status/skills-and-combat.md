@@ -770,6 +770,9 @@
   Full minion redirection and Devotion-dependent shield scaling remain separate mechanics.
   Ward conversions, ring-slot and jewel-radius operators remain separate work.
   Code: `CharacterStats.cs`, `DamageModel.cs`, `ItemCatalog.cs`, `ItemDefences.cs`, Gateway.
+- Retail combat/buff/stat parity: `0x01b4` zero-clear stat deltas, `0x01b1` change reasons and basis-point reservation,
+  `0x01c1` bit-6 replace and live aura metadata, `0x01af`/`0x01b0`/`0x0261` hit/block/stun/kill feedback, and solo
+  stall auto-pause.
 - Vaal Earthquake spends souls for a slam and delayed aftershock, then deals footstep hits while moving.
 - Mods can observe monster hits and typed damage over time on players. [Combat hooks](../docs/dev/modding.md#hooks)
 - Equipment-granted Fire, Cold, Lightning and Elemental Aegis shields absorb matching elemental hits and recharge

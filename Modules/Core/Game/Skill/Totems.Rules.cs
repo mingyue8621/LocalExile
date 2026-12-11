@@ -843,7 +843,7 @@ public static partial class Game
                     if (clear != place)
                     {
                         place = clear;
-                        bytes.World(pendingId, InstanceProtocol.Teleport(pendingId, place.X, place.Y));
+                        bytes.World(pendingId, InstanceProtocol.Teleport(pendingId, place.X, place.Y, worldZ: InstanceProtocol.FollowTerrainZ));
                     }
                     if (!player.Totems.PendingPlacements.Remove(pendingId)) return null;
                     Activate(pendingId, bytes);

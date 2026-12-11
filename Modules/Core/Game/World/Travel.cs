@@ -208,7 +208,7 @@ public static partial class Game
             var (cx, cy) = player.Layout.GateCheckpoint((transition.GridX, transition.GridY), (tx, ty), transition.ToBossRoom);
             player.Checkpoint = (player.Layout.Hash, cx, cy);
             await SendTransitionFade(player, (tx, ty), $"the gate 0x{use.TargetId:x}");
-            if (await SendWorldRecord(player, player.Id, () => InstanceProtocol.Teleport(player.Id, tx, ty),
+            if (await SendWorldRecord(player, player.Id, () => InstanceProtocol.Teleport(player.Id, tx, ty, worldZ: InstanceProtocol.FollowTerrainZ),
                 $"0x01b7 player through the gate 0x{use.TargetId:x} to ({tx}, {ty}), destination gate at ({pair.X}, {pair.Y}): " +
                 $"checkpoint ({cx}, {cy}){(transition.ToBossRoom ? " outside the boss room" : "")}",
                 still: () => PlayerActionCurrent(player, action)))
@@ -534,7 +534,7 @@ public static partial class Game
             if (player.Closed || player.LeavingArea || (still is not null && !still())) return false;
             using (ProjectileMutation(player))
                 player.Walk.Teleport(to.X, to.Y, ProjectileWorldTime(player));
-            return await SendWorldRecord(player, player.Id, () => InstanceProtocol.Teleport(player.Id, to.X, to.Y),
+            return await SendWorldRecord(player, player.Id, () => InstanceProtocol.Teleport(player.Id, to.X, to.Y, worldZ: InstanceProtocol.FollowTerrainZ),
                 $"0x01b7 player through {through} to ({to.X}, {to.Y})", still: still);
         }
         finally

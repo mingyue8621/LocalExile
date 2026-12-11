@@ -201,10 +201,10 @@ public sealed class TriggeredSummonTests
                 Assert.True(corpse.Dead);
                 Assert.Equal(0u, corpse.Life);
                 Assert.Equal(1u, origin.Object.Life);
+                // The create wakes the corpse itself (the blob's first byte carries 0x02), so no 0x01a9 goes with it.
                 byte[] expected =
                 [
                     .. InstanceEntities.CreateObject(id, origin.Type, origin.Object.Blob()),
-                    .. InstanceProtocol.EnterWakeZone(id),
                     .. InstanceProtocol.LifeUpdate(id, 0),
                 ];
                 Assert.Contains(packets, p => p.SequenceEqual(expected));
@@ -221,7 +221,6 @@ public sealed class TriggeredSummonTests
             byte[] guardedExpected =
             [
                 .. InstanceEntities.CreateObject(guarded, guardedOrigin.Type, guardedOrigin.Object.Blob()),
-                .. InstanceProtocol.EnterWakeZone(guarded),
                 .. InstanceProtocol.LifeUpdate(guarded, 0),
             ];
             Assert.Contains(packets, p => p.SequenceEqual(guardedExpected));
@@ -252,8 +251,9 @@ public sealed class TriggeredSummonTests
             await Program.EndWorldFrame(peer, (.066, .099), peer.Area.Delta.Take());
             foreach (uint id in f.Player.Summons.Corpses)
             {
-                int wake = packets.FindIndex(p => p.SequenceEqual(InstanceProtocol.EnterWakeZone(id)));
-                Assert.True(wake >= 0 && packets.FindIndex(p => p.SequenceEqual(InstanceProtocol.LifeUpdate(id, 0))) > wake);
+                // The create's blob carries the awake flag (0x02), which makes the client wake the object itself; a
+                // 0x01a9 to an awake object only logs a [CRIT] line, so the server sends none (InstanceProtocol).
+                Assert.DoesNotContain(packets, p => p.SequenceEqual(InstanceProtocol.EnterWakeZone(id)));
             }
 
             // Consumed or expired corpses are not replicated to a subsequent joining party member.

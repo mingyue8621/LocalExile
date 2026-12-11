@@ -71,6 +71,10 @@
   回复与药剂等待，客户端也暂停其世界；关闭菜单即恢复。
   代码：`InstancePause.cs`、Gateway（`SetPaused`）。
   文档：[22](../docs/protocol/22-pause.md)。
+- Retail area/world framing parity: `0x0020` (`preload=0`) before `0x001d`, `0x001d` preloads (`v1`/`v4`/`optc8`),
+  `0x0023` mid-instance preloads, `0x0021` hideout/portal/tail flags, awake-on-create `0x02bb` with 23-cell tile wake
+  and relevance throttling, `0x01f0` ack, frame-synced `0x001c` Pong, `0x01a8` `DestroyObject`, and `0x02b2` emerge
+  blocking.
 - Presentation polish across core modules: `0x0263`/`0x0225`/`0x0174` item/currency/utility-flask audio and FX, `0x00bb`+`0x00cb` fade teleports, portal `TransitionType` audio, keyed `AreaEnvironments` (`0x00df`), in-place Act 3/5/7 doors, and delayed animated despawns ([31](../docs/protocol/31-presentation-audio-and-polish.md)).
 - Map entry and re-entry report the level of the instance to the client.
 - Unique maps: Hall of Grandmasters opens waves and Death and Taxes advances all four avatars.
