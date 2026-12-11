@@ -103,6 +103,7 @@ essence upgrading remain separate features.
   见 protocol 13 §8 与物品状态文档。
 - Future item triggers can reuse the [world rule sources, events, conditions and actions](../docs/dev/combat-effect-rules.md) introduced for
   Onslaught, granted marks and Svalinn. Additional actions need combat support and behavior checks.
+- Check map ownership after reconnects in shared map subareas.
 - Future item triggers can reuse the [world rule engine](../docs/dev/combat-effect-rules.md) built for kill/block
   recovery and losses, on-block buffs/debuffs, Onslaught, nearby-enemy kill buffs, granted marks and Svalinn.
   Additional actions need combat support and behavior checks.
@@ -166,7 +167,7 @@ essence upgrading remain separate features.
   [the evidence](../docs/re/annulment-coe.md).
   The four Eldritch Ichors and Embers add tiered Eater/Exarch implicits and have CoE base/tier checks. The Orb of
   Conflict and the Eldritch orbs read the dominant side from the implicit tiers; no separate state is stored.
-  Orb of Intention (memory-influenced maps) and Reflecting Mist remain.
+  Orb of Intention (memory-influenced maps) remains.
   Heist socket enchants are not yet honoured by the Ritual omens (Omen of the Jeweller, Omen of Trichromatism) or the
   Vaal Orb's socket reroll.
   See [the Ichor evidence](../docs/re/eldritch-ichor-coe.md)

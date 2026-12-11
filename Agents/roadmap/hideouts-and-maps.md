@@ -16,11 +16,12 @@ RandomContent 节点（MapDeviceRecipes 74-89，其 RecipeItems 放的是占位 
 `map_harvest_%_chance_for_faridun_seed`（Mirage 区域）在 3.29 的数据来源；Oshabi 的 Sacred Suffering 地面与藤蔓传送；
 以及势力、兑换、命运卡、宝石透镜、腐化地图与附魔这些配方。
 Harvest, what is left: Refiner's Bargain's crops, Nature's Favour's lucky crafts and the Harvest-scarab weighting; the
+Harvest, what is left: Refiner's Bargain's crops; the
 client questions (the Extractor/Irrigator state sequence after a crop starts, where seeds sit and what clears a hatched seed's plant; the crop label's button sends C→S 0x0275 with the Irrigator's id, which has no handler), and Oshabi's soul tree and boss state sequence captured live (the order of the three colours after
 Sacred, random here, and whether a Root Wall's TriggerableBlockage is sent blocked); AtlasNode 158 `OshabiBoss`'s
 completion (`HarvestLeagueBoss` has no `Bosses_MonsterVarietiesKeys`, so AtlasProgress never completes it); opening
 the Atlas RandomContent nodes (MapDeviceRecipes 74-89, whose RecipeItems hold the placeholder 3920) to reach the
-Overgrown Grove; a 3.29 source for `map_harvest_%_chance_for_faridun_seed` (Mirage areas); Oshabi's Sacred Suffering
+Overgrown Grove; Oshabi's Sacred Suffering
 ground and vine teleports; the recipes for influences, exchanges, divination cards, gem lenses, corrupted maps and
 enchants.
 

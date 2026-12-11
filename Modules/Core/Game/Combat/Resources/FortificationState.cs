@@ -31,9 +31,11 @@ public sealed class FortificationState
         ExpiryRate = rate;
     }
     double lastTime = double.NegativeInfinity, nextHitGain = double.NegativeInfinity;
-    int activeMaximum = BaseMaximum;
+    int activeMaximum = BaseMaximum, recoveryAdditiveFloor, recoveryMinimum;
     int expiredStacks;
     public double StackSeconds { get; private set; }
+    internal double Time => lastTime;
+    internal Action<double, double, long>? RecoveryInterval;
     public int TakeExpiredStacks()
     {
         int lost = expiredStacks;
@@ -91,6 +93,13 @@ public sealed class FortificationState
         };
     }
 
+    public void SetRecoveryFloors(double now, int additiveFloor, int minimumOverride)
+    {
+        Advance(now);
+        recoveryAdditiveFloor = Math.Max(0, additiveFloor);
+        recoveryMinimum = Math.Max(0, minimumOverride);
+    }
+
     /// <summary>Each separately timed grant counts as one buff, regardless of its number of stacks.</summary>
     public int ActiveGrantCount(double now)
     {
@@ -142,6 +151,7 @@ public sealed class FortificationState
         StackSeconds = 0;
         expiredStacks = 0;
         activeMaximum = BaseMaximum;
+        recoveryAdditiveFloor = recoveryMinimum = 0;
     }
 
     public Transfer Carry(double now)
@@ -164,6 +174,16 @@ public sealed class FortificationState
     /// clock is the area's, and entering another area starts it again from zero (seconds or minutes behind the old
     /// base), while a projectile frame that is ahead of the area's own frame is milliseconds.</summary>
     const double NewTimeBaseSeconds = 1;
+
+    internal long RecoveryStacksAt(double at) => RecoveryStacksAt(at, [.. grants]);
+
+    long RecoveryStacksAt(double at, Grant[] deadlines)
+    {
+        long count = 0;
+        for (int i = 0; i < deadlines.Length; i++)
+            if (deadlines[i].ExpiresAt > at) count += deadlines[i].Count;
+        return Math.Max(Math.Min(count + recoveryAdditiveFloor, activeMaximum), recoveryMinimum);
+    }
 
     void Advance(double now)
     {
@@ -189,7 +209,7 @@ public sealed class FortificationState
             // passing (upstream's clamp).
             now = lastTime;
         }
-        if (double.IsFinite(lastTime))
+        if (double.IsFinite(lastTime) && now > lastTime)
         {
             double from = lastTime;
             // The deadlines are walked from a snapshot: an owner can re-enter through Changed (a stat step that reads
@@ -197,12 +217,25 @@ public sealed class FortificationState
             // walk — enumerating it then threw "Collection was modified" out of a whole frame (2026-11-24). The seconds
             // are still accounted on exactly the deadlines this call could see.
             Grant[] deadlines = [.. grants];
-            foreach (double boundary in deadlines.Select(g => g.ExpiresAt).Where(t => t > from && t < now)
-                .Distinct().Order().Append(now))
+            bool hasInnerBoundary = false;
+            for (int i = 0; i < deadlines.Length; i++)
+                if (deadlines[i].ExpiresAt > from && deadlines[i].ExpiresAt < now) { hasInnerBoundary = true; break; }
+            if (!hasInnerBoundary)
             {
-                long count = deadlines.Where(g => g.ExpiresAt > from).Sum(g => (long)g.Count);
-                StackSeconds += Math.Min(count, activeMaximum) * (boundary - from);
-                from = boundary;
+                long effective = RecoveryStacksAt(from, deadlines);
+                StackSeconds += effective * (now - from);
+                RecoveryInterval?.Invoke(from, now, effective);
+            }
+            else
+            {
+                foreach (double boundary in deadlines.Select(g => g.ExpiresAt).Where(t => t > from && t < now)
+                    .Distinct().Order().Append(now))
+                {
+                    long effective = RecoveryStacksAt(from, deadlines);
+                    StackSeconds += effective * (boundary - from);
+                    if (boundary > from) RecoveryInterval?.Invoke(from, boundary, effective);
+                    from = boundary;
+                }
             }
         }
         lastTime = now;

@@ -2977,9 +2977,10 @@
   Witchbane grants its timed immunity on player kills, and minion curse explosions use the killing minion's damage.
 - Hit-kill corpse destruction (`enemies_explode_on_kill` from Axe Mastery / Kitava's Feast, Unhinged, and ignited corpse
   destruction from Pyre / Cremator) removes corpses on lethal hits before death skills or corpse consumers run.
-  The destroyed corpse shows a gore burst (Deathrattle's corpse explosion art) for two seconds. A shattered kill
-  also sends zero life to viewers when the corpse leaves the monster table before the end of the frame.
-- A shattered enemy shows the client's ice burst with its shatter sound, with any or no Herald of Ice skin.
+  The destroyed corpse shows a gore burst (Deathrattle's corpse explosion art) for two seconds.
+- A shattered non-unique kill leaves no corpse: the monster is removed in the kill frame and a shatter burst sized by
+  the monster variety (small, normal, large, epic) plays for three seconds, with any or no Herald of Ice skin.
+  Its cast-on-death skills still fire; the attack-on-death Porcupine Goliath spine nova does not.
 - Hex Master and Defiled Forces govern curse duration and ailment refresh.
   A completed manual curse can remove the player's active alternative elemental ailments as well.
   Firestorm schedules timed hits.
@@ -2999,6 +3000,7 @@
   and has five stored uses with a 250 ms trigger cooldown.
 - Kitava's Thirst triggers distinct socketed spells from a qualifying upfront Mana or Life cost, including costs
   paid by other triggers. The helmet's own spells cannot start another batch.
+- Scold's Bridle and Tawhanuku's Timing use [upfront skill costs](../docs/protocol/11-skills.md#upfront-skill-cost-effects).
 - Squirming Terror rolls for its socketed spell on a credited kill. The spell pays its cost and uses a 500 ms trigger cooldown.
 - The Poet's Pen rotates through that hand's socketed spells at the end of its attack, with a 250 ms trigger cooldown.
 - Asenath's Mark and Chant rotate through the helmet's socketed spells on the owner's bow attack, with a 300 ms trigger cooldown.
@@ -3050,6 +3052,8 @@
 - Acrobatics, The Agnostic, Solipsism, Runebinder, Ghost Dance, Divine Shield, Imbalanced Guard, Wicked Ward,
   Corrupted Soul and Transcendence resolve their defences and drawbacks (not checked live).
   Two-handed melee and mace stun modifiers, and doubled stun duration, apply on qualifying hits.
+- Everlasting Sacrifice empties full Energy Shield and raises maximum resistances for four seconds.
+- Pious Path mirrors Life regeneration to Energy Shield for allies covered by the creator's Consecrated Ground.
 - Ghost Dance and Divine Shield stop Energy Shield recharge, regeneration, leech and instant gains at Evasion or Armour
   (moving Armour while walking), and send the client a 0 recovery rate there so its globe stops at the ceiling.
   Shrine, daemon, essence and Breach hits feed Divine Shield and use a Ghost Shroud.
@@ -3113,10 +3117,10 @@
   Some kill paths remain open.
 - Bane and Bane of Condemnation: independent chaos damage over time and linked Hex application. Damage and duration
   use the Hexes applied to each target. The Bane-specific buff presentation remains open.
-- Essence Drain: a surviving hit leaves a chaos damage over time that recovers life for its caster. The projectile
-  bursts where it stops and puts the debuff on nearby enemies without hitting them. Affected monsters show it, and
-  Contagion's spread carries it (except Essence Drain of Wickedness). Desperation drains the caster's Life and
-  Energy Shield while its debuff deals damage. Survivors support remains open.
+- Essence Drain regenerates Life from the active debuff's damage before mitigation. A surviving hit applies it.
+  Its projectile bursts where it stops, applying the debuff to nearby enemies without hitting them. Affected
+  monsters show the debuff. Contagion spreads it, except for Essence Drain of Wickedness. Desperation drains
+  the caster's Life and Energy Shield while its debuff deals damage. Survivors support remains open.
 - Mines, traps, channels, and proliferated ignites: mine detonation enforces arming and chain radius, Multiple Traps
   and Locus Mine use line/arc formations, Cold Snap ground expands over time, moving channels stop walking on silence
   retirement, Spectral Wolf/Tiger inherit claw crit mods, Energy Blade reconciles
@@ -3295,7 +3299,10 @@
   Docs: [11](../docs/protocol/11-skills.md) Â§10f, [20](../docs/protocol/20-damage.md) Â§2e.
 - Player minions: Conviction novas, Multistrike, Ruthless and Melee Splash. Docs: [11](../docs/protocol/11-skills.md) Â§10h.
   Infernal Legion causes self-burn and burning damage nearby. The only living minion receives the linked
-  Companionship reduction against self-burn. Minion Instability explodes a living minion at Low Life.
+  Companionship reduction against self-burn. Minion Instability explodes a living minion at Low Life. Meat Shield
+  scales that hit and its ignite against enemies near the player.
+- Minion Instability applies linked Culling Strike to the explosion hit, with the same 10% threshold as melee hits.
+- Beast companions apply Ruthless hit, ailment and stun modifiers every third supported melee use.
 - Life Recoup. Docs: [20](../docs/protocol/20-damage.md) Â§5.
 - Master Toxicist, Call to Arms, chaos pair resistances, chaos Energy Shield opt-out; Mana Recoup before Ward.
 - Ancestral Commander defences. Docs: [Ancestral Commander](../docs/game/ancestral-commander.md),
@@ -3342,6 +3349,8 @@
 - Spectre roars grant native charges ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Blood Demon Pride ramps per enemy. Spectre proximity, low-life and construct buffs apply to eligible recipients.
 - Itemised spectres cast their ally auras. Animate Guardian shows its gear in the read-only equipment panel.
+- Fallen permanent spectres keep their slot and show a Dead Spectre buff and orb until they recover at full life
+  in a new area.
   See [minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight).
 - Wraithlord counts socketed Ghastly Eyes ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Holy Strike summons weapon copies ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
@@ -3572,6 +3581,8 @@
 - Hexblast and its variants keep their primary target, hex-gated splash and hex consumption when cast by spell totems.
 - Summon Reaper of Eviscerating follows its owner, consumes allies and attacks on recast.
 - Predator targeting, Feeding Frenzy buffs, aggressive Skeleton Warrior dashes, defensive targeting and Meat Shield proximity damage.
+  Target selection and committed minion hits check visibility and untargetable encounter phases.
+  Active Herald of Agony crawlers and Herald of Purity sentinels follow the current limit.
   Docs: [11](../docs/protocol/11-skills.md) Â§10h.
 - Minion equipment rules: limits, restrictions, Triad Grip, Speaker's Wreath, Alberon's Warpath, and on-hit ailments.
 - Absolution and Dominating sentinels, Phantasms, direct Vaal Skeletons and Vaal Absolution/Domination ascensions.
@@ -3767,6 +3778,9 @@
   triggers from non-hit player shock sources as well as hit shocks.
 - Mercenary companions spawn temporary bow clones on Blink Arrow / Mirror Arrow (`BlinkArrowMercenary`,
   `MirrorArrowMercenary`).
+- Garb of the Ephemeral's nearby-ally action-speed floor reaches players, minions and Mercenaries (not checked live).
+- Player ailment and debuff icons (ignite, chill, freeze, shock, scorch, brittle, sap, impale, blind) show with their
+  durations (not checked live; `PlayerElementalAilments.cs`, `RuleAilments.cs`).
 - Delirium `AfflictionSplit*` monster grants resolve their native `AfflictionSplitDemons` varieties via
   `alternate_minion`, and `GeometryTrigger` monster skills resolve child `GrantedEffect` subskills generically.
 - Mana-Infused Staff resets its block wave cooldown across area changes and catches inward-moving enemies; Cursed Ground

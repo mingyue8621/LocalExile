@@ -62,7 +62,7 @@ static class HideoutEditingFeature
     static bool CanPlaceDecoration(uint hash)
     {
         if (HideoutCatalog.DoodadByHash(hash) is ({ } type, _))
-            return !HideoutCatalog.IsMapDevice(type) && HideoutCatalog.TypeOf(type) is var (components, _, _)
+            return !HideoutCatalog.IsMapDevice(type) && HideoutCatalog.TypeOf(type) is var (components, _)
                 && HideoutObject.CanSerialize(components);
         return global::Game.MtxEffects.Of(hash) is { PetType.Length: > 0 } pet
             && PetObject.CanSerialize(pet.PetComponents, pet.PetStates is not null);
@@ -76,13 +76,13 @@ static class HideoutEditingFeature
         if (HideoutCatalog.DoodadByHash(saved.Hash) is not var (type, models) || string.IsNullOrEmpty(type)) return null;
         // Old layouts can contain a device as ordinary furniture. Preserve serializable models, but never spawn a Puzzle Cube.
         if (HideoutCatalog.IsMapDevice(type) && !global::Game.ServableMapDevice(type)) return null;
-        if (HideoutCatalog.TypeOf(type) is not var (components, states, timers) || !HideoutObject.CanSerialize(components)) return null;
+        if (HideoutCatalog.TypeOf(type) is not var (components, states) || !HideoutObject.CanSerialize(components)) return null;
         string? model = models is { Length: > 0 } ? models[Math.Clamp(saved.Variation, 0, models.Length - 1)] : null;
         uint id = player.TakeObjectId();
         byte flags = (byte)(saved.Mirrored ? 1 : 0);
         var obj = new HideoutObject(saved.X, saved.Y, saved.Rotation, components,
             new HideoutDoodad(saved.Hash, saved.Variation, flags),
-            [.. states.Select(_ => 0)], model, timers);
+            [.. states.Select(_ => 0)], model) { SharedTimers = HideoutCatalog.SharedTimers(type) };
         if (!await global::Game.SendWorldCreate(player, id, InstanceEntities.CreateObject(id,
             InstanceEntities.ObjectTypeHash(type), obj.Blob()),
             $"0x02bb {label} 0x{id:x} ({type}) at ({saved.X}, {saved.Y})")) return null;

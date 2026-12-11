@@ -49,6 +49,7 @@
 - **Fortification extensions:** other conditional sources, permanent grants and monster ailment thresholds.
   See [Fortification](../docs/game/fortification.md).
 - **Aura caster art:** confirm the received buff's top-left icon live; radius-scaled aura rings need their radius.
+- **Fallen spectres:** verify the original orb placement and cosmetic variants while several spectres await recovery.
 - **Spark start cell:** the server flies each spark on the client's wander but from the server's walk position, so a
   drawn spark can still hit with no damage.
   Start: trace the client's start cell and each leg's start time per frame (`scripts/re/frida/trace-spark-legs.js`)
@@ -834,8 +835,8 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
 
 ### 元素异常状态扩展
 - Check the sent `virtual_action_speed_+%` and the frozen pose with the real client.
-  Check the native shatter visual when corpse destruction coincides with the kill. Open items include unique/boss
-  thresholds, each monster variety's immunities and the proliferation radius's area scaling
+  Open items include unique/boss thresholds, each monster variety's immunities and the proliferation radius's area
+  scaling
   ([20](../docs/protocol/20-damage.md#outgoing-chill-freeze-and-shock-on-monsters)).
 - Compare Warden shock stacking, freeze buildup and ignite replacement with native buff timing and immunity.
 - Dedicated native buff icons and source/threshold/conditional-immunity parity before a general ailment engine;

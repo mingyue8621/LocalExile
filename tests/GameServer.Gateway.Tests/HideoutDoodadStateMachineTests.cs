@@ -10,7 +10,7 @@ namespace GameServer.Gateway.Tests;
 public class HideoutDoodadStateMachineTests
 {
     static byte[] Blob(int timers, int[] states) =>
-        new HideoutObject(0, 0, 0f, ["StateMachine"], States: states, StateTimers: timers).Blob();
+        new HideoutObject(0, 0, 0f, ["StateMachine"], States: states) { SharedTimers = timers }.Blob();
 
     [Fact]
     public void Every_declared_timer_is_written_as_an_idle_one()
@@ -43,17 +43,15 @@ public class HideoutDoodadStateMachineTests
         var type = HideoutCatalog.TypeOf("Metadata/Terrain/Missions/Hideouts/Objects/HideoutCraftingBenchArcane");
 
         Assert.NotNull(type);
-        var (components, states, timers) = type!.Value;
+        var (components, states) = type!.Value;
         Assert.Contains("StateMachine", components);
         Assert.Equal(11, states.Count);
-        Assert.Equal(4, timers);
+        Assert.Equal(4, HideoutCatalog.SharedTimers("Metadata/Terrain/Missions/Hideouts/Objects/HideoutCraftingBenchArcane"));
     }
 
     [Fact]
     public void A_type_without_shared_timers_still_writes_a_zero_count()
     {
-        var (_, _, timers) = HideoutCatalog.TypeOf("Metadata/Terrain/Missions/Hideouts/Objects/HideoutCraftingBench")!.Value;
-
-        Assert.Equal(0, timers);
+        Assert.Equal(0, HideoutCatalog.SharedTimers("Metadata/Terrain/Missions/Hideouts/Objects/HideoutCraftingBench"));
     }
 }

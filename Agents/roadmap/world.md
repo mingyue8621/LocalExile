@@ -142,7 +142,7 @@
   其他单向链接在各自的命名入口点补上之前，会回落到该区域的出生点。
 - **Known:** items, equipment, the skill bar, experience and passives are saved per character in `data/characters.db`
   ([saves](../docs/saves.md)) ([13](../docs/protocol/13-items.md) §7, [11](../docs/protocol/11-skills.md) §11,
-  [15](../docs/protocol/15-progression.md)), and every login starts at the last town's spawn point
+  [15](../docs/protocol/15-progression.md)), and every login starts at the last town's waypoint
   ([09](../docs/protocol/09-area-change.md) §4).
   This follows the real game on purpose: the area and position a character was in are not saved, because the real
   client never logs anyone into them.
@@ -199,7 +199,7 @@
      Presentation left: dynamic placement weights for barnacle/sea-mine traps, altars, shrines, and brine coral
      (server-only spawn weights), miniboss burrow states, rowboat animation, encounter chest open-clip loot waits,
      and live checks of Cressie's pool leap and the party cases.
-  3. Deferred niche crafting orbs: Resonator leftovers, Orb of Intention, Reflecting Mist, Memory orbs.
+  3. Deferred niche crafting orbs: Resonator leftovers, Orb of Intention, Orb of Unravelling.
   4. Global `NPCTalk` league-flag enforcement for the other 139 non-Deepwater NPCs (currently opt-in via
      `GameEvents.NpcUsesLeagueFlags` for NPCs 789–795).
 - **Done when:** an Allflame character plays the full league progression (Coast → The Sovereign → Charts & Voyages →

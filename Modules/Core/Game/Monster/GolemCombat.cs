@@ -239,7 +239,7 @@ public static partial class Game
         bool reachFromOwner = g.Definition.IsGolem;
         double Reach(SpawnedMonster mon, (int X, int Y) at) =>
             reachFromOwner ? Math.Min(Dist(at, here), Dist(at, owner)) : Dist(at, here);
-        var target = player.Area.Monsters.Where(p => MinionMayTarget(p.Value)
+        var target = player.Area.Monsters.Where(p => ValidMinionCombatTarget(player, p.Value)
                 && (g.Definition.Kind != "HolyArmament" || IsHolyArmamentTarget(player, g, p.Key, p.Value)))
             .Select(p => (p.Key, M: p.Value, At: p.Value.Walk.Position(now)))
             .Where(t => !whispers && IsPrey(player, g.Own, t.Key, t.M, now) || Reach(t.M, t.At) <= aggroRange
@@ -695,6 +695,7 @@ public static partial class Game
         if (m.Walk.Destination == from)
         {
             m.Walk.Restore(saved);
+            m.NextChaseRetryAt = at + MonsterAiCadence.RetrySeconds;
             return null;
         }
         m.ClientChase = null;
@@ -952,6 +953,7 @@ public static partial class Game
     {
         blocked = false;
         if (InGracePeriod(player) || !GolemCurrent(player, g) || !CurrentGameWork || target.Dead || target.Invulnerable || !target.Hostile
+            || target.WorldHidden || ArenaHazards.Untargetable(player, target)
             || player.Area.Monsters.GetValueOrDefault(id) != target
             || g.Monster.SummonerId is not null && !SpectreChildStillOwned(player, g)
             || g.Definition.Kind == "HolyArmament" && !IsHolyArmamentTarget(player, g, id, target)) return false;
