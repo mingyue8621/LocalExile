@@ -207,6 +207,9 @@
   character made and played in that league got the mod's content in a map, a Standard character did not.
   Loose `.cs` files in a mod's folder compile with Roslyn when it loads, so saving one reloads it; errors go to `/mod`, the log and chat.
   Live: a script saved into a running Gateway's `Mods/Binaries/` loaded, and a broken edit reported its line.
+  New areas: `mod.json` `"areas"` copies a game area under its own id, name and HASH16 into the level generator's
+  WorldAreas and client.db, and a mod's `files/` is read before `data/game-files.zip` (`DatAppend`, `ModAreaRows`); the
+  client gets the same row from the mod's LECE datpatch ([modding](../docs/dev/modding.md), "New areas").
   Settings: a mod's or module's `settings.json` declares what can be tuned (ten types, defaults, limits); the user's values
   are in `data/mods/` and `data/modules/`, checked, and a change reloads it ([modding](../docs/dev/modding.md), "Settings").
   A user's modules per league are added and removed in `data/league-modules.json`, over the leagues' own lists.
@@ -250,6 +253,10 @@
   这一独立层没有新的原生启动证据；改动客户端归档需要另行同意。
   代码：`PassiveSkillGraph.cs`、`AdditionalAscendancyGraph.cs`、`GameFileSystem.cs`、`scripts/re/passive-graphs`。
   文档：[天赋图谱数据指南](../docs/dev/passive-graph-data.md)。
+- `/god` (gm-commands) sets `Player.Immune`: no damage and no life or energy shield lost to enemies or the area, and
+  no execute (Oba's trove, drowning, a linked target's death, a monster's Culling Strike); the character's skill costs
+  (life costs, Bladefall) still apply. Robot-checked against a lethal `/hit` (2026-12-09).
+
 - Read-only passive graph tooling exports pinned 3.29.3c topology and a merged PSG as `data/` analysis artifacts.
   Parsing and merging have automated round-trip, malformed-input and ordinary-tree preservation coverage.
   The exporter refuses modified source graphs and never installs its output into the client archive.

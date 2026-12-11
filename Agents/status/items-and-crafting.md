@@ -685,7 +685,8 @@
 
 - Character-build imports validate native items, trees, tattoo targets and limits, preserving secondary ascendancy and module-owned progress. Runtime golem sessions are cleared.
   Docs: [modding](../docs/dev/modding.md).
-- On-kill explosions and Eater of Worlds attribute damage reduction.
+- On-kill explosions (Hinekora, Death's Fury's with its fiery corpse blast and sound) and Eater of Worlds attribute
+  damage reduction.
   Docs: [13](../docs/protocol/13-items.md), "Kill explosions and attribute damage reduction".
 - Conditional item operators and qualified source lifetimes (#504). Docs: [13](../docs/protocol/13-items.md).
   Doon Cuebiyari grants armour in the off hand. Wings of Entropy uses the axe's fire damage for main-hand attacks and chaos damage for off-hand attacks.
@@ -826,7 +827,9 @@
   Docs: [13](../docs/protocol/13-items.md), "Glassblower's Bauble".
 - **Catalysts and Tainted Catalyst** (not checked live): apply jewellery quality (+5/+2/+1 up to 20%, switching replaces
   type; Tainted rolls random type and 1–20% on corrupted jewellery), with Sinistral/Dextral prefix/suffix scaling.
-  Docs: [13](../docs/protocol/13-items.md).
+  Three catalysts of one type vendor for "A random Catalyst", drawn on accept from the other ordinary catalysts
+  (never Sinistral or Dextral; live 2026-12-09).
+  Docs: [13](../docs/protocol/13-items.md), [24](../docs/protocol/24-vendor-recipes.md).
 - **Fracturing Orb** (verified live). Fractured drops from monster mods and Expedition runic monsters (one random
   explicit; not checked live). Docs: [13](../docs/protocol/13-items.md), "Fracturing Orb",
   [the game rules](../docs/re/fracturing-mirror-mechanics.md).

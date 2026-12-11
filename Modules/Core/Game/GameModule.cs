@@ -54,6 +54,7 @@ public sealed class GameModule : IModule, IDisposable
         Rules.RetirePactConditions();
         Rules.ClearReaveCounters();
         Rules.RemoveMonsterMarkersOnUnload();
+        global::TrialmasterTether.CleanupOnUnload();
         Rules.RetireSpectreSpecialAuras();
         global::MonsterKitHooks.Clear();
         RuleTables.Empty();
@@ -124,6 +125,7 @@ public sealed class GameModule : IModule, IDisposable
         global::IzaroSkills.LoadIzaroSkillsData();
         Rules.LoadMonsterContagionsData();
         Rules.LoadMonsterMinionsData();
+        Rules.LoadInextricableFateData();
         Rules.LoadHostileGroundsData();
         global::MonsterSkills.LoadMonsterSkillsData();
         global::MonsterCombos.LoadMonsterCombosData();
@@ -236,8 +238,14 @@ public sealed class GameModule : IModule, IDisposable
         });
         GameEvents.MonsterKilled.Add(module.Manifest.Id, global::Game.DeathsOathKilled);
         GameEvents.Kill.Add(module.Manifest.Id, global::KingInMists.CommitKill);
+        GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.InArea("AzmeriLeagueBoss", global::KingInMists.TickRitualHex));
+        GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.InArea("AzmeriLeagueBoss", global::KingInMists.TickMazeRecovery));
+        GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => global::KingInMists.Leaving(player));
+        GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.InArea("AzmeriLeagueBoss", global::KingInMists.TickTreantEffigies));
+        GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.InArea("AzmeriLeagueBoss", global::KingInMists.TickShadowEffigies));
         GameEvents.ObjectUse.Add(module.Manifest.Id, global::KingInMists.UseAltar);
         module.Lifetime.Own(global::KingInMists.CleanupOnUnload());
+        GameEvents.ObjectUse.Add(module.Manifest.Id, global::KingInMists.UseMazeExit);
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => Rules.ClearPlayerMonsterAurasAsync(player));
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => global::Sirus.Leaving(player));
         GameEvents.PlayerStatSources.Add(module.Manifest.Id, global::Sirus.PlayerStats);
@@ -354,6 +362,7 @@ public sealed class GameModule : IModule, IDisposable
         module.Lifetime.Own(Rules.InstallJoining());
         string id = module.Manifest.Id;
         GameEvents.PlayerLeaving.Add(id, Rules.EndOutgoingPlayerLinksOnLeave);
+        GameEvents.AreaTick.Add(id, GameEvents.Always(Rules.TickInextricableFate));
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) =>
         {
             if (player.PlayerLife > 0 && Rules.IncomingHitTriggersPending(player))
@@ -465,6 +474,13 @@ public sealed class GameModule : IModule, IDisposable
         module.Lifetime.Own(global::EarlyActBossPolish.CleanupOnUnload());
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::EarlyActBossPolish.Leaving(player));
         module.Lifetime.Own(global::BrutusHookPolish.Register());
+        GameEvents.AreaTick.Add(id, global::Game.GuardianAreaTick(global::Game.HydraTurretArea, global::Game.TickHydraTurrets));
+        GameEvents.AreaTick.Add(id, global::Game.GuardianAreaTick(global::Game.MinotaurArea, global::Game.TickMinotaurArcTraps));
+        GameEvents.AreaTick.Add(id, global::Game.GuardianAreaTick(global::Game.MinotaurArea, global::Game.TickMinotaurRockfalls));
+        GameEvents.AreaTick.Add(id, global::Game.GuardianAreaTick(global::Game.PhoenixArea, global::Game.TickPhoenixSpawners));
+        module.Lifetime.Own(new global::Game.GuardianArenaCleanup());
+        GameEvents.PlayerLeaving.Add(id, (player, _) => global::Game.LeaveMinotaurArcTraps(player));
+        GameEvents.AreaTick.Add(id, global::Game.GuardianAreaTick(global::Game.ChimeraArea, global::Game.TickChimeraSmoke));
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::KitavaActTen.Area, global::KitavaActTen.Tick));
         module.Lifetime.Own(global::KitavaActTen.CleanupOnUnload());
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::KitavaActTen.Leaving(player));
@@ -498,6 +514,8 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.OutgoingDamage.Add(module.Manifest.Id, global::Slayer.OutgoingDamage);
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::Slayer.Leaving(player));
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::Game.VaalImmortalCallTick(player)));
+        GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::TrialmasterTether.Tick(player)));
+        GameEvents.PlayerLeaving.Add(id, (player, _) => global::TrialmasterTether.Leave(player));
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::Game.VaalArcticArmourTick(player)));
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::Game.TickWildSavagery(player)));
         GameEvents.TransientClosing.Add(id, global::Game.EndTimedSkillBuffs);

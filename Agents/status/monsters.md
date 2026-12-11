@@ -118,6 +118,11 @@
   (red) or friendly, that chases the player when near (its attack aimed at the player, 0x1ab, client pathing).
   Code: `MonsterObject`, `MonsterCatalog.cs`, Gateway.
   Docs: [10](../docs/protocol/10-chat-and-commands.md) §5.
+- A client mod's appended MonsterVarieties row (a re-skin) can be spawned: a server mod reads its row and HASH16 from
+  `ContentRowMap` and registers a copy of the stock variety whose `TimingFrom` borrows the stock timing (hits, emerge,
+  contacts, melee clocks, stances; not boss or quest roles). Verified live 2026-12-10 with LECE's checker-corpse
+  example. Code: `ContentRowMap.cs`, `MonsterCatalog.TimingId`, Gateway.
+  Docs: [modding](../docs/dev/modding.md).
 - Monster packs in areas: on entry the area fills with its MonsterPacks at the area level (The Coast: crab and Drowned
   packs, some magic, at least 2 with a rare; cannibal packs at the bonfires) and the unique boss at the camp's
   `mapboss` point with its boss pack (Fire Fury beside the campfire, verified live 2026-10-18);
@@ -326,6 +331,9 @@
   尚未用真实客户端核对。
 - League encounters: each area rolls every CoreLeagues mechanic at its WorldAreaLeagueChances chance as the client does,
   and modules place theirs after the packs. Anarchy: wild Rogue Exiles (5% in campaign and map areas), unique, with their
+- Map boss scaling covers multi-phase and barless bosses without double-dipping, plus T17 and Uber tier curves.
+  Hostile monsters apply Monster.ot ailment penalties, 75% PDR cap, 2000%/min ES recharge, and phys-to-ele scaling.
+  Minion attacks always hit, use ailment thresholds, keep +30% crit DoT multi, and carry across combat areas.
 - League encounters: each area rolls every CoreLeagues mechanic at its WorldAreaLeagueChances chance as the client does
   (the HardMode rows in Ruthless, flagged in 0x1d), and modules place theirs after the packs.
   Anarchy: wild Rogue Exiles (5% in campaign and map areas), unique, with their
@@ -555,9 +563,9 @@
   estimate no longer moves either King form: it changed only the server cell without a packet, so a strafe settle near
   a melee player was reverted and the model snapped back to the ramp start. Some backward dashes still settle with
   20-41-cell corrections when the client cuts its move clip; the measured table is in PR #425.
-  Not yet: blood/caustic ground objects, the Ritual imprisonment/maim movement rule, the phase-trigger confirmation,
-  ground hazards, monster energy shield, Shadow Surge/Mystic Miasma damage over time, corpse items, the Unlight
-  Altar/Bloodline and the remaining native animation captures.
+  The maze return portal requires interaction. Rituals apply movement penalties and create blood and swamp ground
+  hazards. Shadow Effigies pulse Shadow Surge and treant effigies emit Mystic Miasma.
+  The exact phase triggers, monster Energy Shield, and remaining native animations need more capture evidence.
   Code: `Modules/Core/Game/Monster/KingInMists.cs`, `ItemDrops.KingInMists`, `MapDevice`.
   Docs: [king-in-the-mists](../docs/game/king-in-the-mists.md).
 - Inherited Life corpse eligibility and sinking flags flow from object-types manifest v4 through `MonsterCatalog`

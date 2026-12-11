@@ -532,10 +532,11 @@ public static partial class Game
     /// skill's own stats.</summary>
     public static uint AilmentThresholdOf(SpawnedMonster monster)
     {
+        uint baseLife = monster.MaxLifeWithoutParty ?? monster.MaxLife;
         double scale = MonsterAilmentThresholdScaling;
         long threshold = scale > 0 && monster.Variety is { } variety
-            ? Math.Max(1L, (long)Math.Round(Monsters.AilmentThreshold(variety, monster.Level, monster.MaxLife) * scale))
-            : monster.MaxLife;
+            ? Math.Max(1L, (long)Math.Round(Monsters.AilmentThreshold(variety, monster.Level, baseLife) * scale))
+            : baseLife;
         return (uint)Math.Min(uint.MaxValue, threshold);
     }
 
@@ -644,9 +645,9 @@ public static partial class Game
                 * (now < m.ReceivedActionUntil ? m.ReceivedActionFactor : 1);
         if (m.Effects[Stat.ActionSpeedIsAtMost90Pct] > 0) factor = Math.Min(factor, 0.9);
         // A row-stated floor (CannotBeSlowedBelowValueBosses: "Action Speed cannot be modified to below 50% of base
-        // value") holds against chill and every other slow, not only Temporal Chains; freeze still stops it above.
+        // value") holds against freeze, chill, and every other slow (except petrification statues above).
         // Looked up only when slowed below base, so unslowed monsters pay nothing.
-        if (factor > 0 && factor < 1 && BossMods.ActionFloor(m.Variety) is double floor) factor = Math.Max(factor, floor);
+        if (factor < 1 && BossMods.ActionFloor(m.Variety) is double floor) factor = Math.Max(factor, floor);
         return Math.Max(m.Effects[Stat.ActionSpeedCannotBeReducedBelowBase] > 0 || m.ReceivedActionFloor ? 1 : 0, factor);
     }
 
@@ -759,6 +760,8 @@ public static partial class Game
             ApplyPlayerAilmentsLocked(player, now, ailments => ailments.Inflict(PlayerElementalAilments.Kind.Chill,
                 magnitude, retaliatoryChill / 1000.0, now, playerStats.GetValueOrDefault, player.IncomingHitRandom));
         }
+        if (poison.TargetConditions is not null)
+            poison = poison.ForTarget(m.Poisons.Stacks(now) == 0, m.Bleeds.IgnitedAt(now));
         int blindChilled = owned && m is { Hostile: true, EntranceGrace: false, Invulnerable: false }
             ? Math.Max(0, playerStats.GetValueOrDefault(Stat.BlindChilledEnemiesOnHitPct)) : 0;
         long Effect(uint key) => (long)playerStats.GetValueOrDefault(key) + (skill?.GetValueOrDefault(key) ?? 0);
@@ -1099,11 +1102,16 @@ public static partial class Game
                 m.Ailments.Shatter();
                 m.RuleAilments.Clear();
                 player.RecentEvents.Record(StatConditions.ShatteredEnemy, now);
+                ShowShatterLocked(player, m.Walk.Position(now), now);
             }
             else ShockOnKillLocked(player, m, playerStats, now);
             return froze;
         }
         ApplySkillDecayLocked(player, targetId, m, playerStats, skill, spell, now, decay);
+        if (playerAilmentOwned && m.Hostile && !m.Invulnerable
+            && Player(Stat.GraspingVinesOnHitWhileLifeFlaskActiveUpToX) is > 0 and var vineLimit
+            && player.FlaskEffects.AnyLife)
+            AddMonsterGraspingVineLocked(m, now, vineLimit);
         long chanceToTaunt = (long)Player(Stat.ChanceToTauntOnHitPct) + Skill(Stat.ChanceToTauntOnHitPct);
         if (projectileDamage)
             chanceToTaunt += (long)Player(Stat.TauntOnProjectileHitChancePct) + Skill(Stat.TauntOnProjectileHitChancePct);
@@ -1150,7 +1158,7 @@ public static partial class Game
             + (preCursed && name == Stat.WitheredOnHitFor2SecondsPctChance ? witherAgainstCursed : 0)
             + (!spell && name == Stat.WitheredOnHitFor2SecondsPctChance ? weaponWitherChance : 0));
         uint? witherSource = owned ? player.Id : null;
-        WitherOnHitLocked(m, WitherStat, now, AreaRng(player), witherSource);
+        WitherOnHitLocked(m, WitherStat, now, AreaRng(player), witherSource, applyResistances: playerAilmentOwned);
         if (playerHit) CorruptingFeverOnHitLocked(player, targetId, m, playerStats, now, random);
         int poisonStacksBefore = m.Poisons.Stacks(now);
         if (!spell && (ownHit ?? playerHit) && sourceEffect >= 0 && poisonStacksBefore > 0
@@ -1162,7 +1170,8 @@ public static partial class Game
         }
         double poisonUntilBefore = m.Poisons.Until;
         var effectivePoison = poison;
-        if (effectivePoison.Seconds > 0 && (effectivePoison.Max > 0 || effectivePoison.CriticalMax > 0))
+        if (effectivePoison.TargetConditions is null && !effectivePoison.TargetConditionsApplied
+            && effectivePoison.Seconds > 0 && (effectivePoison.Max > 0 || effectivePoison.CriticalMax > 0))
         {
             double poisonScale = 1;
             if (poisonStacksBefore == 0
@@ -1195,16 +1204,27 @@ public static partial class Game
                 if (baseMulti + critBonus > 0) critScale *= Math.Max(0, (baseMulti + critBonus + bleedMulti) / (double)(baseMulti + critBonus));
             }
             if (nonCritScale != 1 || critScale != 1)
-                effectivePoison = effectivePoison with
-                {
-                    Min = effectivePoison.Min * nonCritScale,
-                    Max = effectivePoison.Max * nonCritScale,
-                    CriticalMin = effectivePoison.CriticalMin * critScale,
-                    CriticalMax = effectivePoison.CriticalMax * critScale,
-                };
+                effectivePoison = effectivePoison.ScaleDamage(nonCritScale, critScale);
+        }
+        int firePoison = ActorScale.Saturate((long)Player(Stat.FireSkillsChanceToPoisonOnHitPct) + Skill(Stat.FireSkillsChanceToPoisonOnHitPct));
+        int coldPoison = ActorScale.Saturate((long)Player(Stat.ColdSkillsChanceToPoisonOnHitPct) + Skill(Stat.ColdSkillsChanceToPoisonOnHitPct));
+        int lightningPoison = ActorScale.Saturate((long)Player(Stat.LightningSkillsChanceToPoisonOnHitPct) + Skill(Stat.LightningSkillsChanceToPoisonOnHitPct));
+        int elementalSkillPoison = 0;
+        if (firePoison != 0 || coldPoison != 0 || lightningPoison != 0)
+        {
+            int effect = sourceEffect >= 0 ? sourceEffect : sourceSkill != 0 ? SupportedSkill(player, sourceSkill).Effect : -1;
+            if (effect >= 0)
+            {
+                var catalog = SkillsFor(player);
+                long sum = (firePoison != 0 && catalog.HasType(effect, "Fire") ? (long)firePoison : 0)
+                    + (coldPoison != 0 && catalog.HasType(effect, "Cold") ? (long)coldPoison : 0)
+                    + (lightningPoison != 0 && catalog.HasType(effect, "Lightning") ? (long)lightningPoison : 0);
+                elementalSkillPoison = ActorScale.Saturate(sum);
+            }
         }
         if (TryPoisonOnHitLocked(player, m, mitigated, spell, critical, playerStats, skill, effectivePoison, now, random,
-                poisonSkill, out double poisonDps, out double poisonSeconds, playerAilmentOwned, cursedBeforeHit: preCursed))
+                poisonSkill, out double poisonDps, out double poisonSeconds, playerAilmentOwned, cursedBeforeHit: preCursed,
+                elementalSkillChance: elementalSkillPoison, ownHit: owned))
         {
             if (player.Reservations.Secondary && playerAilmentOwned && sourceEffect >= 0
                 && SkillsFor(player).EffectId(sourceEffect) == "HeraldOfThunder")
@@ -1384,7 +1404,10 @@ public static partial class Game
             && m.Effects[Stat.ActionSpeedMinusPct] == 0 && m.Effects[Stat.ActionSpeedIsAtMost90Pct] == 0
             && a.WalkFactor == 1 && a.SentActionSpeed == 0 && !m.MaimedMovementShown && !lowLifeMove && !temporaryMove) return;
         if (!elementalIdle) PresentMonsterElementalAilmentsLocked(player, id, a, now);
-        double action = MonsterActionFactor(m, now, freeze: false);
+        // Only fall back to freeze: false when freeze actually stops the monster (factor == 0), so a frozen boss
+        // clamped by BossMods.ActionFloor (e.g. 0.5) still syncs -50% VirtualActionSpeedPlusPct to the client.
+        double actionWithFreeze = MonsterActionFactor(m, now, freeze: true);
+        double action = actionWithFreeze > 0 ? actionWithFreeze : MonsterActionFactor(m, now, freeze: false);
         int speed = (int)Math.Round(100 * (action - 1));
         if (speed != a.SentActionSpeed && Stat.VirtualActionSpeedPlusPct is var key)
         {

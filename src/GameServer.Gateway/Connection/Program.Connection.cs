@@ -260,7 +260,8 @@ public partial class Program
                 HotReload.Register(player);
                 InGame[player] = 0;
                 player.ArriveAtWaypoint = WaypointArrivals.TryRemove(ticket, out _) || HideoutCatalog.ByArea(layout.Hash) is not null;
-                player.ArriveAt = SpotArrivals.TryRemove(ticket, out var spot) ? spot : null;
+                player.ArriveAt = SpotArrivals.TryRemove(ticket, out var spot) ? spot
+                    : TakeArrivalKind(ticket) is byte arrivalKind ? GameEvents.ResolveArrivalSpot(player, arrivalKind) : null;
                 string pinnedName = CharacterName(player);
                 Saves.PinSession(pinnedName, player.Character.Account, player.Character.League);
                 pinnedSession = (pinnedName, player.Character.Account, player.Character.League);
@@ -534,8 +535,12 @@ public partial class Program
             }
         }
         else if (entered is not null) Instances.Leave(entered);   // ended before its Player existed
-        // The area it was in goes with the leave: a character still in the campaign logs back in there (Auth's area_id).
-        if (ticket != 0) await InstanceControl.CallAsync(new ControlRequest { Op = "leave", Ticket = ticket, AreaId = left?.Layout.Id });
+        if (ticket != 0)
+        {
+            ArrivalKinds.TryRemove(ticket, out _);
+            // The area it was in goes with the leave: a character still in the campaign logs back in there (Auth's area_id).
+            await InstanceControl.CallAsync(new ControlRequest { Op = "leave", Ticket = ticket, AreaId = left?.Layout.Id });
+        }
         string? dump = left is not null && PacketHistory.DumpFolder is { } folder
             ? left.Connection.Session.Packets.Dump(folder, remote, $"{remote} {CharacterName(left)} in {left.Layout.Id} seed {left.Seed}: {reason ?? "?"}")
             : null;

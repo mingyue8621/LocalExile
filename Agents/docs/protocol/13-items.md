@@ -744,8 +744,8 @@ All senders sit together at `0x142165c70`… and queue through `0x1421752b0`.
 |---|---|---|---|---|
 | 0x28 | 13 | `0x1435ca008` / `0x141fa7730` | click on an item: pick it up. u32 inventory id **with HNC side-channel bits 21-29** (mask `0xc01fffff`, reader `0x141fa78d0`), u32 item id, u8 (3), u8, u8 | 0xbf remove from the inventory, 0xbf add to the cursor (row 12) at (0, 0) |
 | 0x2a | 18 | `0x1435ca128` / `0x141f967a0` | put the held item down: u32 inventory id, u32 x, u32 y (0, 0 for equipment), u8 Shift (1: one of a held stack, §4a), u8 (3), u8, u8. Sent for a click while holding on a cell; a click on an item sends 0x4a | 0xbf target (remove the displaced item, add the held one), 0xbf cursor (remove the held one, add the displaced one) |
-| 0x30 | 16 | `0x1435cb270` / `0x141f96f40` | put the held gem into a socket: u32 inventory id, u32 item id, u32 socket index, u8, u8 | 0xbf cursor, 0xbf replacing the item |
-| 0x2f | 17 | — | take a socketed gem onto the empty cursor: u32 inventory id, u32 item id, u32 socket index, 3 bytes | 0xbf replacing the item, 0xbf cursor |
+| 0x30 | 16 | `0x1435cb270` / `0x141f96f40` | put the held gem into a socket: u32 inventory id, u32 item id, u32 socket index, u8, u8 (the inventory can be a stash tab's while the stash is open) | 0xbf cursor, 0xbf replacing the item |
+| 0x2f | 17 | — | take a socketed gem onto the empty cursor: u32 inventory id, u32 item id, u32 socket index, 3 bytes (a stash tab's inventory too) | 0xbf replacing the item, 0xbf cursor (for a stash tab the cursor first, as retail) |
 | 0x31 | 14 | not traced | the **"+"** on a socketed gem ([19](19-gems.md) §4): u32 inventory id, u32 item id, u32 socket index | 0xbf replacing the item with the experience at the next level's threshold (the client derives the level), the 0x20 Actor update |
 | 0xd7 | 15 | not traced | a right-click on a socketed gem toggles its **level lock** ([19](19-gems.md) §4): u32 inventory id, u32 item id, u32 socket index, u8 locked | 0xbf replacing the item with SkillGem +0x10 bit 2 set or cleared |
 | 0x29 | 2 | `0x1431768d8` (id only), sender `0x140117ee0` | drop the held item into the world | 0xbf cursor, then a WorldItem (§5) |
@@ -2026,8 +2026,12 @@ Measured with the official 3.29.3b client (2026-11-05), the radius is a fixed 25
 and 24.35 cells) and increased area of effect does not extend it; an earlier version used 20 cells scaled by area.
 The explosion consumes the corpse (0x2bd at once; on the official client the corpse went 0-6 ms after the death) and
 plays the native `HolyExplosion` art (MiscAnimated 2877, `Metadata/Effects/Spells/holy_explode/holy_explode.ao`) for two
-seconds. Not modelled: the chance-based and conditional (ignited, shocked, bleeding) variants and secondary damage's
-scaling by global physical or area damage.
+seconds. Hinekora, Death's Fury's explosion deals 250% of the monster's maximum life as fire damage and plays
+`DetonateDead2Blast` (MiscAnimated 1759, `Metadata/Effects/Spells/detonate_dead_v2/blast.ao`) instead, with the ring of
+`DetonateDead2BlastScalable` (1761, `blast_scalable.ao`) at the explosion's radius; a recording of the official game
+(2026-11-23) shows both. Its radius is larger than the others' (poewiki gives no number): 35 cells, chosen by eye. Not
+modelled: the chance-based and conditional (ignited, shocked, bleeding) variants and secondary damage's scaling by
+global physical or area damage.
 The Eater of Worlds body-armour implicits "1% less Damage Taken per X Strength/Dexterity/Intelligence" reduce hits,
 ignite and other damage over time taken as a final multiplier (`IncomingResourceDefences.cs`, `IncomingDamage.cs`).
 

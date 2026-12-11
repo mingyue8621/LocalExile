@@ -770,6 +770,7 @@
   Full minion redirection and Devotion-dependent shield scaling remain separate mechanics.
   Ward conversions, ring-slot and jewel-radius operators remain separate work.
   Code: `CharacterStats.cs`, `DamageModel.cs`, `ItemCatalog.cs`, `ItemDefences.cs`, Gateway.
+- Vaal Earthquake spends souls for a slam and delayed aftershock, then deals footstep hits while moving.
 - Mods can observe monster hits and typed damage over time on players. [Combat hooks](../docs/dev/modding.md#hooks)
 - Equipment-granted Fire, Cold, Lightning and Elemental Aegis shields absorb matching elemental hits and recharge
   after ten seconds; Balefire's Scorching Ray, Ruthless Arborix's Dash, Eber's Unification's Void Gaze,
@@ -2936,6 +2937,10 @@
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `fx_quantities`) preserve retail C# defaults under
   `formula = 'code'` and allow league-scoped runtime overrides with `float32`, IEEE-754 double division, and bounded
   parser depth (28 live-wired formulas verified against C# parity and Gateway tests).
+- Combat parity (offline verified): stun thresholds, ES 50% avoid, block recovery, and boss freeze action floor.
+  Dex evasion ceiling, RT/PT crit bans, dual-wield crit/reach, post-hit Melee Splash, and 33 ms cooldowns apply.
+  Weapon swaps guard 250 ms cooldown, keep Vaal souls/min charges, and clear curses; MoM bleed and EB align.
+  Hexproof hexes use zero effect with shared curse slots; SkillDotMore, exposure, blockable reflect, and totems run.
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `CoreQuantities`, `fx_quantities`) preserve retail C#
   defaults under `formula = 'code'` and allow league-scoped runtime and `ModFxData` JSON overrides with `float32`,
   `cbrt`, IEEE-754 double division, and bounded parser depth (435 live-wired formulas across Core, Player, Combat,
@@ -2973,6 +2978,7 @@
   destruction from Pyre / Cremator) removes corpses on lethal hits before death skills or corpse consumers run.
   The destroyed corpse shows a gore burst (Deathrattle's corpse explosion art) for two seconds. A shattered kill
   also sends zero life to viewers when the corpse leaves the monster table before the end of the frame.
+- A shattered enemy shows the client's ice burst with its shatter sound, with any or no Herald of Ice skin.
 - Hex Master and Defiled Forces govern curse duration and ailment refresh.
   A completed manual curse can remove the player's active alternative elemental ailments as well.
   Firestorm schedules timed hits.
@@ -3359,6 +3365,7 @@
 - Lightning Strike resolves its melee hit and secondary projectiles.
 - Infernal Blow charges detonate on expiry or the sixth charge, and marked corpses explode in a separate radius;
   Immolation charges the attacker.
+- Poison contact uses the captured damage for the target's active ailments and vines, and reads recent poison at impact.
 - Pestilent Strike spreads a marked corpse's remaining poison damage as a separate chaos debuff.
 - Lightning Strike of Arcing resolves the melee strike and the bolt's escalating chain damage.
   Docs: [11](../docs/protocol/11-skills.md).
@@ -3577,6 +3584,7 @@
   Docs: [11](../docs/protocol/11-skills.md) Â§10h.
   Vaal minion casts linked to a totem, trap or mine support are refused before spending souls or starting an action.
 - Ascended Absolution plays Emerge and hits nearby enemies at the slam event once per ascension.
+- Ascended Dominance Sunder advances a widening wave and emits weaker shockwaves from enemies hit by that wave.
 - Removable player buffs can be right-click cancelled via C→S `0x4b` (Grace Period, Shrines, guards, auras, Arcane
   Surge, phasing; non-removable debuffs rejected; not checked live). Docs: [11](../docs/protocol/11-skills.md) §12.
 - Native knockback hit presentation (`0x1af` bit 11 + `u3c`/`u3e`), totem directional `HitAngle`/`HitCode`, `0x1b0`
@@ -3713,6 +3721,7 @@
 - Player-cast Storm Burst emits independently timed orbs that jump with the aim while held. Repulsion jumps away.
   Releasing the channel detonates the active orbs with their remaining-jump multiplier.
 - Wither pulses follow the channel aim. Players and spell totems apply Hinder and separately expiring Withered stacks.
+  An applicable resistance penalty follows its Withered application, with only the strongest active penalty in effect.
 - Channel-dependent item modifiers follow the player's active channel through release, interruption and skill removal.
 - Self-targeted spells, including Convocation and corpse offerings. Docs: [11](../docs/protocol/11-skills.md) §9a.
 - Winter Orb and its spell totems build independent stages and fire mortars at nearby enemies. A totem's stages decay

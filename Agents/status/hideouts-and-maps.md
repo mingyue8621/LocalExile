@@ -216,6 +216,8 @@
   box affixes, Essence corruption/skills/balance and other dedicated engines remain incomplete and log diagnostics (#505).
 - Ultimatum: four paid objectives, choice time stop, independent party votes/rewards, ten player debuffs and four Lightning Rune tiers; [limits](../docs/game/league-encounters.md#ultimatum).
 - Ultimatum: trials, hazards and Inscription; [calibration](../docs/game/league-encounters.md#ultimatum).
+- Map monster elemental ailment avoidance modifiers and T17/Uber area life and damage curves apply offline.
+- Ultimatum: trials, hazards, Inscription and Tower of Ordeals. [Details](../docs/game/league-encounters.md#ultimatum).
 - Map Device scarabs skip the top (map) slot, and go back to the inventory beside a set that opens its area without a
   map (boss fragment sets, invitations); not yet checked in game.
 - The device refuses a map below the node's tier (T16 with a Voidstone), no bonus objective below it; Astrolabes and
@@ -315,6 +317,7 @@
   The Coward's Trial's floor 1 ran its 8 waves with the Necromancer last, cleared and opened its way on.
   Venarius took no damage before or during his descent and died after it.
   Repeat runs sent 0x1a4 ("completed again") for Machinarium and Cortex; Oba's Cursed Trove was checked live earlier.
+- Shaper Guardians run their arena hazards and adds ([game/maps.md](../docs/game/maps.md#shaper-guardians)).
 - Valdo's Puzzle Box (Atlas module, `ValdoMaps`): right-click opens a foil, rare Valdo Map (tier 17, level 84) from
   world.db `valdo_box_outcomes` (poewiki's trade-observed outcomes, weighted by the reward's `unique_weights`), with
   4–7 MapSupporter modifiers and a 25% Void modifier (G). The device opens its layout without the Atlas tree; 90% of

@@ -28,6 +28,7 @@
 - Icicle Mine variants release their radial or aimed volleys and scale with the detonation chain. Pyroclast
   variants apply armed mine Fire Exposure, then release a nova and mortars. Stormblast Mine applies its enemy
   damage-taken aura while armed. The Icicle critical aura is open.
+- Effective gem levels cap at 40, costs match 3.29.3c client order, and Blink/canonical cooldowns share 33 ms ticks.
 - Socketed gem kills (the player's own, and minion and brand kills) emit incremental `0x00c3` XP when exact client
   math matches, falling back to `0x00bf` otherwise.
 - Icicle Mine variants release their radial or aimed volleys, scale with the detonation chain, and apply their
@@ -327,6 +328,8 @@
   (percent/100)^0.9 * k + 0.5)`, `k` 0.7 for a skill and 0.5 for a support, none below 14;
   fitted against 570 poedb tooltip cells with no mismatch: Haste 20 is 155 Dex, Clarity 20 119 Int, Fireball 20 155).
   Any gem fits any gem socket; a matching red, green or blue socket adds 10% quality (client tutorial and reminder text).
+  Gems also go into and out of items in a stash tab while the stash is open (0x30, 0x2f; retail does it in a normal tab;
+  trade and folder tabs are refused, not checked against retail), with no requirement check and no change to skills.
   Socketing a gem the character is too low or too weak for is refused (0x30, `GemRequirementsUnmet`), and a gem its
   requirements above the character's makes its item inactive (the item's requirements are the highest of its own and its
   gems', `EquipmentStatSources`; lost in PR #175, restored 2026-10-29), as a worn item the character is too low for is: the
