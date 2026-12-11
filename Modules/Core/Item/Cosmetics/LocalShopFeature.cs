@@ -14,6 +14,9 @@ namespace GameServer.Modules.CosmeticsAndPets;
 public static class LocalShopFeature
 {
     const string LocalGrantsKey = "cosmetics.local-grants.v1";
+    /// <summary>The account's shop points (商城币), one plain unsigned value per account in its stash module data. The
+    /// launcher's 充值 page writes it; a missing or unreadable value is <see cref="DefaultOfflinePoints"/>.</summary>
+    const string ShopPointsKey = "cosmetics.shop-points.v1";
     const uint FirstLocalGrantId = 0x100000;
     const uint DefaultOfflinePoints = 10000;
     const int MaxLocalGrants = 500;
@@ -77,6 +80,12 @@ public static class LocalShopFeature
             }
             if (r.TextOrNull("Name") is { Length: > 0 } name)
                 catalog.PackageToHash.TryAdd(name, hash);
+            // The client's shop page identifies a package by the store id kept in MtxTypes."__col18"
+            // (e.g. "BronzeMarionetteWeaponSkin", "TortureMace"), not by the metadata path — that is the exact
+            // string 0x012c carries. Without it every weapon skin / armour skin buy answers
+            // "Unknown local microtransaction package".
+            if (r.TextOrNull("__col18") is { Length: > 0 } storeId)
+                catalog.PackageToHash.TryAdd(storeId, hash);
         }
 
         if (ClientTables.TableOrNull("MysteryBoxes") is { } mysteryRows)
@@ -132,6 +141,24 @@ public static class LocalShopFeature
             .Select(g => new InstanceMicrotransactions.Record(g.MtxTypeHash, g.Id))];
     }
 
+    /// <summary>This account's shop points as the launcher's 充值 page set them, or the offline default when the account
+    /// has no value yet (and while saves are closed, which the shop cannot be used with anyway).</summary>
+    public static uint PointsOf(Player player)
+    {
+        if (!Saves.IsOpen) return DefaultOfflinePoints;
+        try
+        {
+            string? text = AccountStorage(player).ModuleData(ShopPointsKey);
+            return uint.TryParse(text?.Trim(), out uint points) ? Math.Min(points, MaxPoints) : DefaultOfflinePoints;
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            return DefaultOfflinePoints;
+        }
+    }
+
+    const uint MaxPoints = 100_000_000;
+
     /// <summary>C→S 0x012c: local offline shop purchase. Grants a resolved package from <c>client.db</c> locally.</summary>
     public static async Task HandleBuy(Player player, InstanceShop.BuyRequest req)
     {
@@ -160,8 +187,9 @@ public static class LocalShopFeature
             $"0x0204 local shop granted record {granted.Id} (0x{granted.MtxTypeHash:x8})");
         await Send(player, InstanceShop.EncodeBuyResult(0, ""),
             $"0x012d local shop buy succeeded (\"{req.PackageId}\")");
-        await Send(player, InstanceShop.EncodePoints(DefaultOfflinePoints),
-            $"0x0131 local offline shop points ({DefaultOfflinePoints})");
+        uint points = PointsOf(player);
+        await Send(player, InstanceShop.EncodePoints(points),
+            $"0x0131 local offline shop points ({points})");
     }
 
     /// <summary>C→S 0x012e: local offline shop/inventory reload.</summary>
@@ -169,8 +197,9 @@ public static class LocalShopFeature
     {
         if (player.Closed || player.LeavingArea) return;
         var owned = CosmeticsFeature.WithEquippedFlags(player, CombinedOwned(player));
-        await Send(player, InstanceShop.EncodePoints(DefaultOfflinePoints),
-            $"0x0131 local offline shop points ({DefaultOfflinePoints})");
+        uint points = PointsOf(player);
+        await Send(player, InstanceShop.EncodePoints(points),
+            $"0x0131 local offline shop points ({points})");
         await Send(player, InstanceShop.EncodePaymentPackagesResult(0, "{\"packages\":[]}"),
             "0x0132 local offline shop payment packages (empty)");
         await Send(player, InstanceMicrotransactions.Added(owned, InstanceMicrotransactions.Records),
