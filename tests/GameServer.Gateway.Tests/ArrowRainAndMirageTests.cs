@@ -909,7 +909,10 @@ public class ArrowRainAndMirageTests
         Factor(10, 1.27);
         m.Curses.Clear();
         m.Mods = new([], [], new MonsterModEffects(new Dictionary<uint, int> { [Stat.Hexproof] = 1 }));
-        Assert.False(Game.ApplyCurseLocked(c, m, gem.Id, 10, aura: false));
+        // Hexproof still admits the hex with 0 effect since upstream's 2026-12-11 fix, so the monster counts as hexed
+        // for the conditional stats (Hexblast, Bane, Culling Strike) while its curse effect stays 0.
+        Assert.True(Game.ApplyCurseLocked(c, m, gem.Id, 10, aura: false));
+        Assert.Equal(0, m.Effects[Stat.PhysicalDamageTakenPlusPct]);
         Factor(10, 1.2);
         m.Mods = MonsterModSet.None;
         m.TakenFromPlayer = default;
