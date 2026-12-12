@@ -15,6 +15,10 @@ public sealed class CosmeticsModule : IModule
     public void Load(IModuleContext module)
     {
         LocalShopFeature.LoadData();
+        // What an account owns is what it bought here: the shop's grants answer every ownership question (the N panel,
+        // the Cosmetics tab, hideout decorations, the store's ALREADY OWNED marks). Without this subscriber the base
+        // catalogue would still be handed to every account, which left the shop with nothing to sell.
+        GameEvents.OwnedCosmetics.Add(module.Manifest.Id, (player, _) => LocalShopFeature.LocalRecordsOf(player));
         GameEvents.PlayerEntered.Add(module.Manifest.Id, player =>
         {
             return CosmeticsFeature.SpawnPets(player);
