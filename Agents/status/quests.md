@@ -75,6 +75,8 @@
   Code: `MercyMission.cs`, `Act1.cs`, `QuestItems.cs`, `QuestRewardCatalog.cs`.
   Docs: [12](../docs/protocol/12-quests.md) §7.
 - The Dweller's death brings the boat in his arena; it leads to The Submerged Passage's end, by the way to The Ledge.
+- Surviving Cruel Labyrinth essences return in the next [trial](../docs/game/labyrinth-trials.md).
+
 ## Partly working
 
 ## 部分实现
