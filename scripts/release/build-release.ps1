@@ -191,7 +191,17 @@ do {
 # takes. A machine without these folders (CI, a clean checkout) simply skips it.
 $notes = Join-Path $repo '更新说明.md'
 if (Test-Path $notes) {
-    foreach ($notesTarget in 'E:\POE1.1\更新说明.md', 'E:\POEClient\更新说明.md') {
+    # The server's own folder, then wherever the server thinks the client is: data\client-folder.txt is what the launcher
+    # keeps up to date when the client moves, so a client folder that is renamed or moved does not need this script edited
+    # (it used to name E:\POEClient, which stopped existing on 2026-12-12 and silently skipped the copy).
+    $targets = New-Object System.Collections.Generic.List[string]
+    $targets.Add('E:\POE1.1\更新说明.md')
+    $clientFolderFile = 'E:\POE1.1\data\client-folder.txt'
+    if (Test-Path -LiteralPath $clientFolderFile) {
+        $clientFolder = ([string](Get-Content -LiteralPath $clientFolderFile -Raw -Encoding UTF8)).Trim()
+        if ($clientFolder.Length -gt 0) { $targets.Add((Join-Path $clientFolder '更新说明.md')) }
+    }
+    foreach ($notesTarget in $targets) {
         if (-not (Test-Path (Split-Path $notesTarget -Parent))) { continue }
         Copy-Item $notes $notesTarget -Force
         $notesHash = (Get-FileHash $notesTarget -Algorithm MD5).Hash.Substring(0, 8).ToLowerInvariant()
