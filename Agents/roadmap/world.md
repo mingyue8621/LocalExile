@@ -99,7 +99,9 @@
     sulphite debit, native walking/combat and the full chart inside the mine are implemented.
     Fresh server-generated Mines checkpoint windows replace the entrance layout after the first trip, with durable
     scene/route history and five-second final waves gating checkpoint saves.
-    Remaining: original biome populations, node-specific rewards, darkness stacks/resistance, Fractured Walls,
+    Intermediate corridor cells can now roll native dark rooms. Dynamite removes their Fractured Wall and
+    its collision for the instance. The client also receives the transition and final damage state.
+    Remaining: original biome populations, node-specific rewards, darkness resistance tuning, walled chests,
     restoring laid trails on reentry, shared sulphite migration and equipment cable visual tiers.
     Full `DelvePlugin` terrain generation (all 10 biomes, cross-biome seams, chamber/boss sub-areas, obstructions,
     DarkChest corridors, drill shafts, outer end-caps, and `FirstMineTerrain`) and 10-biome rail extraction are ported
