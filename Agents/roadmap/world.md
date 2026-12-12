@@ -79,6 +79,9 @@
 - **完成标准：** 任意种子都能拿到其布局，不需要抓取。
 - **Known:** the port reproduces the client's generator for every recorded trace and logged load
   ([re/011](../docs/re/011-level-generation.md), [status/world.md](../status/world.md)).
+- **Known:** [status/world.md](../status/world.md) tracks the seed-1 traces and logged loads the generator matches.
+  The [extra room pool](../docs/re/011-level-generation.md#3b-extra-terrain-features-extraterrainfeaturescs)
+  tracks Vaal entrances across floors, including rooms injected into mission tiles.
   `/tour <file>` with `live.ps1 -Walkmaps` records new (area, seed) loads; `levelgen tourlist` writes the lists.
 - **Start:** the supported areas get random seeds, and a 5-seed tour of them found 4 loads the port gets wrong
   (1_2_15 at `0x14211bc2d`, 1_2_14_2 at `0x1420386d8`, [re/011](../docs/re/011-level-generation.md) §8 Random seeds)
