@@ -19,6 +19,9 @@ public sealed class CosmeticsModule : IModule
         // the Cosmetics tab, hideout decorations, the store's ALREADY OWNED marks). Without this subscriber the base
         // catalogue would still be handed to every account, which left the shop with nothing to sell.
         GameEvents.OwnedCosmetics.Add(module.Manifest.Id, (player, _) => LocalShopFeature.LocalRecordsOf(player));
+        // And a bought cosmetic stays owned even when a drop-unlock source (cosmeticdrops) answers every ownership
+        // question itself and only hands out what dropped: it paid shop points, so it is not the drops' to refuse.
+        GameEvents.ShopGrants.Add(module.Manifest.Id, LocalShopFeature.LocalRecordsOf);
         GameEvents.PlayerEntered.Add(module.Manifest.Id, player =>
         {
             return CosmeticsFeature.SpawnPets(player);

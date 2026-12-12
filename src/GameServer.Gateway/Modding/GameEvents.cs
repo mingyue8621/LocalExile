@@ -1012,14 +1012,20 @@ public static class GameEvents
     /// gets the rows so far and returns the ones the player owns. No subscriber: all of them.</summary>
     public static readonly GameEvent<Func<Player, IReadOnlyList<byte>, IReadOnlyList<byte>>> OwnedHideouts = new();
 
+    /// <summary>What the shop sold this account. Unlike <see cref="OwnedCosmetics"/>, these records cannot be taken away:
+    /// the account paid shop points for them, so a source that hands out cosmetics by drops (and refuses everything else)
+    /// must not swallow them — otherwise a bought cosmetic is listed by the store and cannot be worn.</summary>
+    public static readonly GameEvent<Func<Player, IReadOnlyList<InstanceMicrotransactions.Record>>> ShopGrants = new();
+
     /// <summary>The first record id a mod's cosmetic copies use (the shop's local grants start at 0x100000).</summary>
     public const uint ModCosmeticIds = 0x40000000;
 
-    /// <summary>The cosmetics this player owns out of <paramref name="all"/> (<see cref="OwnedCosmetics"/>).</summary>
+    /// <summary>The cosmetics this player owns out of <paramref name="all"/> (<see cref="OwnedCosmetics"/>, then
+    /// <see cref="ShopGrants"/> on top of the result).</summary>
     public static IReadOnlyList<InstanceMicrotransactions.Record> CosmeticsOwnedBy(Player player, IReadOnlyList<InstanceMicrotransactions.Record> all)
     {
         var subscribers = OwnedCosmetics.Snapshot;
-        if (subscribers.IsEmpty) return all;
+        if (subscribers.IsEmpty) return WithShopGrants(player, all);
         var league = Program.LeagueFor(player);
         var owned = all;
         for (int i = 0; i < subscribers.Length; i++)
@@ -1030,7 +1036,33 @@ public static class GameEvents
             try { owned = subscriber.Run(player, before); }
             catch (Exception ex) { owned = before; GameEventOwners.Failed(subscriber.Owner, nameof(OwnedCosmetics), ex); }
         }
-        return owned;
+        return WithShopGrants(player, owned);
+    }
+
+    /// <summary>Adds back what the shop sold, whatever <see cref="OwnedCosmetics"/> left of it: a record the account bought
+    /// is owned even when every drop source says otherwise. A record already in the list (same id) is left as it is.</summary>
+    static IReadOnlyList<InstanceMicrotransactions.Record> WithShopGrants(Player player, IReadOnlyList<InstanceMicrotransactions.Record> owned)
+    {
+        var subscribers = ShopGrants.Snapshot;
+        if (subscribers.IsEmpty) return owned;
+        var league = Program.LeagueFor(player);
+        List<InstanceMicrotransactions.Record>? bought = null;
+        for (int i = 0; i < subscribers.Length; i++)
+        {
+            var subscriber = subscribers[i];
+            if (!subscriber.AppliesTo(league)) continue;
+            try
+            {
+                foreach (var record in subscriber.Run(player)) (bought ??= []).Add(record);
+            }
+            catch (Exception ex) { GameEventOwners.Failed(subscriber.Owner, nameof(ShopGrants), ex); }
+        }
+        if (bought is null || bought.Count == 0) return owned;
+        var have = owned.Select(r => r.Id).ToHashSet();
+        List<InstanceMicrotransactions.Record>? merged = null;
+        foreach (var record in bought)
+            if (have.Add(record.Id)) (merged ??= [.. owned]).Add(record);
+        return merged ?? owned;
     }
 
     /// <summary>The hideout rows this player owns out of <paramref name="all"/> (<see cref="OwnedHideouts"/>).</summary>

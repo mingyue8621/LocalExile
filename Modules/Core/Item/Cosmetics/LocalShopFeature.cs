@@ -72,6 +72,15 @@ public static class LocalShopFeature
         /// what a price list with nothing in it does.</summary>
         public uint DefaultPrice { get; set; }
 
+        /// <summary>What 0x012d says when a purchase succeeds: <c>package</c> echoes the store id (the page closes the
+        /// purchase dialog by matching it), <c>empty</c> sends nothing, anything else is sent verbatim. Read on every
+        /// purchase, so it can be changed in the price list without restarting the gateway.</summary>
+        public string BuyResultMessage { get; set; } = "package";
+
+        /// <summary>The 0x012d result code: 0 is success, anything else makes the store page print the message as a
+        /// failure. Read on every purchase.</summary>
+        public ushort BuyResultCode { get; set; }
+
         public Dictionary<string, ShopListing> Items { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>This package's line, or null when the price list does not name it.</summary>
@@ -295,15 +304,10 @@ public static class LocalShopFeature
             $" (extra \"{req.Extra}\", quantityOrPrice {price}, flags {req.Flags}):" +
             $" {granted.Count} record(s) granted for {price} shop points, {remaining} left");
 
-        // The purchase result goes first: the store keeps its "购买中…" spinner until 0x012d arrives, and a fault while
-        // handling an earlier 0x0204 record takes the rest of the batch down with it (the spinner then never clears).
-        await Send(player, InstanceShop.EncodeBuyResult(0, ""),
-            $"0x012d shop buy succeeded (\"{req.PackageId}\")");
-        await Send(player, InstanceShop.EncodePoints(remaining),
-            $"0x0131 local offline shop points ({remaining})");
-
-        // Then the records, into the store list (the store page's ALREADY OWNED marks come from 0x1f4 flags 1) and into
-        // the cosmetics panel's own list (flags 0).
+        // The order is the reverse-engineered one for 0x012c: the records first (one 0x0204 each, which is what the tile
+        // and the panel mark the cosmetic from), then the purchase result, then the balance. Sending a record twice (once
+        // for each list) or re-pushing the whole 0x01f4 lists afterwards leaves the store page stuck on "购买中…", so this
+        // path stays minimal: exactly what the official server sends, nothing more.
         foreach (var record in granted)
         {
             await Send(player, InstanceMicrotransactions.RecordUpsert(record, isStore: true, isGuild: false, justReceived: true),
@@ -311,6 +315,19 @@ public static class LocalShopFeature
             await Send(player, InstanceMicrotransactions.RecordUpsert(record, isStore: false, isGuild: false, justReceived: true),
                 $"0x0204 shop granted record {record.Id} (0x{record.MtxTypeHash:x8}) in the record list");
         }
+        string resultMessage = settings.BuyResultMessage switch
+        {
+            "package" => req.PackageId,
+            "empty" => "",
+            "text" => "购买成功",
+            _ => settings.BuyResultMessage,
+        };
+        await Send(player, InstanceShop.EncodeBuyResult(settings.BuyResultCode, resultMessage),
+            $"0x012d shop buy succeeded (\"{req.PackageId}\", code {settings.BuyResultCode}, msg \"{resultMessage}\")");
+        await Send(player, InstanceShop.EncodePoints(remaining),
+            $"0x0131 local offline shop points ({remaining})");
+        Console.WriteLine($"[gateway] {who} 0x012c answered: {granted.Count} x 0x0204," +
+            $" 0x012d code {settings.BuyResultCode} msg \"{resultMessage}\", 0x0131 {remaining}");
     }
 
     /// <summary>Answers a refused purchase both ways the client understands: the 0x012d result and the JSON error the
