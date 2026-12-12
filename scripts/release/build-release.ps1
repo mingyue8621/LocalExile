@@ -190,23 +190,27 @@ do {
 # previous release's 更新说明.md on screen. Copy it to every install on this machine, so building the release is all it
 # takes. A machine without these folders (CI, a clean checkout) simply skips it.
 $notes = Join-Path $repo '更新说明.md'
-if (Test-Path $notes) {
-    # The server's own folder, then wherever the server thinks the client is: data\client-folder.txt is what the launcher
-    # keeps up to date when the client moves, so a client folder that is renamed or moved does not need this script edited
-    # (it used to name E:\POEClient, which stopped existing on 2026-12-12 and silently skipped the copy).
-    $targets = New-Object System.Collections.Generic.List[string]
-    $targets.Add('E:\POE1.1\更新说明.md')
-    $clientFolderFile = 'E:\POE1.1\data\client-folder.txt'
-    if (Test-Path -LiteralPath $clientFolderFile) {
-        $clientFolder = ([string](Get-Content -LiteralPath $clientFolderFile -Raw -Encoding UTF8)).Trim()
-        if ($clientFolder.Length -gt 0) { $targets.Add((Join-Path $clientFolder '更新说明.md')) }
+# installs on this machine: the server's own folder, then wherever the server thinks the client is. data\client-folder.txt
+# is what the launcher keeps current when the client moves, so a renamed or moved client folder needs no edit here (this
+# used to name E:\POEClient, which stopped existing on 2026-12-12 and silently skipped the copy).
+$installs = New-Object System.Collections.Generic.List[string]
+$installs.Add('E:\POE1.1')
+$clientFolderFile = 'E:\POE1.1\data\client-folder.txt'
+if (Test-Path -LiteralPath $clientFolderFile) {
+    $clientFolder = ([string](Get-Content -LiteralPath $clientFolderFile -Raw -Encoding UTF8)).Trim()
+    if ($clientFolder.Length -gt 0 -and -not ($installs -contains $clientFolder)) { $installs.Add($clientFolder) }
+}
+foreach ($install in $installs) {
+    if (-not (Test-Path -LiteralPath $install)) { continue }
+    if (Test-Path $notes) {
+        Copy-Item $notes (Join-Path $install '更新说明.md') -Force
+        $notesHash = (Get-FileHash (Join-Path $install '更新说明.md') -Algorithm MD5).Hash.Substring(0, 8).ToLowerInvariant()
+        Step "notes -> $install\更新说明.md (md5 $notesHash)"
     }
-    foreach ($notesTarget in $targets) {
-        if (-not (Test-Path (Split-Path $notesTarget -Parent))) { continue }
-        Copy-Item $notes $notesTarget -Force
-        $notesHash = (Get-FileHash $notesTarget -Algorithm MD5).Hash.Substring(0, 8).ToLowerInvariant()
-        Step "notes -> $notesTarget (md5 $notesHash)"
-    }
+    # release.json too: the login launcher reads the version from the file beside it, so the client folder carries the same
+    # machine-readable record as the package (the change log's newest heading is only the fallback).
+    Copy-Item (Join-Path $package 'release.json') (Join-Path $install 'release.json') -Force
+    Step "version -> $install\release.json"
 }
 
 # -NoZip: the tree under artifacts\release\LocalExile is the deliverable (it is what a deploy copies over the
