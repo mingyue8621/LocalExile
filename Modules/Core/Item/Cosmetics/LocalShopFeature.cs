@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using GameServer.Core;
@@ -20,6 +21,10 @@ public static class LocalShopFeature
     const uint FirstLocalGrantId = 0x100000;
     const uint DefaultOfflinePoints = 10000;
     const int MaxLocalGrants = 500;
+    /// <summary>Most cosmetics one store pack may grant. A pack id is matched by its title, so this caps a loose match.</summary>
+    const int MaxPackItems = 40;
+    /// <summary>The words a store pack id is built on, stripped longest-first to find the title it names.</summary>
+    static readonly string[] PackSuffixes = ["Pack", "Bundle", "Set", "Box", "Armour", "Weapon", "Effect", "Mystery", "Collection"];
     const int MaxSalvageConsumed = 64;
 
     static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
@@ -38,6 +43,87 @@ public static class LocalShopFeature
     }
 
     static ShopCatalog _catalog = new();
+
+    /// <summary>The launcher's price list, <c>data/shop-catalog.json</c>: per store package id a price in shop points and
+    /// whether the item is listed, plus whether every account owns every cosmetic outright. Re-read whenever the file
+    /// changes, so the launcher's 商城 page applies to a running Gateway without a restart.</summary>
+    static readonly string[] SettingsPaths =
+        [Path.Combine("data", "shop-catalog.json"), Path.Combine(AppContext.BaseDirectory, "data", "shop-catalog.json")];
+    static readonly object SettingsGate = new();
+    static ShopSettings _settings = new();
+    static string _settingsStamp = "";
+
+    /// <summary>One line of the launcher's price list.</summary>
+    public sealed class ShopListing
+    {
+        /// <summary>What this package costs in shop points; 0 charges the store page's own price.</summary>
+        public uint Price { get; set; }
+        /// <summary>False takes the item off the store: buying it answers 该商品已下架.</summary>
+        public bool Enabled { get; set; } = true;
+    }
+
+    /// <summary>The price list file as the launcher writes it.</summary>
+    public sealed class ShopSettings
+    {
+        /// <summary>Every account owns every cosmetic again, as the server did before the shop sold them.</summary>
+        public bool GrantAllOwned { get; set; }
+
+        /// <summary>What a product without a price of its own costs. 0 charges the store page's price instead, which is
+        /// what a price list with nothing in it does.</summary>
+        public uint DefaultPrice { get; set; }
+
+        public Dictionary<string, ShopListing> Items { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>This package's line, or null when the price list does not name it.</summary>
+        public ShopListing? Listing(string packageId) =>
+            packageId.Trim() is { Length: > 0 } id && Items.TryGetValue(id, out var listing) ? listing : null;
+    }
+
+    /// <summary>The price list, re-read when the file's stamp changes (checked on every purchase and reload).</summary>
+    static ShopSettings Settings()
+    {
+        lock (SettingsGate)
+        {
+            foreach (string path in SettingsPaths)
+            {
+                FileInfo info;
+                try { info = new FileInfo(path); }
+                catch (ArgumentException) { continue; }
+                if (!info.Exists) continue;
+                string stamp = $"{info.FullName}|{info.LastWriteTimeUtc.Ticks}|{info.Length}";
+                if (stamp == _settingsStamp) return _settings;
+                try
+                {
+                    if (JsonSerializer.Deserialize<ShopSettings>(File.ReadAllText(path), JsonOpts) is { } parsed)
+                    {
+                        var items = new Dictionary<string, ShopListing>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var (id, listing) in parsed.Items)
+                            if (id.Trim() is { Length: > 0 } key && listing is not null) items[key] = listing;
+                        parsed.Items = items;
+                        _settings = parsed;
+                        Console.WriteLine($"[gateway] shop catalogue: {items.Count} listed price(s) from {info.FullName}");
+                    }
+                }
+                catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+                {
+                    Console.WriteLine($"[gateway] shop catalogue {path} could not be read: {e.Message}");
+                }
+                _settingsStamp = stamp;
+                return _settings;
+            }
+            if (_settingsStamp.Length > 0)
+            {
+                _settings = new ShopSettings();
+                _settingsStamp = "";
+                Console.WriteLine("[gateway] shop catalogue: no price list, the store's own prices are charged");
+            }
+            return _settings;
+        }
+    }
+
+    /// <summary>The account the purchase belongs to, for the log line the launcher's 商城 page reads back.</summary>
+    static string Who(Player player) =>
+        player.Character.Account is { Length: > 0 } account ? account : CharacterName(player);
 
     /// <summary>Eagerly loads MTX shop, mystery box, and salvage outcome tables from <c>client.db</c> at module load.</summary>
     public static void LoadData()
@@ -159,43 +245,178 @@ public static class LocalShopFeature
 
     const uint MaxPoints = 100_000_000;
 
-    /// <summary>C→S 0x012c: local offline shop purchase. Grants a resolved package from <c>client.db</c> locally.</summary>
+    /// <summary>C→S 0x012c: shop purchase. The price is the store page's own (<c>quantityOrPrice</c>), charged against
+    /// the account's shop points; the package is resolved against <c>client.db</c> and granted locally.</summary>
     public static async Task HandleBuy(Player player, InstanceShop.BuyRequest req)
     {
         if (player.Closed || player.LeavingArea) return;
-        uint? hash = ResolvePackageHash(req.PackageId);
-        if (hash is not uint resolved)
+        // The store front is the official web shop: its product ids are its own ("EthercraftArmourPack",
+        // "CharacterSlotBundle", "UpgradeToPremiumStashTab" …) and no local table names them. A pack whose title is made
+        // of cosmetics we do have is expanded to those cosmetics; a product with no local counterpart is not sold here.
+        var settings = Settings();
+        var listing = settings.Listing(req.PackageId);
+        string who = $"{player.Connection.Remote} (acct \"{Who(player)}\")";
+        if (listing is { Enabled: false })
         {
-            Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x012c shop buy \"{req.PackageId}\": unknown local package");
-            await Send(player, InstanceShop.EncodeBuyResult(1, "Unknown local microtransaction package."),
-                $"0x012d shop buy unknown package \"{req.PackageId}\"");
-            await Send(player, InstanceShop.EncodeJsonErrorMessage($"Unknown local microtransaction package: {req.PackageId}"),
-                "0x0282 shop buy unknown package error");
+            Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\" (extra \"{req.Extra}\"," +
+                $" quantityOrPrice {req.QuantityOrPrice}, flags {req.Flags}): delisted by the launcher's price list");
+            await RefuseBuy(player, "该商品已下架", $"0x012d shop buy \"{req.PackageId}\" is delisted");
+            return;
+        }
+        var hashes = ResolvePackageHashes(req.PackageId);
+        // The launcher's price wins over the store page's, so the operator sets what a purchase costs: the item's own
+        // price, else the price list's default, else the store page's own price.
+        uint price = listing is { Price: > 0 } own ? own.Price
+            : settings.DefaultPrice > 0 ? settings.DefaultPrice
+            : req.QuantityOrPrice;
+        if (hashes.Count == 0)
+        {
+            Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\"" +
+                $" (extra \"{req.Extra}\", quantityOrPrice {price}, flags {req.Flags}): not sold on this server, nothing local matches it");
+            await RefuseBuy(player, "该商品暂未上架", $"0x012d shop buy \"{req.PackageId}\" is not in the local catalogue");
             return;
         }
 
-        if (!TryConsumeAndGrant(player, [], resolved, out var granted, out string? error) || granted is null)
+        uint points = PointsOf(player);
+        if (price > points)
         {
-            await Send(player, InstanceShop.EncodeBuyResult(1, error ?? "Unable to grant microtransaction."),
-                $"0x012d local shop buy refused (\"{req.PackageId}\")");
-            await Send(player, InstanceShop.EncodeJsonErrorMessage(error ?? "Unable to grant microtransaction."),
-                "0x0282 local shop buy refused");
+            Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\": costs {price}, the account has {points}");
+            await RefuseBuy(player, $"商城币不足：需要 {price}，现有 {points}", $"0x012d shop buy \"{req.PackageId}\" costs {price} > {points}");
             return;
         }
-        Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x012c local shop buy \"{req.PackageId}\": granted record {granted.Id} (0x{granted.MtxTypeHash:x8})");
-        await Send(player, InstanceMicrotransactions.RecordUpsert(granted, isStore: false, isGuild: false, justReceived: true),
-            $"0x0204 local shop granted record {granted.Id} (0x{granted.MtxTypeHash:x8})");
+
+        if (!TryGrant(player, hashes, out var granted, out string? error))
+        {
+            await RefuseBuy(player, error ?? "无法发放该商品", $"0x012d shop buy \"{req.PackageId}\" refused: {error}");
+            return;
+        }
+        uint remaining = SpendPoints(player, price);
+        Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\"" +
+            $" (extra \"{req.Extra}\", quantityOrPrice {price}, flags {req.Flags}):" +
+            $" {granted.Count} record(s) granted for {price} shop points, {remaining} left");
+
+        // The purchase result goes first: the store keeps its "购买中…" spinner until 0x012d arrives, and a fault while
+        // handling an earlier 0x0204 record takes the rest of the batch down with it (the spinner then never clears).
         await Send(player, InstanceShop.EncodeBuyResult(0, ""),
-            $"0x012d local shop buy succeeded (\"{req.PackageId}\")");
-        uint points = PointsOf(player);
-        await Send(player, InstanceShop.EncodePoints(points),
-            $"0x0131 local offline shop points ({points})");
+            $"0x012d shop buy succeeded (\"{req.PackageId}\")");
+        await Send(player, InstanceShop.EncodePoints(remaining),
+            $"0x0131 local offline shop points ({remaining})");
+
+        // Then the records, into the store list (the store page's ALREADY OWNED marks come from 0x1f4 flags 1) and into
+        // the cosmetics panel's own list (flags 0).
+        foreach (var record in granted)
+        {
+            await Send(player, InstanceMicrotransactions.RecordUpsert(record, isStore: true, isGuild: false, justReceived: true),
+                $"0x0204 shop granted record {record.Id} (0x{record.MtxTypeHash:x8}) in the store list");
+            await Send(player, InstanceMicrotransactions.RecordUpsert(record, isStore: false, isGuild: false, justReceived: true),
+                $"0x0204 shop granted record {record.Id} (0x{record.MtxTypeHash:x8}) in the record list");
+        }
+    }
+
+    /// <summary>Answers a refused purchase both ways the client understands: the 0x012d result and the JSON error the
+    /// store page shows.</summary>
+    static async Task RefuseBuy(Player player, string message, string why)
+    {
+        await Send(player, InstanceShop.EncodeBuyResult(1, message), $"0x012d {why}");
+        await Send(player, InstanceShop.EncodeJsonErrorMessage(message), $"0x0282 {why}");
+    }
+
+    /// <summary>Charges <paramref name="price"/> shop points and returns the balance left (unchanged when the write
+    /// fails).</summary>
+    static uint SpendPoints(Player player, uint price)
+    {
+        uint remaining = PointsOf(player);
+        if (price == 0 || !Saves.IsOpen) return remaining;
+        try
+        {
+            AccountStorage(player).ChangeModuleData(ShopPointsKey, text =>
+            {
+                uint current = uint.TryParse(text?.Trim(), out uint points) ? Math.Min(points, MaxPoints) : DefaultOfflinePoints;
+                if (price > current) return null;
+                remaining = current - price;
+                return remaining.ToString(CultureInfo.InvariantCulture);
+            });
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            Console.WriteLine($"[gateway] shop points write failed: {e.GetType().Name}: {e.Message}");
+        }
+        return remaining;
+    }
+
+    /// <summary>Writes one local grant per hash in one save transaction, so a pack is granted whole or not at all.</summary>
+    static bool TryGrant(Player player, IReadOnlyList<uint> hashes, out List<InstanceMicrotransactions.Record> granted, out string? error)
+    {
+        granted = [];
+        error = null;
+        if (!Saves.IsOpen)
+        {
+            error = "本地外观存档不可用";
+            return false;
+        }
+        var made = new List<InstanceMicrotransactions.Record>(hashes.Count);
+        string? failure = null;
+        var stash = AccountStorage(player);
+        bool changed = stash.ChangeModuleData(LocalGrantsKey, text =>
+        {
+            var save = Deserialize(text);
+            if (save.Grants.Count + hashes.Count > MaxLocalGrants)
+            {
+                failure = $"本地外观上限（{MaxLocalGrants}）已满";
+                return null;
+            }
+            uint nextId = Math.Max(FirstLocalGrantId, save.NextId);
+            foreach (uint hash in hashes) made.Add(new InstanceMicrotransactions.Record(hash, nextId++));
+            return JsonSerializer.Serialize(new LocalGrantSave(nextId,
+                [.. save.Grants, .. made.Select(r => new LocalGrant(r.Id, r.MtxTypeHash))]), JsonOpts);
+        });
+        if (!changed)
+        {
+            error = failure ?? "无法写入本地外观存档";
+            return false;
+        }
+        granted = made;
+        return true;
+    }
+
+    /// <summary>Every cosmetic a store package grants: the one row its id names, or — when the id is one of the store's
+    /// own pack ids — every cosmetic whose store id or name carries the pack's title ("EthercraftArmourPack" →
+    /// the Ethercraft skins, "OriginatorsEffectBundle" → the Originator's effects). Empty when it names nothing local
+    /// ("CharacterSlotBundle", "UpgradeToPremiumStashTab": account features, not cosmetics).</summary>
+    static IReadOnlyList<uint> ResolvePackageHashes(string packageId)
+    {
+        if (ResolvePackageHash(packageId) is uint exact) return [exact];
+        foreach (string stem in PackStems(packageId))
+        {
+            var hashes = new List<uint>();
+            var seen = new HashSet<uint>();
+            foreach (var (key, hash) in _catalog.PackageToHash)
+                if (key.Contains(stem, StringComparison.OrdinalIgnoreCase) && seen.Add(hash))
+                    hashes.Add(hash);
+            if (hashes.Count > 0)
+                return hashes.Count <= MaxPackItems ? hashes : [.. hashes.Take(MaxPackItems)];
+        }
+        return [];
+    }
+
+    /// <summary>The title a store pack id is built on, longest first: "EthercraftArmourPack" → "EthercraftArmour",
+    /// "Ethercraft"; "OriginatorsEffectBundle" → "OriginatorsEffect", "Originators".</summary>
+    static IEnumerable<string> PackStems(string packageId)
+    {
+        string stem = packageId.Trim();
+        foreach (string suffix in PackSuffixes)
+        {
+            if (stem.Length <= suffix.Length + 3 || !stem.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            stem = stem[..^suffix.Length];
+            if (stem.Length >= 4) yield return stem;
+        }
     }
 
     /// <summary>C→S 0x012e: local offline shop/inventory reload.</summary>
     public static async Task HandleReload(Player player)
     {
         if (player.Closed || player.LeavingArea) return;
+        Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x012e local shop reload");
         var owned = CosmeticsFeature.WithEquippedFlags(player, CombinedOwned(player));
         uint points = PointsOf(player);
         await Send(player, InstanceShop.EncodePoints(points),
@@ -309,12 +530,12 @@ public static class LocalShopFeature
             $"0x0204 salvage box reward record {reward.Id} (0x{reward.MtxTypeHash:x8})");
     }
 
-    /// <summary>Combines the base catalog with any locally granted records for this account.</summary>
-    public static IReadOnlyList<InstanceMicrotransactions.Record> CombinedOwned(Player player)
-    {
-        var local = LocalRecordsOf(player);
-        return GameEvents.CosmeticsOwnedBy(player, local.Count == 0 ? Mtx.Owned : [.. Mtx.Owned, .. local]);
-    }
+    /// <summary>What this account owns: its own grants, or — while the launcher's price list says every account owns
+    /// everything — the whole catalogue. The base catalogue is otherwise not handed out: that left the shop with nothing to
+    /// sell, but <see cref="MtxCatalog"/> still knows every resolvable record, so the client names and draws what was
+    /// bought.</summary>
+    public static IReadOnlyList<InstanceMicrotransactions.Record> CombinedOwned(Player player) =>
+        GameEvents.CosmeticsOwnedBy(player, Settings().GrantAllOwned ? Mtx.Owned : LocalRecordsOf(player));
 
     /// <summary>Resolves an owned record from either local grants or the base catalog.</summary>
     public static InstanceMicrotransactions.Record? FindRecord(Player player, uint recordId) =>
