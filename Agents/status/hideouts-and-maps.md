@@ -60,6 +60,7 @@
   文档：[21](../docs/protocol/21-hideouts.md)。
 - Idols (Legacy of Phrecia): they drop in maps, the 41 unique ones too, lie in the Atlas screen's side panel and add their modifiers to the maps opened.
 - Idols (Legacy of Phrecia): they drop in maps, the 41 unique ones too, can be gambled at Faustus, lie in the Atlas screen's side panel and add their modifiers to the maps opened.
+- Guarded Hoards adds guards around map deposits and awards sulphite on each guard kill.
 - Idols (Legacy of Phrecia; the mod `idols` in LocalExile-Mods): they drop in maps, the 41 unique ones too, can be gambled at Faustus, lie in the Atlas screen's side panel and add their modifiers to the maps opened.
   The 3.29.3 clients have no Idol panel, so the Idol inventory is the map device's storage grid: 4 by 5 cells, one loadout.
   Docs: [Idols](../docs/game/idols.md).
@@ -428,7 +429,21 @@
 - Incursions have per-instance past rooms and portals, one architect choice per room and Time Dilation.
   A Stone of Passage opens a selected connection and removes its door. The present-day temple is pending.
 - All four Betrayal map missions use the member choice flow ([league encounters](../docs/game/league-encounters.md)).
-  A completed mission sets LQF 592 (Jun's Invite to Hideout); Jun stands in the Oasis vault, Highgate, Karui Shores.
+  Act 9 requests a fort with breakable walls, turrets and healing totems. Siege, convoy and assassination
+  reinforcements use level-based groups. Missions can fail through cart escape,
+  destroyed evidence or assassination. Jun's Investigation handles all 25 choice actions, including
+  reserve replacements, prison releases and changes to division ranks and rivalries.
+  All four safehouses have leader fights, member rewards and Ruthless variants.
+  Jun opens raids from a hideout or a completed map mission.
+  Research supports Cadiro deals. Rank-specific benches offer socket, card and talisman crafts.
+  Fifteen Standard and ten Ruthless rewards use timed crafting supplies.
+  Riker's Fortification stash lets the owner take one item.
+  Timers, opened caches and Catarina rune progress survive module reloads. Death or departure ends a started timer.
+  Trapped caches cast eight kinds of spells or summon guards. Members use all 49 equipment upgrades.
+  Party members share takedown experience and record ranked victories. The owner keeps Atlas upgrades and makes board choices.
+  In a two-client run the guest entered first, both players charged Catarina's four runes and only the owner
+  could execute her for one payout. Research conduits project beams through destructible evidence rooms.
+  Both clients saw the beams stop on victory and the caches expire on failure across a module reload.
 
 - Sacred Grove (Harvest): the map rolls it from the composed area stats (Atlas, scarabs, sextants, Idols), on `.dgr`
   and `.tgr` maps; its `link` rooms are a gate each way inside the map instance where the league runs Harvest, and map

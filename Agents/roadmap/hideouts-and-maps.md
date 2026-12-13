@@ -41,6 +41,15 @@ bench.
 ## 2. 世界
 
 ### 地图与图鉴（3.29）
+### Betrayal
+
+Compare successor tie breaks, offer rates, dealer prices and stock, trap frequencies and timed
+crafting budgets with retail observations. Check the per-rank supplies for Haku, Cameria and the
+ten Ruthless Research gambles. Compare cart escape routes, Research loss thresholds, healing target selection,
+guard wave frequency and the spread of member mortar shots against recordings.
+Compare Catarina's life gates, grave groups, rune charge time, pillar width and attack cadence with recordings.
+
+### Maps and the Atlas (3.29)
 
 - **已知：** 3.29 的规则与 20 个通用地图基底（`MapKeyTier1` …… `MapKeyTier16` 以及四个特殊的）在
   [game/maps.md](../docs/game/maps.md) 里。
