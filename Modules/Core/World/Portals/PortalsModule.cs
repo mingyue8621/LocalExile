@@ -105,7 +105,7 @@ public sealed class PortalsModule : IModule
                         await Step("跟随装置实例", () => PortalsRules.FollowDeviceToThisInstance(player, stopping));
                         // 上游把两种情形收成一个 open，由 RestoreMapPortals 自己校验观者与这一局的余量
                         // （EndgameTownArea 只看自己的那一局，其余看入口装置）。
-                        var open = player.Layout.Id == MapDevice.EndgameTownArea ? MapDevice.OpenOf(CharacterName(player))
+                        var open = player.Layout.Id == MapDevice.EndgameTownArea ? TownRun(player)
                             : MapDevice.AtEntrance(player.Layout.Hash, player.InstanceNumber);
                         if (open is { PortalsLeft: > 0 })
                             await Step("地图装置的门", () => RestoreMapPortals(player, open, stopping));

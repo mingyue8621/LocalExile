@@ -227,7 +227,7 @@
 - Eldritch pinnacle-presence implicits on player equipment apply within 80 cells of a living hostile pinnacle boss,
   and fifth-slot flask lockout blocks using a flask in slot 5 (verified live).
 - The Burden of Shadows drains Life while equipped after area entry protection ends.
-- Ground items belong to the area instance and stay across logouts, disconnects and crashes; drops play native audio.
+- Ground items survive logouts, disconnects and crashes. Nearby labels return without replaying drop sounds.
   Docs: [13](../docs/protocol/13-items.md) §5.
 - Life and mana flasks: recovery over time, flask mods, queueing, full-pool refusal and the drinking sound.
   Docs: [13](../docs/protocol/13-items.md) §8.
@@ -643,6 +643,7 @@
   automated coverage. The old live check (2026-10-21) predates these admission checks; native re-acceptance is pending.
   See [13](../docs/protocol/13-items.md), "Orb of Augmentation", and
 - Unique-flask mechanics; Oriath explosion parity, Sap, Brittle and Replica Rumi's Petrified remain open.
+- Filled Coffins serialize the [NecropolisCorpse component](../docs/protocol/13-items.md#2-the-item-data).
 - Retail 3.29 loot parity, checked live (maps, strongboxes, chests, party, Valdo, T17): separate player, area, party
   and monster quantity/rarity buckets, over-level penalty, tiered unique pools, boss pools and future league reward
   pools; party allocation modes (0x99, 0x2bb owner). Non-unique map drops are reserved for the map opener while
@@ -730,6 +731,7 @@
   Every client unique has a definition (from Path of Building, or the PoE wiki for those it lacks) but the maps,
   watchstones and the six unique Heist contracts. Uber Maven can drop Impossible Escape with a random keystone.
   The four Primordial Fragments drop from Uber Exarch, Uber Eater, Uber Maven and Uber Uber Elder.
+  Place Absorption, Decay, Potential and Consumption left to right in a bag or personal grid stash to form The Utmost.
   Docs: [13](../docs/protocol/13-items.md) §2e, §8a.
 - Ruthless items, flasks, drops and vendors. Docs: [league modes](../docs/game/league-modes.md).
 - Essence crafting. Docs: [13](../docs/protocol/13-items.md), "Essence crafting".

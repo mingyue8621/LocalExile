@@ -71,6 +71,7 @@
   回复与药剂等待，客户端也暂停其世界；关闭菜单即恢复。
   代码：`InstancePause.cs`、Gateway（`SetPaused`）。
   文档：[22](../docs/protocol/22-pause.md)。
+- Voyage chart modifiers place Wealthy Barrels and empower monsters with Wisps in the affected cells.
 - Retail area/world framing parity: `0x0020` (`preload=0`) before `0x001d`, `0x001d` preloads (`v1`/`v4`/`optc8`),
   `0x0023` mid-instance preloads, `0x0021` hideout/portal/tail flags, awake-on-create `0x02bb` with 23-cell tile wake
   and relevance throttling, `0x01f0` ack, frame-synced `0x001c` Pong, `0x01a8` `DestroyObject`, `0x01b5` `SetStance`,
@@ -342,6 +343,8 @@
   handles pickup/attack recovery, corpse collision and ground melee/chest approach;
   crowd and predictive gaps remain ([07](../docs/protocol/07-latency-visibility-movement.md) §6).
 - Mao Kun: Fairgraves starts the crew and Fairgraves, Never Dying directly (8 Booty Chests / ghostly phase pending).
+- A survivor can claim the remaining Voyage lanterns without taking map ownership. The handoff trigger is estimated.
+
 - Mao Kun: Fairgraves starts the crew and eight Booty Chests. The first seven summon temporary ghosts.
   The last summons guards and Fairgraves, Never Dying. Placement, timings and currency rolls are estimates.
 - An exploding barrel (Chests ModsKeys: ChestBarrelExplosion) hits the players within 12 cells with its BarrelExplosion
@@ -442,6 +445,7 @@
   the leader's instance with the `GuildHideout` wire flag; the instance chooser lists and admits only your own and your
   party's instances; Labyrinth and Delve refuse Portal Scrolls and "Resurrect at Checkpoint".
   Code: `PortalsFeature.cs`, `GuildFeature.cs`, `InstanceRegistry.cs`, `Player.cs`, `DelveModule.cs`.
+- Solo Frostblink can correct a blocked exit in either mode ([07](../docs/protocol/07-latency-visibility-movement.md)).
 - **Predictive actor collision.** Player paths include living monsters and published players in the same instance.
   Monster paths use their `MonsterVarieties.ObjectSize` clearance and avoid other living bodies, including friendlies.
   A 50 ms pass steps the player's and the monsters' estimates in time order as the client does (no packets): a step

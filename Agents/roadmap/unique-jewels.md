@@ -87,6 +87,7 @@
   不支持的属性键要列出来，而不是悄悄忽略。
 
 ### 3. 条件型传奇珠宝（还剩 40 个；The Adorned 已完成）
+### 3. Conditional unique jewels
 
 - The Adorned 作为试点已实现（只覆盖普通天赋孔；见上）。
 - 在成本低的地方把条件建模：按物品计数（Primordial 系列）、按充能、低/满生命、近期击杀、已保留魔力，以及按已分配节点计数。
@@ -95,6 +96,9 @@
 - 加一个条件接口，让 `CharacterStatSources` 与命中、面板的消费者能在使用的当下查询。
 - 完成标准：每一行要么被完整建模，要么被明确拒绝，并在目录状态里写明原因。
 - The Adorned is implemented as the pilot (ordinary passive sockets only; see above).
+- Hidden Potential (mod 10248) grants 20–25% increased damage per qualified magic item in active equipment.
+  Flasks and jewels are excluded (ReminderText 117), including magic jewels that contribute other passive stats.
+  Check the damage panel live after swapping weapon sets and losing an item's required attributes.
 - Model the condition where it is cheap: per-item counts (Primordial items), per-charge, low/full life, recent kill,
   reserved mana, and per-allocated-node counts.
 - Until a condition is modelled, the server must **not** apply the conditional part: either refuse the jewel in a

@@ -675,6 +675,7 @@
   See [league modes](../docs/game/league-modes.md).
 - Permanent Achievements (S→C 0x124–0x127, C→S 0x123): tracks permanent achievement items (`SetId == 2`), persists
   progress account-wide, syncs packed bitsets on entry and panel open, and emits completion toasts (not yet checked live).
+- Hidden Potential counts qualified magic gear in offline checks. [Unique jewels](../roadmap/unique-jewels.md)
 - Labyrinth boot enchants (conditional 4 s kill/hit/crit windows) and belt taunt area-damage reduction enchant
   (live client verification pending).
 - Achievements and League Challenges (S→C 0x124–0x127, C→S 0x123): tracks permanent set 2 and active league sets 79/80.
