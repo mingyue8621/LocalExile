@@ -309,7 +309,10 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.PlayerEntered.Add(module.Manifest.Id, CampaignChests.OnPlayerEntered);
         GameEvents.ObjectUse.Add(module.Manifest.Id, CampaignChests.Use);
         GameEvents.PlayerEntered.Add(module.Manifest.Id, global::VaalSideAreas.Entered);
+        GameEvents.Drops.Add(module.Manifest.Id, global::VaalSideAreas.BossDrops);
         GameEvents.ObjectUse.Add(module.Manifest.Id, global::VaalSideAreas.Use);
+        GameEvents.Packet(InstanceItems.UseItemOnObjectId).Add(module.Manifest.Id, global::VaalSideAreas.UseOrb);
+        GameEvents.Packet(InstanceItems.UseItemTypeOnObjectId).Add(module.Manifest.Id, global::VaalSideAreas.RepeatOrb);
         GameEvents.ChestsOpened.Add(module.Manifest.Id, CampaignChests.OpenNear);
         GameEvents.BreakablesHit.Add(module.Manifest.Id, CampaignChests.BreakablesHit);
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => { CampaignChests.Leave(player); return Task.CompletedTask; });
@@ -362,6 +365,8 @@ public sealed class GameModule : IModule, IDisposable
         module.Lifetime.Own(IncomingResourceDefences.HandOverOverTimeMoreStat(Stat.DamageTakenOverTimePlusPctFinal));
         module.Lifetime.Own(EnergyShield.HandOverRechargeMoreStat(Stat.UniqueSoullessEleganceEnergyShieldRechargeRatePlusPctFinal));
         module.Lifetime.Own(MonsterModEffects.HandOverMore(Rules.AtlasMoreLife, Rules.AtlasMoreDamage));
+        module.Lifetime.Own(MonsterModEffects.HandOverMore([Stat.VaalSideAreaBossMaximumLifePlusPctFinal],
+            [Stat.VaalSideAreaBossDamagePlusPctFinal, Stat.UpgradedVaalSideAreaMonsterDamagePlusPctFinal]));
         module.Lifetime.Own(MonsterModEffects.HandOverMore([MapTorment.LifeStat, MapBeyond.LifeStat], [], [MapTorment.TaperStat]));
         // Secrets of Suffering's "Cannot Ignite, Chill, Freeze or Shock" and Stormblood's Sap and Brittle
         // (MonsterAlternateAilments).
@@ -455,6 +460,7 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.ObjectUse.Add(id, global::MalachaiEncounter.Use);
         module.Lifetime.Own(global::MalachaiEncounter.CleanupOnUnload());
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::MalachaiEncounter.Leaving(player));
+        GameEvents.AreaTick.Add(id, GameEvents.InArea(global::CaerBlaidd.Area, global::CaerBlaidd.Tick));
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::VinktarSquare.Area, global::VinktarSquare.Tick));
         GameEvents.ObjectUse.Add(id, global::VinktarSquare.Use);
         GameEvents.MonsterKilled.Add(id, global::VinktarSquare.Kill);
@@ -562,6 +568,8 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::Game.TickWildSavagery(player)));
         GameEvents.TransientClosing.Add(id, global::Game.EndTimedSkillBuffs);
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::OlmecsSanctum.Area, global::OlmecsSanctum.Tick));
+        GameEvents.AreaTick.Add(id, GameEvents.InArea(global::ShaperNexus.Area, global::ShaperNexus.Tick));
+        GameEvents.AreaTick.Add(id, GameEvents.InArea(global::ShaperNexus.AtlasArea, global::ShaperNexus.Tick));
         GameEvents.MonsterKilled.Add(id, global::OlmecsSanctum.OnMonsterKilled);
         GameEvents.PlayerLeaving.Add(id, (player, _) => { global::Game.EndTimedSkillBuffs(player); return Task.CompletedTask; });
         module.Lifetime.Own(new global::Game.TimedSkillBuffCleanup());

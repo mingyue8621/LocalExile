@@ -30,6 +30,7 @@ public sealed partial class BetrayalEncounter
     public const int ChoiceReach = 3;
     public const string StartedFlag = "BetrayalEncounterStarted";
     public const string ChoicesReadyFlag = "BetrayalChoicesReady";
+    public const string FailedFlag = "BetrayalEncounterFailed";
     public const string CompleteFlag = "BetrayalEncounterComplete";
     /// <summary>LeagueQuestFlags 592: Jun's tutorial done. Town Jun's "Invite to Hideout" (NPCTalk 1891) and her later talk
     /// rows require it. Retail sets it through MasterNinjaCop's Investigation (NPCTalk 1916/1918,
@@ -67,6 +68,7 @@ public sealed partial class BetrayalEncounter
     internal sealed record Saved(BetrayalRun.Snapshot Run, bool Reinforcement,
         [property: JsonConverter(typeof(SavedMonster.StateMachineSnapshotConverter))] StateMachineData? Kneel)
     {
+        public bool FailurePending { get; init; }
         public Wave[]? Waves { get; init; }
         public Revival? Revive { get; init; }
         public Reflectors? Beams { get; init; }
@@ -80,6 +82,7 @@ public sealed partial class BetrayalEncounter
     {
         live.Snapshot = new(live.Run.Save(), live.Reinforcement, live.Kneel)
         {
+            FailurePending = live.Run.Failed && live.Run.Current != BetrayalRun.Stage.Done,
             Revive = live.Revive,
             Beams = live.Beams,
             Rage = live.Rage,
@@ -93,7 +96,15 @@ public sealed partial class BetrayalEncounter
     readonly ConditionalWeakTable<InstanceState, List<Live>> lives = new();
 
     /// <summary>Drops the module's state (module unload); the instance's monsters stay as the area's own.</summary>
-    public void Clear() => lives.Clear();
+    public void Clear()
+    {
+        // A held debuff belongs to Game and would outlive this module. A restored
+        // active rune reapplies both effects as appropriate on its next frame.
+        foreach (var instance in lives.Select(pair => pair.Key))
+            if (instance.ContentState.ContainsKey(GardenKey))
+                _ = ClearGardenRitual(instance);
+        lives.Clear();
+    }
 
     Live[] AllOf(Player player)
     {
@@ -101,10 +112,19 @@ public sealed partial class BetrayalEncounter
         if (!lives.TryGetValue(instance, out var all))
         {
             if (!instance.ContentState.TryGetValue(SaveKey, out var text)) return [];
-            all = lives.GetValue(instance, _ => [.. (JsonSerializer.Deserialize<Saved[]>(text, Json) ?? []).Select(s =>
-                new Live(BetrayalRun.Restore(s.Run)) { Reinforcement = s.Reinforcement, Kneel = s.Kneel, Revive = s.Revive, Beams = s.Beams,
+            all = lives.GetValue(instance, _ =>
+            {
+                var saved = JsonSerializer.Deserialize<Saved[]>(text, Json) ?? [];
+                if (saved.Any(s => s.Run.Failed || s.FailurePending)) instance.ContentState.TryAdd(FailedKey, "1");
+                // A retained failure can have reached Done before its removals were sent.
+                return [.. saved.Select(s => new Live(BetrayalRun.Restore(s.FailurePending
+                    ? s.Run with { Stage = BetrayalRun.Stage.Chosen, Failed = true } : s.Run))
+                {
+                    Reinforcement = s.Reinforcement, Kneel = s.Kneel, Revive = s.Revive, Beams = s.Beams,
                     Rage = s.Rage, Callout = s.Callout, Waves = s.Waves ?? [], Snapshot = s,
-                    CheckWalls = s.Run.Plan is { Job: Job.Fortification, MastermindStage: 0 } })]);
+                    CheckWalls = s.Run.Plan is { Job: Job.Fortification, MastermindStage: 0 }
+                })];
+            });
         }
         Live[] snapshot;
         lock (all)
@@ -142,12 +162,13 @@ public sealed partial class BetrayalEncounter
         return snapshot;
     }
     Live? LiveOf(Player player) => AllOf(player).FirstOrDefault();
-    // A member that failed to spawn also reaches Done during cleanup, but has no id and offered no choice.
-    static bool MissionComplete(Live[] all) => all.All(l => l.Run.Current >= BetrayalRun.Stage.Chosen)
-        && all.Any(l => l.Run.Member != 0);
+    // A retained departure can already have removed its actor. A failed spawn never made a choice.
+    static bool MissionComplete(Live[] all) => all.All(l => !l.Run.Failed && l.Run.Current >= BetrayalRun.Stage.Chosen)
+        && all.Any(l => l.Run.ChoiceCell is not null);
 
     static byte? RulesetPayload(Live[] all)
     {
+        if (all.Any(l => l.Run.Failed)) return null;
         byte? idle = null;
         foreach (var live in all)
             if (live.Run.RulesetPayload is { } payload)
@@ -281,6 +302,8 @@ public sealed partial class BetrayalEncounter
             taken.Add(spot);
             if (arrival is not null && !arrival[spot.Y * layout.GridW + spot.X]) continue;
             plan = BetrayalPlan.Place(member, spot, Floor, rng, area.Level);
+            if (plan is { Job: Job.Transportation, CartOffset: null } && Route(layout, plan) == null)
+                plan = null;
         }
         if (plan is null) return;
         instance.ContentState["Betrayal.owner"] = MapRunOf(player)?.Owner ?? CharacterName(player);
@@ -320,7 +343,7 @@ public sealed partial class BetrayalEncounter
     /// Jun, the carts, the member and its MakeChoice come with the area's objects and monsters.</summary>
     public async Task Entered(Player player)
     {
-        await CancelOffer(player);
+        await CancelInteractions(player);
         var all = AllOf(player);
         // SendPlayer runs before the first population. Register here on every entry,
         // immediately before that client's first data, including a guest arriving first.
@@ -350,8 +373,7 @@ public sealed partial class BetrayalEncounter
             await FailureFlags(player, all[0].Run.Plan.Job, owner);
             return;
         }
-        if (all[0].Run.Transport != null)
-            await MoveCarts(player, all[0], AreaTime(player), join: true);
+        if (all[0].Run.Carts.Count != 0) ShowCarts(player, all[0]);
         bool complete = MissionComplete(all);
         bool ready = all.All(l => l.Run.Current >= BetrayalRun.Stage.Defeated) && all.Any(l => l.Run.Current == BetrayalRun.Stage.Defeated);
         var flags = new Dictionary<string, bool>
@@ -438,7 +460,8 @@ public sealed partial class BetrayalEncounter
         if (primary.Run.Plan is { Job: Job.Fortification, Raid: null, MastermindStage: 0 }
             && all.Any(l => l.Run.Current == BetrayalRun.Stage.Fight))
             await HealFort(player, all, AreaTime(player));
-        if (primary.Run.Transport is { StoppedAt: null } && await MoveCarts(player, primary, AreaTime(player)))
+        if (primary.Run.Carts.Count != 0 && primary.Run.TransportState() is { Travel.StoppedAt: null }
+            && MoveCarts(player, primary, AreaTime(player)))
             await Retreat(player, all);
         if (primary.Run.Research is { } lab)
         {
@@ -454,7 +477,7 @@ public sealed partial class BetrayalEncounter
     {
         if (!await live.Gate.WaitAsync(0)) return;
         var before = live.Run.Current;
-        var hadTimers = live.Run.HasTimers;
+        var saveStep = live.Run.NeedsSave;
         var callout = live.Callout;
         try
         {
@@ -500,7 +523,12 @@ public sealed partial class BetrayalEncounter
         }
         finally
         {
-            if (hadTimers || before != live.Run.Current || callout != live.Callout) Persist(player, live);
+            // A declined spawn or an interrupted introduction has no actor to finish
+            // the job. Let the area runner retire it after this gate is released.
+            if (before == BetrayalRun.Stage.Waiting && !live.Reinforcement
+                && live.Run is { Current: BetrayalRun.Stage.Fight, Member: 0, Plan: { Raid: null, MastermindStage: 0 } })
+                player.Instance.ContentState.TryAdd(FailedKey, NoActor);
+            if (saveStep || before != live.Run.Current || callout != live.Callout) Persist(player, live);
             live.Gate.Release();
         }
     }
@@ -601,11 +629,7 @@ public sealed partial class BetrayalEncounter
         if (plan.Raid == null && !live.Reinforcement && run.Member != 0 && lives.TryGetValue(instance, out var mission))
         {
             if (plan.Job == Job.Research) await StartResearch(player, live);
-            if (plan.Job == Job.Transportation && Route(player.Layout, plan, AreaTime(player)) is { } route)
-            {
-                run.Transport = route;
-                Console.WriteLine($"[betrayal] Transportation: {route.Stops.Length} points, escape in {route.Stops[^1].At:F1}s");
-            }
+            if (plan.Job == Job.Transportation) StartCarts(player, run);
             var rng = new Random(AreaPopulation.PopulationSeed(player.Layout.Hash, player.Seed) ^ 0x5245494e);
             if (Reinforcements(MapModsOf(player)?.Get(Stat.MapBetrayalSecondaryTargetAmountPlusPct) ?? 0, rng))
             {
@@ -647,6 +671,7 @@ public sealed partial class BetrayalEncounter
         if (run.Member == 0)
         {
             Console.WriteLine($"[betrayal] {plan.Member.Id} (variety {plan.Member.Variety}) cannot be written; the mission ends");
+            if (!live.Reinforcement && plan.Raid == null) return voiceAt;
             run.Advance(BetrayalRun.Stage.Fight);
             run.Advance(BetrayalRun.Stage.Defeated);
             // No Advance(Chosen) here: Leave performs the Chosen -> Done transition, and advancing past it first
@@ -745,10 +770,10 @@ public sealed partial class BetrayalEncounter
         if (cleared && all[0].Run.Carts.Count > 0)
         {
             var convoy = all[0];
-            if (convoy.Run.Transport is { } route)
+            if (convoy.Run.TransportState() != null)
             {
-                convoy.Run.Transport = route with { StoppedAt = AreaTime(player) };
-                await MoveCarts(player, convoy, AreaTime(player));
+                convoy.Run.StopTransport(AreaTime(player));
+                MoveCarts(player, convoy, AreaTime(player));
                 Persist(player, convoy);
             }
             else
@@ -904,10 +929,10 @@ public sealed partial class BetrayalEncounter
     sealed record Pending(uint ChoiceId, BetrayalBoard.Offer Offer);
     static string OfferKey(Player player) => "Betrayal.choice." + player.Id;
 
-    internal Task CancelOffer(Player player)
+    internal Task CancelInteractions(Player player)
     {
         player.Instance?.ContentState.TryRemove(OfferKey(player), out _);
-        return Task.CompletedTask;
+        return player.Layout.Id == MastermindArea ? ClearRitual(player) : Task.CompletedTask;
     }
 
     /// <summary>Walk up to the MakeChoice. Only the owner's reply, never the walk, commits a choice.</summary>
@@ -1140,6 +1165,11 @@ public sealed partial class BetrayalEncounter
     {
         var run = live.Run;
         if (!run.Advance(BetrayalRun.Stage.Chosen)) return;
+        await RemoveDeparting(player, run);
+    }
+
+    static async Task RemoveDeparting(Player player, BetrayalRun run, bool failed = false)
+    {
         if (run.Member != 0)
         {
             await CloseTalk(player, run.Member, run.Plan.Member.Id);
@@ -1155,6 +1185,12 @@ public sealed partial class BetrayalEncounter
             }
             player.Instance.World.MonsterOrigins.TryRemove(run.Member, out _);
             await SendWorldRemoval(player, run.Member, $"0x02bd member 0x{run.Member:x} leaves");
+            // Only a successful departure keeps its member id for MissionComplete.
+            if (failed)
+            {
+                run.Member = 0;
+                run.MemberBody = null;
+            }
         }
         if (run.Jun != 0)
         {
@@ -1165,10 +1201,19 @@ public sealed partial class BetrayalEncounter
             // duplicate SendWorldRemoval for the same id (review #1379 point 2).
             run.Jun = 0;
         }
-        foreach (uint cart in run.Carts) await SendWorldRemoval(player, cart, $"0x02bd cart 0x{cart:x}");
-        foreach (uint spawner in run.Spawners) await SendWorldRemoval(player, spawner, $"0x02bd assassination portal 0x{spawner:x}");
-        run.Spawners.Clear();
-        run.Carts.Clear();
+        // If a send fails, only the unsent ids should survive in the next snapshot.
+        while (run.Carts.Count != 0)
+        {
+            uint cart = run.Carts[0];
+            await SendWorldRemoval(player, cart, $"0x02bd cart 0x{cart:x}");
+            run.Carts.RemoveAt(0);
+        }
+        while (run.Spawners.Count != 0)
+        {
+            uint spawner = run.Spawners[0];
+            await SendWorldRemoval(player, spawner, $"0x02bd assassination portal 0x{spawner:x}");
+            run.Spawners.RemoveAt(0);
+        }
     }
 
     // ---- the kills -----------------------------------------------------------------------------------------------
@@ -1193,7 +1238,11 @@ public sealed partial class BetrayalEncounter
         kill.Later(async () =>
         {
             await live.Gate.WaitAsync();
-            try { if (live.Run.Advance(BetrayalRun.Stage.Fight)) await Defeat(kill.Player, live, body); }
+            try
+            {
+                if (!kill.Player.Instance.ContentState.ContainsKey(FailedKey) && live.Run.Advance(BetrayalRun.Stage.Fight))
+                    await Defeat(kill.Player, live, body);
+            }
             finally { Persist(kill.Player, live); live.Gate.Release(); }
         });
     }

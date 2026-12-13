@@ -895,11 +895,12 @@ public static partial class Game
                     AttackCriticalChanceVsGround(player, playerStats, release: false, hand, defaultExertedBaseCrit, extraIncreasedCrit: distiller.CriticalChancePct),
                     applyTargetStateFactors: false),
                     playerStats, ownPenetration, spell: false, includeFullLifeIncrease: true, at: contactAt, targetId: targetId, melee: weapon.Melee);
-                critical = !m.Effects.CannotBeCrit
+                critical = CanCritTarget(m, playerStats, contactAt)
                     && RollCriticalStrike(player, WeaponCriticalChanceOverride(defaultCritChance, weapon.LocalSources),
                         ownPenetration, skillRoll: criticalRoll)
                     && GameServer.Core.World.EvasionEntropy.ConfirmsCritical(hitChance, player.AttackAccuracyRandom);
                 ownRolled = damageRoll.CompleteCriticalMultiplier(ownRolled, AreaRng(player), critical, criticalDoubleDamage, lightningLuck);
+                ownRolled = HitRollModifiers.ApplyStrikeDamage(ownRolled, critical, playerStats);
                 if (exertedMore != 1) ownRolled = ownRolled.Scale(exertedMore);
                 long weaponMultiplier = (long)AttackCriticalMultiplier(player, playerStats)
                     + ClawDaggerCriticalBonus(weapon, playerStats, ownPenetration) + criticalRoll.AmbushCritMultiplier
@@ -988,6 +989,8 @@ public static partial class Game
                 ApplyPunishmentOnHitLocked(player, m, contactAt);
                 AlchemistChargeOnHitLocked(player, m, contactAt);
                 NonUniqueFlaskChargeOnHitLocked(player, m, playerStats, contactAt);
+                if (m.Hostile) TryGainLifeFlaskChargesOnEnemyHitLocked(player, contactAt, playerStats);
+                ReplicaHallowOnHitLocked(player, m, contactAt, playerStats);
                 PenanceMarkOnHitLocked(player, m, contactAt);
                 TryRestoreWardOnHitLocked(player, contactAt, playerStats);
                 if (m.Life == 0)
@@ -1015,9 +1018,10 @@ public static partial class Game
                     if (GoreShockwaveForHit(player, playerStats) is { } gore)
                         TriggerGoreShockwaveLocked(player, gore, m.Walk.Position(at), at);
                     HallowOnMeleeHit(player, m, ownPenetration, contactAt, playerStats);
+                    ExcommunicateOnMeleeHit(player, m, ownPenetration, contactAt, playerStats);
                 }
                 m.PlayerHitAt = AreaTime(player);
-                RecordOwnerEnemyHitLocked(player, m, m.PlayerHitAt, playerStats);
+                RecordOwnerEnemyHitLocked(player, m, m.PlayerHitAt);
                 // The "recently" stats (issue #504): hit an enemy, and crit with it when the roll was a critical one.
                 player.RecentEvents.RecordHit(m.PlayerHitAt, critical, attack: true);
                 if (m.Hostile)
@@ -4408,8 +4412,8 @@ public static partial class Game
         if (!dot) RecordMonsterPreHitEsLocked(m, shieldBefore, hitNow);
         uint before = m.Life;
         var hitStats = cullPlayer ?? playerStats;
-        var flaskStats = hitStats;
         if (!dot && allyAt is null) SpiderHitRewardsLocked(player, m, hitNow, hitStats);
+        if (allyAt is not null || ownHit == false) cull = cull with { Proxy = true };
         (m.Life, bool starts) = dot
             ? TakeOwnerDamageLocked(player, m, lifeDamage, rampageSource, playerStats)
             : TakeOwnerHitLocked(player, m, lifeDamage, cull, rampageSource, playerStats, cullPlayer);
@@ -4420,9 +4424,15 @@ public static partial class Game
             {
                 AlchemistChargeOnHitLocked(player, m, hitNow);
                 // Both flask charge rolls can share a single source lookup when the hit has no snapshot.
-                if (allyAt is null && m.Hostile) flaskStats ??= StatSourceValues(player);
+                var flaskStats = hitStats;
+                if (allyAt is null && m.Hostile)
+                {
+                    flaskStats ??= StatSourceValues(player);
+                    TryGainLifeFlaskChargesOnEnemyHitLocked(player, hitNow, flaskStats);
+                }
                 NonUniqueFlaskChargeOnHitLocked(player, m, flaskStats, hitNow);
                 TryRestoreWardOnHitLocked(player, hitNow, hitStats);
+                if (allyAt is null) ReplicaHallowOnHitLocked(player, m, hitNow, flaskStats);
                 if (critical) TriggerConsecrateOnCriticalHitLocked(player, m);
             }
             PenanceMarkOnHitLocked(player, m, hitNow);
@@ -4438,7 +4448,7 @@ public static partial class Game
         if (!dot && allyAt is null)
         {
             m.PlayerHitAt = hitNow;
-            RecordOwnerEnemyHitLocked(player, m, hitNow, flaskStats);
+            RecordOwnerEnemyHitLocked(player, m, hitNow);
             player.RecentEvents.Record(StatConditions.HitEnemy, m.PlayerHitAt);
             GainConvergenceOnHitLocked(player, m, m.PlayerHitAt, hitStats);
         }
@@ -4487,6 +4497,14 @@ public static partial class Game
         SpawnedMonster.NativeKnockback? knockback = null, IReadOnlyDictionary<uint, int>? skillStats = null) =>
         NotifyMonsterHitCore(player, id, m, hit, damage, by, log, melee, sequence, deaths, hitCode, stun,
             critical: critical, impactArt: impactArt, knockback: knockback, skillStats: skillStats);
+
+    /// <summary>Ends a dead magic or rare monster's glow buff (MonsterRarityBuffs). The client kept drawing it on the
+    /// corpse, and the area's buffs sent it again to a player who came in later. Unique monsters have no glow buff.
+    /// Both kill paths (MonsterKilledBy, CommitProjectileKill) call it.</summary>
+    internal static void ClearCorpseRarityLook(Player player, uint id, SpawnedMonster m)
+    {
+        if (MonsterRarityBuffs.Row(m.Rarity) is ushort glow) player.Area.Buffs.ClearRow(id, glow);
+    }
 
     static async Task NotifyMonsterHitCore(Player player, uint id, SpawnedMonster m,
         MonsterHit hit, int damage, string by, bool log = true, bool melee = false, ushort sequence = 0,
@@ -5119,6 +5137,7 @@ public static partial class Game
         playerKill = CountsAsPlayerKill(player, m, playerKill || creditedByGravebind);
         // Guarantee hide_mini_life_bar and Stat.IsDead = 1 are set for every kill path (AreaStats deduplicates).
         SetStats(player, id, [(Stat.HideMiniLifeBar, 1), (Stat.IsDead, 1)]);
+        ClearCorpseRarityLook(player, id, m);
         if (m.HasCurses || playerKill && m.Impale.Stacks > 0 || playerKill && m.Hostile && (HitMarkedMonsters.TryGetValue(m, out _)
                 || !IndexedHitMarkAreas.TryGetValue(player.Area, out _)))
             using (ProjectileMutation(player, advance: false))

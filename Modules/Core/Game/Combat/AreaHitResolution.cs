@@ -748,7 +748,7 @@ public static partial class Game
 
             var resonance = WithResonanceHitLocked(player, skillStats, rolled, snap.ResistMods,
                 snap.Penetration.ResolveTarget(blindedAtContact), at);
-            rolled = resonance.Packet;
+            rolled = HitRollModifiers.ApplyStrikeDamage(resonance.Packet, critical, playerStats);
             // Winter Burial splashes only the cold component after conversion. The direct hit retains every type.
             if (coldSplash)
                 rolled = DamagePacket.Empty.Add(DamageType.Cold, rolled[DamageType.Cold]);
@@ -1116,7 +1116,7 @@ public static partial class Game
                     GainValourFromMeleeLocked(player, m, applied.Value.Life == 0, at, playerStats);
                     CombatRushOnHit(player, skillStats, at);
                     HallowOnMeleeHit(player, m, skillStats, at, playerStats);
-                    ExcommunicateOnMeleeHit(player, m, skillStats, at);
+                    ExcommunicateOnMeleeHit(player, m, skillStats, at, playerStats);
                 }
                 ApplyMonsterReflectToPlayerLocked(player, id, m, taken, directDamage, critical, at, playerStats, skillStats,
                     spell: state.Spell, secondary: state.HitPlan.Kind == SkillHitKind.Secondary);
@@ -1150,7 +1150,7 @@ public static partial class Game
     {
         handCrits = null;
         twiceCritical = false;
-        if (m.Effects.CannotBeCrit) return false;
+        if (!CanCritTarget(m, snap.PlayerStats, at)) return false;
         var player = state.Player;
         var overlay = state.Overlay;
         ushort skillId = state.SkillId;

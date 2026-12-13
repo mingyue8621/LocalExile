@@ -68,15 +68,21 @@ of 10 to twice the skill's radius from the geyser; it does not aim at anyone. It
 
 The module places one instance-owned trial for `map_area_contains_ultimatum` in a map, or rolls one where random league
 content may spawn. Row 24 is "not rolled", so the chance is Expedition's: WorldAreaLeagueChances +0x74 (8 in a map
-area; the Ruthless row in a HardMode league), the map's league stats, then `map_ultimatum_encounter_additional_chance_%`,
+area; the Ruthless row in a HardMode league), the map's primary content bonus, then `map_ultimatum_encounter_additional_chance_%`,
 `map_ultimatum_encounter_chance_+%` and `map_disable_ultimatum_from_chance`. The trial uses the Vaal kill, survival, altar
 defence or stone-circle row, picked by the four objective chance stats.
 The Trialmaster, altar and runes have scoped connection views; trial progress, spawned actors and banked rewards belong to the instance.
 The NPC's native `in_area` state shows choices, hides him during combat and restores him at the result.
-Confirmed `0x016b` choices start a wave; `0x016a` takes rewards from completed rounds once.
+Confirmed `0x016b` choices start a wave. Early withdrawal uses `0x016a`. The last wave pays automatically
+because the client disables the decision buttons without a next reward.
 Leaving or dying during a started trial forfeits that challenger's rewards; survivors continue the shared trial.
 
-The native preview is a manager-1 inventory, created before its ruleset binding and altar-wake event.
+The client binds the HUD during area entry. Include ruleset 114 in the initial area message.
+`0x016d` names two manager-1 inventories, next reward first and earned rewards second. An absent inventory
+uses 0xffffffff. In `0x016f`, a selection other than 0xff locks subsequent choices in this area. Only a forced
+choice should set it. Voluntary votes use `0x0170`.
+The objective bar reads the big-endian float sent in `0x0164` kind 3. The handler at `0x142156ce0`
+writes to instance +0xd7d4, read at `0x14069cd3b`. Clear it for spectators and after the fight.
 Removing an inventory before its first create throws in the client's `0x141d65a40` path.
 Modifier vectors carry raw little-endian zero-based `UltimatumModifiers` rows after big-endian counts.
 The client's `0x14232db30` bounds-checks the index and multiplies by the `0xee` row size; HASH16 entries resolve to null
@@ -96,9 +102,14 @@ and an earlier objective's shots cannot damage a later altar. The kill quota and
 Forfeiture is committed before disconnect cleanup sends; scene views and preview inventories rebuild independently
 of the retained objective, preventing duplicate objects and stale inventory removals after reload or reentry.
 
-The first interaction enrolls up to six living nearby players. Each owns a preview, bank, vote and exit; late arrivals
-cannot enter a started trial. Confirmed votes resolve by majority, with a seeded tie break and a retained real-time
-party decision deadline. Death and seven Ruin stacks forfeit that participant; the remaining challengers can continue.
+The map owner's first confirmation enrolls up to six living nearby players, even if a guest entered the map first.
+Each challenger has a private preview, reward bank and payout.
+Late arrivals and players returning after withdrawal or disconnect spectate without a decision panel or countdown.
+The choice with the most confirmed votes wins, with a seeded tie break and a 30-second party deadline.
+The last remaining challenger has no deadline.
+On timeout or disconnect, the paused tick releases the clock and the next shared area frame resolves the vote.
+Spawning during the paused tick can leave clients receiving attacks before the attacker exists.
+Players who die or reach seven Ruin stacks lose their rewards while the remaining challengers continue.
 Native votes use `0x0170`. A choice holds the instance clock and sends the client pause and Ultimatum stop-time flags;
 Escape-menu unpause cannot release the module hold. Reload restores participants and their individual entitlements.
 Several players can capture separate circles; standing together never multiplies one circle's progress.
@@ -121,22 +132,42 @@ available timings. Totem buffs use `ExecuteGEAL` commands' seven-second duration
 Player and minion degeneration includes maximum-life/energy-shield percentages, typed mitigation and elemental healing.
 Reload retains hazard sources and deadlines. Ruin counts admitted, unblocked hits, including the shade's skill stat.
 Death inside a hazard tick commits forfeiture before deferred cleanup, avoiding re-entry into the trial lock.
+Blistering Cold uses the summoner for cadence and its summoned pustule for the charged state and explosion.
+Ruinous Wager scales the scripted hits and ground damage separately from the wave monsters. The damage
+reduction on the mana-cost lightning choice is inferred from the Atlas wording and applies only to that choice.
+Ordinary hazard exposure grants no Ruin. The shade's skills and higher-tier graveyard zombies can apply it on hit.
 
 The guaranteed Trialmaster round owns its skill rotation, three life gates, frozen sequences, delayed contacts,
 physical/elemental projectiles, spear pulses, tether and hostile currency. The 75% and 25% gates stop time; the 50%
 gate places the native currency objects. `MiscBeams.TrialmasterTether` supplies the chain art.
 A paused-tick hook advances the frozen sequence independently of simulation time; combat contacts resume on area time.
 The standalone Tower of Ordeals fight uses the same gates. Each shrine can be claimed once.
+That legacy map is drop-disabled and has no Atlas node. The 3.29.3d device rejects its Map component
+(`0x141d53480`, `MapDeviceErrorNotMap`). The Utzaal node below accepts Inscribed Ultimatums.
+Send a new stance at least one simulation tick before the attack. Otherwise the client can select
+`BarrageStart` in the preceding stance as Cyclone begins.
 The tether measures from the heart and resolves the snap before removing the heart and chain.
+`TrialMasterBoss.act` puts spear attacks in stance2. The caster effect alone leaves the actor in the wrong stance.
+The ground spear starts pulsing after impact and stops when the 3666 ms retrieval animation begins.
+The spike mortar already launches six projectiles per trigger. Its association with the spike slam, the two melee
+cone timings from the AO damage windows and the spear pulse interval from the nova duration are inferred.
 
-Reward categories include currency, catalysts, cards, equipment, gems, maps and league items. Category chance, tier and
-duplication stats apply; Inscription conversion belongs to the map owner's catalyst reward.
+The 18 reward categories use the client chance modifiers. Map rewards use tiered MapKeys and the fragment pool
+draws pieces of working device sets. Within each category, enabled item weights come from the server drop catalog
+where available. Catalysing and Inscription apply to the map owner alone. Guests keep independent offers.
+
 `UltimatumTrial` component 159 (3.29.3d `0x142511d10` -> `0x1428f0110`) contains the area level, encounter/reward
 hashes, modifier hashes and a conditional card hash or two unique-name hashes. Character and stash SQLite saves retain
 the component in `items.ultimatum_trial`.
 
+The Atlas node `0x49e1` opens the Inscribed Ultimatum in Utzaal. Validate the fixed challenge before the
+device consumes the item. Inventory 66 in manager 0 holds the owner's sacrifice. Confirming `0x016b`
+commits it to the single round. An unconfirmed stake stays recoverable even if the bag and cursor are
+full on disconnect. Players already present can help complete objectives. Only the owner receives a prize,
+and the trial ends if the owner leaves. Currency and card payouts use two legal stacks.
+
 The kill population (up to 24 actors), radius (70 cells), survival duration (15 seconds), circles (1–4, five seconds
-each, eight-cell radius), altar life (50 times a normal guard's base life), reward weights/stack growth, daemon placement
+each, eight-cell radius), altar life (50 times a normal guard's base life), category weights and stacks, daemon placement
 and unexported reach, boss rotation/contact geometry and six-second frozen sequences remain local calibration.
 The retail server's complete population, targeting and reward curves are not exported by the client.
 PR evidence distinguishes retained-state fixtures from normal visible play.
@@ -206,6 +237,11 @@ The pinned client tables supply all twelve Bestiary scarab/lure inputs and seven
 rows. Family lures use BestiaryCapturableMonsters, BestiaryGroups and BestiaryFamilies; Shadowed Crow selects
 AtlasMorriganBeast rather than a similarly named ordinary bird. Herd, Duplicating, Crow, Greed and Fumes modify an
 existing master encounter; they do not independently guarantee one. The base scarabs and legacy lures carry that stat.
+
+Two-Hearted Hunt gives a red beast an extra modifier from its family's spawn tag. The 100% roll grants
+a separate BeastChanceToNotBeConsumed modifier. Its 10–40% value applies at successful Blood Altar settlement.
+Tier odds are estimated. Natural Selection weights red kinds inversely by the number in their Bestiary group,
+an estimate because BestiaryEncounters supplies no rarity weights.
 
 The account/league capture store retains the capturable row, variety, level, rarity, modifiers and separate copy IDs.
 Its source identity prevents repeated kills or reload from crediting the same capture twice. The mission snapshot
@@ -351,11 +387,84 @@ exchanges) enforce level 35+, persist stock across restarts, and apply Runic Ast
 3.29 reward-pool parity (excluding retired Incubators, Timeless Splinters, and Abyss Jewels).
 
 The four Incursion inputs force eligible Alva missions, add the table's 12-16 map packs, increase room population and
-roll the Champions minimum rarity once per incursion. Timelines copies the final incursion's architect outcome once
-per map. Newly found temples randomize room tiers without changing the character's plan. The item retains the eleven
-room hashes and the server graph's open-edge mask. The d-client's item reader format is verified; retail door-bit
-ordering and polarity remain unverified. The past-room terrain section, temple area and its reward encounters remain
-base-module work.
+roll the Champions minimum rarity once per incursion. Killing an architect in the final room with Timelines
+gives one Chronicle when the room ends. It randomizes the copy’s tiers independently of the saved plan.
+Treasure Hunt enables cursed treasures. Each costs eight seconds to open.
+The additional rare rewards for killing architects guarantee one Temple modifier per item.
+The Omnitect rolls the four room bonuses for those rares independently.
+Base types and weights for these modifiers are estimates.
+If the low-level architect pool runs out, a former challenger can return to finish the plan.
+At completion the Shrine of Empowerment and Sanctum of Unity upgrade one or two connected
+neighbours. The Temple Nexus upgrades every eligible neighbour, even across closed passages.
+This happens once, before saving the finished rooms or making a Chronicle.
+
+After 12 incursions Alva offers Enter Temple and Take Temple Chronicle.
+The first option opens six portals at a free map device in the player's hideout or the Karui Shores.
+Use a hideout to share these portals with a party. Each player sees only their own portals in Karui Shores.
+Elsewhere and when another map has portals left, Alva takes the player straight in once.
+At the map device, select the Temple of Atzoatl node next to Cage to open a Chronicle.
+The single-item recipe uses Atlas node `0x329b` and grants six portals.
+It uses the same level, room mods and connections.
+The panel, the Chronicle and the terrain plugin share the client's room and passage order.
+The panel reads 26 open passage bits starting at byte 29 of the plan.
+Character saves retain the original graph order and store closed passages.
+
+The map owner starts the room. Anyone inside can kill an architect or open a passage for that plan.
+The owner’s plan saves at timeout. Monster loot and cursed treasure fall beside Alva on return.
+Stones of Passage drop inside the room and expire with it (ClientStrings 4002–4003).
+If the owner leaves before timeout, party members return to Alva and the room resets without paying out.
+Once the plan saves, losing a connection during the return still spends the portal and pays the room once.
+On 3.29.3d, sending `0x7b` kind `0x18` with value 0 reopens the panel. Use only `0x223` to clear the active room.
+
+Armour and weapon caches can be tile markers. Other caches and strongboxes use the room's markers.
+The client supplies chest weights, Ruthless pools and implicit modifiers, including +350% quantity
+on cursed treasure. Base item counts and the contents of each themed pool remain estimates.
+Room Vial weights at tier III total 9932. The Omnitect makes one estimated roll out of 10,000
+in addition to the world boss pool. Both respect each Vial's minimum drop level.
+The Breach room places one Unstable Breach per tier, with 10% and 20% faster time at tiers II and III.
+Ahuana drops an additional unique at every sacrifice tier outside Ruthless.
+In Ruthless the alternate room descriptions in `IncursionRooms.__col19` match the modifiers in
+`__col20`. An empty alternate list removes the normal bonuses, including faster Breaches.
+Both Alva and the map device apply the league’s mod values.
+
+The Temple seed selects one of seven Tempests from the room weights. Player and monster durations
+use the two millisecond fields in `ExplodingStormBuffs` in that order, an inference.
+Spirits at room markers supplement the roaming count. The three Torment tiers add 5/5/5 roaming
+spirits normally and 3/5/0 in Ruthless. Sadist's Den grants one possession per architect and
+Omnitect in Ruthless. Its normal description says several, estimated at two. The green egg clusters use the same caustic effect as
+the two linked clusters. Distant spike waves and darts keep their clocks while offscreen.
+
+The Locus of Corruption and Doryani's Institute each give the map owner one use.
+The button spends a hidden currency in inventory row 38.
+Closing the window or trying an invalid target preserves the charge.
+The charge also expires on a successful double corruption that destroys the item.
+
+The Throne of Atziri needs its `ArenaCenter` marker in the client for empowered casts.
+`Atziri.act` supplies the 18 spear contacts, 10 or 20 Storm Call marks and 6 or 10 Flameblast stages.
+Storm Call chains at 80 ms or 125 ms. The impact radius inferred from the art, the starting action
+index for marker placement and the Flameblast radius per stage are estimates.
+
+At half life the Omnitect stops attacking while Energised Phantasms approach.
+Killing a phantasm prevents its share of the shield refill.
+The eight starting positions come from the boss room's movement markers.
+Wave size, shield increments and the timeout for blocked phantasms are estimates.
+The Forge and Lightning rooms activate attacks at the Omnitect's turret and wall positions.
+Each lightning initiator starts five pairs of wall turrets. Tier III adds the perpendicular bank.
+The client scripts give the 1.5 second charge and 250 ms contact delay.
+Forge sweeps cast for six seconds and cool down in eight. The sweep can hit from 1.497 to
+4.503 seconds into the cast, the spray events in `VaalSaucerTurret9.ao`. The Hatchery activates nine spider
+spawners, adds two golems at tier II and switches to Augmented Hatchlings at tier III.
+Wall volley spacing, sweep coverage and the interpretation of the spawner interval are estimates.
+
+The Altar of Sacrifice takes one unique equipment item. Tier II and III keep its item class.
+At tier III a matching vial upgrades the unique instead. The eleven pairs come from
+`IncursionUniqueUpgradeComponents`. The equipment and vial share inventory row 32.
+Unused inputs return to the backpack on leaving when space permits.
+
+Explosives rooms place one Flashpowder Cache per tier.
+The Temple needs `IncursionTempleRules` on entry for Place Explosives to appear while carrying a keg.
+Party members can open caches and spend one keg per wall or Sealed Coffer. Leaving drops unused kegs in the Temple.
+Only the owner can spend a charge at the corruption, gem or sacrifice altars.
 
 Jun's Investigation uses the game's board and choice windows. The 3.29.3d client reads a 187-byte block after
 `0x024a` and four bytes after `0x0248` (target, partner, action, division). The board places four six-byte divisions
@@ -385,13 +494,19 @@ The first Act 9 encounter in the Vastiri Desert or Foothills requests a fort (ar
 Fort walls, healing totems and turrets occupy room points. Each living wall closes both hull layers
 for everyone present, including players joining after a restore. The totems grant 225% life regeneration per
 minute after a one-second cast. The nearest available totem supports one member at a time.
-Intervention fails when the owner dies. Research pairs the evidence and scientist markers in each room.
+A party death fails an active field Intervention while any attacker still fights. Safehouses are exempt.
+Research pairs the evidence and scientist markers in each room.
 A surviving scientist destroys its evidence after four damage stages. Only the Syndicate Conduit has
 BetrayalScientistReflectionBeam. Its short_beam_01 clip connects at 600 ms. The bounce order, two-cell
 half-width and use of the secondary duration (300 ms) between reflectors are estimates, as are the
 eight-second evidence pulses and one surviving cache requirement. Carts follow walkable ground from
-their three positions, staying put without a route. Cart speed and escape distance are estimates.
-A failed encounter leaves no choices.
+their three positions. A straight route that clears all three rounded tracks can substitute for a
+longer path. Travel speed (7 cells per second on a path, 4 in formation) and escape distance are estimates.
+On a live party join eight seconds into a Dunes convoy, the client needed the remaining travel after
+the create frame. Replaying a retained MoveTo sent the guest back to the original cart position.
+A failed field encounter leaves no choices. Keep it ticking until every removal and the party's tracker
+updates finish. A lost convoy or laboratory gets Jun's failure line (2160 or 2163). An unavailable
+primary member instead fails the job silently.
 
 The Conduit's Arc has zero chains and contacts at 366 ms. Stormcell's pulse uses the cast contact
 plus GeometryAttack 101's 750 ms delay. The Fabricator's grenade carries the separate explosion
@@ -489,7 +604,10 @@ release 16 and 3 shots. Unearth has 12 releases of three projectiles. Each peer 
 contacts, with one visible flight per projectile. Salvo angles are inferred.
 Execution records Bloodline witnesses and rolls loot. BetrayalCatarinaFinal.ot delays drops by 13 seconds.
 Chest and boss drops enter the instance before their animations finish so a disconnect cannot reroll them.
-Each rune locks the next life interval until a player charges it. Partial charge survives a module reload.
+Each rune locks the next life interval. ExecuteGEAL id 16 grants Blackflame Ignite (1257, 1,000 fire damage
+per minute) within 200 cells of the pillar. Targeting every eligible entrant is an estimate. Marked players
+within 18 cells of the rune gain Ritual of Undeath (1260) and charge it at one shared rate. Partial charge
+survives a module reload.
 The Garden groups ground and tomb spawners by nearest rune. TableMonsterSpawners 198–201 supply the waves.
 GeometryAttack IDs 165 and 167 give the volatile radius (20) and pillar delay (850 ms).
 The pillar uses MiscAnimated 2724 and treats the rectangle's 50 cells as full width over 110 cells of travel.

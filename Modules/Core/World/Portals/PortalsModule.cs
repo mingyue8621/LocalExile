@@ -44,6 +44,8 @@ public sealed class PortalsModule : IModule
     public void Load(IModuleContext module)
     {
         LoadData();
+        var stopping = module.Lifetime.Stopping;
+        RegisterDeviceOpener(stopping);
         GameEvents.AreaQuestFlags.Add(module.Manifest.Id, TransientMapAreaFlags);
         GameEvents.ArrivalSpot.Add(module.Manifest.Id, (player, kind) =>
             kind == InstanceTransfer.TransitionTownPortal ? TownPortalSpot(player) : null);
@@ -64,6 +66,7 @@ public sealed class PortalsModule : IModule
         // The portals a player can take are their own view (each keeps its own portal state): theirs alone to see.
         GameEvents.PlayerEntered.Add(module.Manifest.Id, async player =>
         {
+            var previousView = Program.ViewOf.Value;
             Program.ViewOf.Value = player;
             try
             {
@@ -92,25 +95,20 @@ public sealed class PortalsModule : IModule
                         for (int i = 0; i < 250 && !player.Closed && !player.Connection.LockstepClient; i++) await Task.Delay(10);
                         Console.WriteLine($"[gateway] {player.Connection.Remote} 区域生成：帧已启动={player.Connection.WorldOutput.Started} lockstep={player.Connection.LockstepClient}，开始放置传送门/摆设");
                         if (player.Closed || player.Layout.Hash != area || player.InstanceNumber != instance) return;
-                        await Step("回城门", () => SpawnTownPortals(player));
-                        // 上游的 Game.SpawnHideoutDevice 取代了本地的 SpawnHideoutDoodads：
-                        // 装置变体（含按钮与碰撞）、宠物与装饰都在里面。
+                        // 上游顺序：装置（含按钮与碰撞、宠物、装饰）→ 终局城镇装置 → 地图返回门 → 回城门 → 跟随装置实例 → 地图门。
                         await Step("藏身处装置", () => global::Game.SpawnHideoutDevice(player));
                         await Step("终局城镇装置", () => global::Game.SpawnEndgameTownDevice(player));
                         await Step("地图返回门", () => SpawnMapReturnPortal(player));
+                        await Step("回城门", () => SpawnTownPortals(player));
                         // 藏身处实例在最后一个人离开六分钟后消失，装置也跟着消失：那一局的传送门原本立在那里，
                         // 现在跟随角色来到脚下这个实例，所以要在摆门之前把它们挪过来。
-                        await Step("跟随装置实例", () => PortalsRules.FollowDeviceToThisInstance(player));
-                        // Everyone in a hideout/campaign device instance sees the same run's portals; in Karui Shores, each player sees their own.
-                        if (player.Layout.Id == MapDevice.EndgameTownArea)
-                        {
-                            if (MapDevice.OpenOf(CharacterName(player)) is { PortalsLeft: > 0 } ownOpen
-                                && (ownOpen.Entrance ?? ownOpen.ReturnTo) is { } ownOrigin
-                                && ownOrigin.Area == player.Layout.Hash && ownOrigin.Instance == player.InstanceNumber)
-                                await Step("地图装置的门（自己的）", () => SpawnMapPortals(player, ownOpen, firstAfterMs: MapPortalEntryMs, standing: true));
-                        }
-                        else if (MapDevice.AtEntrance(player.Layout.Hash, player.InstanceNumber) is { PortalsLeft: > 0 } open)
-                            await Step("地图装置的门", () => SpawnMapPortals(player, open, firstAfterMs: MapPortalEntryMs, standing: true));
+                        await Step("跟随装置实例", () => PortalsRules.FollowDeviceToThisInstance(player, stopping));
+                        // 上游把两种情形收成一个 open，由 RestoreMapPortals 自己校验观者与这一局的余量
+                        // （EndgameTownArea 只看自己的那一局，其余看入口装置）。
+                        var open = player.Layout.Id == MapDevice.EndgameTownArea ? MapDevice.OpenOf(CharacterName(player))
+                            : MapDevice.AtEntrance(player.Layout.Hash, player.InstanceNumber);
+                        if (open is { PortalsLeft: > 0 })
+                            await Step("地图装置的门", () => RestoreMapPortals(player, open, stopping));
                     }
                     catch (Exception e)
                     {
@@ -119,7 +117,7 @@ public sealed class PortalsModule : IModule
                     finally { Program.ViewOf.Value = previousView; }
                 });
             }
-            finally { Program.ViewOf.Value = null; }
+            finally { Program.ViewOf.Value = previousView; }
         });
         GameEvents.ObjectUse.Add(module.Manifest.Id, async (player, use, requestedAt) =>
         {

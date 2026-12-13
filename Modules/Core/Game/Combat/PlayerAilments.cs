@@ -18,6 +18,9 @@ public static partial class Game
         get(Stat.ActiveSkillIgniteDamagePlusPctFinal))
     {
         NeverFreeze = get(Stat.NeverFreeze) != 0,
+        MinimumChill = Math.Max(get(Stat.ChillMinimumSlowPct), get(Stat.ChillMinimumSlowPctFromSkill)),
+        MinimumShock = get(Stat.ShockMinimumDamageTakenIncreasePct),
+        AllDamageCanChill = get(Stat.AllDamageCanChill) != 0,
         PhysicalDamageCanChill = get(Stat.PhysicalDamageCanChill) != 0,
         AllDamageCanIgnite = get(Stat.AllDamageCanIgnite) != 0 || get(Stat.AllDamageCanIgniteFreezeShock) != 0,
         AllDamageCanFreeze = get(Stat.AllDamageCanFreeze) != 0 || get(Stat.AllDamageCanIgniteFreezeShock) != 0,
@@ -80,7 +83,7 @@ public static partial class Game
                     || MonsterSuppressedByLinkBeamLocked(player, attacker, stats, now)))
             || !baseHit.Components.Concat(taken.Components).Any(c => DamageTypes.IsElemental(c.Type))
                 && !settings.AllDamageCanIgnite && !settings.AllDamageCanFreeze && !settings.AllDamageCanShock
-                && !settings.PhysicalDamageCanChill && Get(Stat.AllDamageTakenCanChill) == 0) return;
+                && !settings.AllDamageCanChill && !settings.PhysicalDamageCanChill && Get(Stat.AllDamageTakenCanChill) == 0) return;
         // Ailment damage is a separate ordinary roll from the pre-hit range. Hit luck and the hit's critical
         // multiplier cannot alter its distribution; non-damaging ailments still use the actual mitigated hit.
         bool blocksIgniteFromSource = Get(Stat.CannotBeIgnitedByIgnitedEnemies) != 0
@@ -497,6 +500,7 @@ public static partial class Game
             effects[Stat.BaseAttacksPoison] != 0 ? 100 : effects[Stat.ChanceToPoisonOnHitWithAttacksPct]);
         poisonChance = ActorScale.Saturate((long)poisonChance + Player(Stat.ChanceToBePoisonedPct));
         if (bleedChance <= 0 && poisonChance <= 0) return;
+        var victim = DamagingAilmentDefencesAt(player, now, Player);
         // Damaging ailments roll their base independently of the hit's roll, before victim mitigation.
         var rolled = hit.Roll(player.IncomingHitRandom);
         double physical = rolled[DamageType.Physical].Min;
@@ -521,7 +525,7 @@ public static partial class Game
             player.IncomingAilments.ApplyBleed(now, physical * 0.70 * more
                 * (critical ? PlayerElementalAilments.MonsterCriticalAilmentMultiplier : 1)
                 * Math.Max(0, 1 + bleedFinal / 100.0), seconds, source,
-                victim: Player, durationFactor: LetheShadeAilmentDuration(Player));
+                victim: victim, durationFactor: LetheShadeAilmentDuration(Player));
         }
         if (poisonChance > 0 && poisonable && Player(Stat.CannotBePoisoned) == 0
             && Player(Stat.ImmuneToPoison) == 0
@@ -537,7 +541,7 @@ public static partial class Game
             player.IncomingAilments.ApplyPoison(now, poisonBase * 0.30 * more
                 * (critical ? PlayerElementalAilments.MonsterCriticalAilmentMultiplier : 1)
                 * Math.Max(0, 1 + poisonFinal / 100.0), seconds, source,
-                victim: Player, durationFactor: LetheShadeAilmentDuration(Player));
+                victim: victim, durationFactor: LetheShadeAilmentDuration(Player));
         }
     }
 

@@ -166,7 +166,7 @@ public static partial class Game
     }
 
     /// <summary>One gameplay pump and one presentation consumer per connection, regardless of projectile count.</summary>
-    public sealed partial class ProjectileSession : IProjectileWorld, IProjectileRuntime
+    public sealed partial class ProjectileSession : IOrderedProjectileWorld, IProjectileRuntime
     {
         public readonly Player Player;
         readonly int epoch;
@@ -886,7 +886,7 @@ public static partial class Game
         // The runtime asks for the actors at every step of the simulation, thousands of times a second in a crowd, and
         // a new record and position function for each monster each time was a third of what a step cost. A monster keeps
         // its record for as long as what the record says stands: its id, its walk (the function reads that walk), its
-        // side and its size. The list itself is new every time: the runtime holds one while a hit changes the next.
+        // side and its size. Each nested advance uses a separate list so a hit cannot overwrite the previous one.
         readonly Dictionary<SpawnedMonster, (uint Id, object Walk, bool Hostile, int Size, ProjectileActor Actor)> actorOf =
             new(ReferenceEqualityComparer.Instance);
         readonly List<EntityId> nearActorIds = [];
@@ -911,7 +911,7 @@ public static partial class Game
             if (Player.PlayerLife > 0)
                 InOrder(result, playerActor ??= new(new(Player.Id, epoch), 1,
                     t => Vector(Player.Walk.Position(t / (double)ProjectileRuntime.QuantaPerSecond)), 0)
-                    { Size = LivingCollision.PlayerSize });
+                    { Size = LivingCollision.PlayerSize, InsideEndpoints = (from, until) => InsideEndpoints(Player.Walk, from, until) });
         }
 
         public ProjectileActor? Actor(ProjectileActorKey key, long at)
@@ -941,8 +941,15 @@ public static partial class Game
 
         public IReadOnlyList<ProjectileActor> Actors(long from, long until)
         {
+            var result = new List<ProjectileActor>();
+            CollectActors(from, until, result);
+            return result;
+        }
+
+        public void CollectActors(long from, long until, List<ProjectileActor> result)
+        {
             var living = Player.Area.SyncLivingMonsters();
-            var result = new List<ProjectileActor>(living.Count + Player.Totems.All.Count + 1);
+            result.EnsureCapacity(living.Count + Player.Totems.All.Count + 1);
             for (int i = 0; i < living.Count; i++)
             {
                 var (id, monster) = living[i];
@@ -959,7 +966,6 @@ public static partial class Game
             AddTotemsAndPlayer(result);
             AddHydrosphereActors(result, from);
             AddTornadoActors(result, from);
-            return result;
         }
 
         public IReadOnlyList<ProjectileActor> ActorsNear(ProjectileVector centre, double radius, long at)
@@ -987,13 +993,17 @@ public static partial class Game
         // Its own method: a lambda in the loop above made the loop keep its walk in a new closure at every monster of
         // every call (24 bytes each), also when the kept record was used.
         static ProjectileActor MonsterActor(ProjectileActorKey key, PlayerWalk walk, bool hostile, int size) =>
-            new(key, hostile ? 2 : 1, t => Vector(walk.Position(t / (double)ProjectileRuntime.QuantaPerSecond)), 0) { Size = size };
+            new(key, hostile ? 2 : 1, t => Vector(walk.Position(t / (double)ProjectileRuntime.QuantaPerSecond)), 0)
+                { Size = size, InsideEndpoints = (from, until) => InsideEndpoints(walk, from, until) };
+
+        static bool InsideEndpoints(PlayerWalk walk, long from, long until) =>
+            walk.InsideEndpoints(from / (double)ProjectileRuntime.QuantaPerSecond, until / (double)ProjectileRuntime.QuantaPerSecond);
 
         readonly System.Runtime.CompilerServices.ConditionalWeakTable<TotemState.Totem, ProjectileActor> totemActors = [];
         ProjectileActor TotemActor(TotemState.Totem totem)
         {
             if (totemActors.TryGetValue(totem, out var kept)) return kept;
-            totemActors.Add(totem, kept = new(new(totem.Id, epoch), 1, _ => Vector(totem.At), 0));
+            totemActors.Add(totem, kept = new(new(totem.Id, epoch), 1, _ => Vector(totem.At), 0) { InsideEndpoints = static (_, _) => true });
             return kept;
         }
 
@@ -1441,7 +1451,7 @@ public static partial class Game
             // Base chance/multiplier belong to release; conditional owner state is read at this contact.
             var weaponLocal = shot.WeaponAttack ? shot.WeaponLocal : null;
             bool twiceCritical = false;
-            bool critical = !target.Effects.CannotBeCrit
+            bool critical = CanCritTarget(target, player, at)
                 && RollCriticalStrikeCore(Player, WeaponCriticalChanceOverride(chance, weaponLocal), out twiceCritical,
                     shot.SkillStats, attack: !shot.Spell, spell: shot.Spell, shot.CriticalRoll, player,
                     forced: false, random: null, shot.FinalSpellRepeat)
@@ -1457,7 +1467,7 @@ public static partial class Game
             var resonance = canBenefitResonance
                 ? WithResonanceHitLocked(Player, shot.SkillStats, rolled, shot.ResistanceMods, shot.Penetration.ResolveTarget(targetBlinded), at)
                 : (Packet: rolled, Mods: shot.ResistanceMods, Penetration: shot.Penetration.ResolveTarget(targetBlinded));
-            rolled = resonance.Packet;
+            rolled = HitRollModifiers.ApplyStrikeDamage(resonance.Packet, critical, player);
             bool projectileAttack = !shot.Spell
                 && (shot.ProjectileAttack ?? (shot.Effect < 0 || SkillsFor(Player).IsProjectile(shot.Effect)));
             bool kineticism = projectileAttack && player.GetValueOrDefault(Stat.KeystoneBarbedTips) != 0;

@@ -14,34 +14,24 @@ public static class SkillArtBase
         ["Sweep"] = 2, ["SweepAltX"] = 2, ["SweepAltY"] = 2,
     };
 
-    /// <summary>The skill_art_variation the skill sends: its base plus the worn effects' (0 when none is worn).
-    /// <paramref name="own"/> is the skill's own GrantedEffects value (<c>SkillCatalog.ArtVariation</c>), which every
-    /// skill with a variant carries (Arc 10, Firestorm 30, Leap Slam 19); the table above only covers the Sweep gems
-    /// that have no value of their own. <paramref name="variants"/> is the fewest variants the skill's SkillArtVariations
-    /// row defines: the value indexes that list, so one at or past it (molten_shell 8 of 8, tornado 2 of 2) is dropped
-    /// rather than read as a slot the row does not have. A negative count means the skill has no art row at all.</summary>
-    public static int Variation(string? effectId, int worn, int own = 0, int variants = 0)
-    {
-        int baseValue = own > 0 ? own : effectId is not null && Bases.TryGetValue(effectId, out int b) ? b : 0;
-        int total = baseValue + worn;
-        if (total <= 0 || variants < 0) return 0;
-        return variants == 0 || total < variants ? total : 0;
-    }
+    /// <summary>The skill_art_variation the skill sends: its base plus the worn effects' (0 when none is worn).</summary>
+    public static int Variation(string? effectId, int worn) =>
+        (effectId is not null && Bases.TryGetValue(effectId, out int b) ? b : 0) + worn;
 
-    /// <summary>Writes the variation the skill sends, and removes one that reaches past the row's variants: the client
-    /// would read a slot the row does not have (steelskin with a worn effect sent 955 of its three variants,
-    /// 2026-12-02). A skill with no art row keeps the worn value as it was: it does not index a variation list (Raise
-    /// Zombie's Mummy effect selects its model with it).</summary>
-    public static void Apply(IDictionary<uint, int> stats, uint key, string? effectId, int own = 0, int variants = 0)
+    /// <summary>The skill_art_variation a player's skill sends, as the client expects it: the effect's own base
+    /// (GrantedEffects' art variation column, <see cref="SkillCatalog.ArtVariation"/>) plus the worn effects'. The worn
+    /// value counts from that base: Arc's base is 10 (WithCurve) and its effects give -6 (PurpleMTX, 4), -4 (Automaton),
+    /// -3 (Sulphite) and -2 (Celestial); Ice Spear's 3, Leap Slam's 19, Firestorm's 30 and Sunder's 5 work the same way.
+    /// Sent alone, a negative worn value crashed the client ("failed trying to access data from index 0 of skill art data
+    /// (arc:-6, )"). A sum outside the skill's art variants (SkillArtVariations.Variants) falls back to the worn value,
+    /// then to 0 (the default art); a skill with no art row keeps a nonnegative legacy variation.</summary>
+    public static int Variation(SkillCatalog catalog, int effect, int worn)
     {
-        int worn = stats.TryGetValue(key, out int current) ? current : 0;
-        int total = (own > 0 ? own : effectId is not null && Bases.TryGetValue(effectId, out int b) ? b : 0) + worn;
-        if (variants > 0 && total >= variants)
-        {
-            stats.Remove(key);
-            return;
-        }
-        int art = Variation(effectId, worn, own, variants);
-        if (art != 0) stats[key] = art;
+        if (catalog.ArtVariantCount(effect) is not int count || count <= 0)
+            return Math.Max(0, Variation(catalog.EffectId(effect), worn));
+        int own = catalog.ArtVariation(effect);
+        if (own == 0 && catalog.EffectId(effect) is { } id && Bases.TryGetValue(id, out int known)) own = known;
+        static bool Valid(int v, int n) => v >= 0 && v < n;
+        return Valid(own + worn, count) ? own + worn : Valid(worn, count) ? worn : 0;
     }
 }
