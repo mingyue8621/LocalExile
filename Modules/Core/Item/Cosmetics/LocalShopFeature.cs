@@ -287,6 +287,18 @@ public static class LocalShopFeature
         }
 
         uint points = PointsOf(player);
+        // A cosmetic is bought once. The store page keeps offering 购买 after a purchase — its tile re-marks 已拥有 only
+        // from the owned list it read when the window opened, and the list pushed after a purchase does not redraw it —
+        // so a second click used to grant the same records again and charge again (live 2026-12-13 08:11: HarmonyPack
+        // bought twice, five seconds apart). Refusing here is what the official server does.
+        var owned = CombinedOwned(player).Select(r => r.MtxTypeHash).ToHashSet();
+        var missing = hashes.Where(hash => !owned.Contains(hash)).ToList();
+        if (missing.Count == 0)
+        {
+            Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\": already owned, nothing to grant");
+            await RefuseBuy(player, "你已拥有该商品", $"0x012d shop buy \"{req.PackageId}\" already owned");
+            return;
+        }
         if (price > points)
         {
             Console.WriteLine($"[gateway] {who} <= 0x012c shop buy \"{req.PackageId}\": costs {price}, the account has {points}");
@@ -294,7 +306,7 @@ public static class LocalShopFeature
             return;
         }
 
-        if (!TryGrant(player, hashes, out var granted, out string? error))
+        if (!TryGrant(player, missing, out var granted, out string? error))
         {
             await RefuseBuy(player, error ?? "无法发放该商品", $"0x012d shop buy \"{req.PackageId}\" refused: {error}");
             return;
@@ -304,10 +316,9 @@ public static class LocalShopFeature
             $" (extra \"{req.Extra}\", quantityOrPrice {price}, flags {req.Flags}):" +
             $" {granted.Count} record(s) granted for {price} shop points, {remaining} left");
 
-        // The order is the reverse-engineered one for 0x012c: the records first (one 0x0204 each, which is what the tile
-        // and the panel mark the cosmetic from), then the purchase result, then the balance. Sending a record twice (once
-        // for each list) or re-pushing the whole 0x01f4 lists afterwards leaves the store page stuck on "购买中…", so this
-        // path stays minimal: exactly what the official server sends, nothing more.
+        // The order is the reverse-engineered one for 0x012c: the records first (one 0x0204 each, which is what the
+        // panel's record lists take), then the purchase result, then the balance. Nothing may jump this queue: a 0x01f4
+        // that arrives before the 0x012d result leaves the store page stuck on "购买中…".
         foreach (var record in granted)
         {
             await Send(player, InstanceMicrotransactions.RecordUpsert(record, isStore: true, isGuild: false, justReceived: true),
@@ -326,8 +337,14 @@ public static class LocalShopFeature
             $"0x012d shop buy succeeded (\"{req.PackageId}\", code {settings.BuyResultCode}, msg \"{resultMessage}\")");
         await Send(player, InstanceShop.EncodePoints(remaining),
             $"0x0131 local offline shop points ({remaining})");
+        // And last, after the result: a store tile's 已拥有 mark is drawn from the store's own owned list (0x1f4 flags 1),
+        // which the client asks for once per session and re-marks only when that list's event fires. The incremental
+        // 0x0204 above fills the record lists but leaves an open store window on 购买, so the whole store list goes out
+        // again here — live 2026-12-13 01:57: purchase succeeded twice and the tile still read 购买.
+        await CosmeticsFeature.AnswerMtxRequest(player, InstanceMicrotransactions.Lists.StoreOwned);
         Console.WriteLine($"[gateway] {who} 0x012c answered: {granted.Count} x 0x0204," +
-            $" 0x012d code {settings.BuyResultCode} msg \"{resultMessage}\", 0x0131 {remaining}");
+            $" 0x012d code {settings.BuyResultCode} msg \"{resultMessage}\", 0x0131 {remaining}," +
+            $" 0x01f4 store owned list re-sent");
     }
 
     /// <summary>Answers a refused purchase both ways the client understands: the 0x012d result and the JSON error the
