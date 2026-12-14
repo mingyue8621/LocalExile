@@ -139,7 +139,12 @@ public static partial class Game
     /// <summary>The area's stat buffs on a player's entity changed (AreaStatBuffs): its pools and sources are built again.</summary>
     internal static void PlayerStatBuffsChanged(Player player)
     {
-        if (!FrameStatsOf.TryGetValue(player, out var frame) || frame.Graph is not { } graph) return;
+        if (!FrameStatsOf.TryGetValue(player, out var frame) || frame.Graph is not { } graph)
+        {
+            if (!player.Closed && !player.LeavingArea && player.Pools.Level > 0 && player.Area is not null)
+                RebuildPools(player);
+            return;
+        }
         RebuildPools(player);
         graph.MarkRule((int)PlayerStatStep.Sources);
         // The client's panel and skills follow them, once for the frame.
@@ -400,7 +405,8 @@ public static partial class Game
         // Revisions only increase, so reloading several providers together needs just one rebuild.
         long sourcesRev = statsRev + GameEvents.PlayerStatSources.Revision + GameEvents.PoolSources.Revision
             + GameEvents.ItemStatSources.Revision + GameEvents.ItemExtraMods.Revision + GameEvents.GrantedPassives.Revision
-            + GameEvents.RequirementAttribute.Revision + GameEvents.RequirementExemptions.Revision;
+            + GameEvents.RequirementAttribute.Revision + GameEvents.RequirementExemptions.Revision
+            + GameEvents.EquipmentHandRules.Revision;
         if (frame.SourceHooksRevision != sourcesRev)
         {
             if (frame.SourceHooksRevision >= 0)
@@ -695,6 +701,10 @@ public static partial class Game
         if (SkillStatDeltasAtGate(player, skills, out bool detonate) is { } deltas)
         {
             RecordSkillDeltas(player, skills, detonate);
+            // Unlike SendSkills, stat-only callers have no separate cooldown send after this batch.
+            foreach (var state in player.SingleUseCooldowns.Values)
+                if (state.NativeRefreshDue(player.Connection.ServerFrame))
+                    return DueCooldownRecord(player, player.ProjectileEpoch) is { } cooldown ? [.. deltas, cooldown] : deltas;
             return deltas;
         }
         var batches = InstanceEntities.PlayerSkillsChangeBatches(player.Id, skills, [], canDetonateMines: detonate = CanDetonateMines(player));

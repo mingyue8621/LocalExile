@@ -6,6 +6,9 @@
 ## 3. 玩法
 
 ### 角色成长：天赋树剩下的部分
+- Verify removed-node recovery across mod changes with a full inventory and multiple account Atlas presets.
+
+### Character progression: the rest of the Passive Skill Tree
 
 - **已知：** 经验、等级、S→C 0x33 与 C→S 0x34（分配）都可用（[15](../docs/protocol/15-progression.md)）。
 - **已知：** 在 Bestel 处花金币洗点（C→S 0x36 / 0x37）与精通（0x35）都可用。

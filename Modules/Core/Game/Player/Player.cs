@@ -314,6 +314,7 @@ public static partial class Game
         player.PetrifiedBlood.Clear();
         player.LeechDisplay.Clear();
         player.Lifetap.Clear();
+        PresentLifeSpent(player, player.Id, 0);
         player.AuraStatsDirty = ended.Count > 0 || petrifiedEnded || triggersEnded || player.AuraStatsDirty;
         player.Pools = PoolsFor(player, player.Pools.Level);
         player.ApplyMovementSpeed();
@@ -355,6 +356,7 @@ public static partial class Game
         }
         FortificationOf(player).Clear();
         LeechOf(player).Clear(AreaTime(player));
+        player.RecentEvents.Forget(StatConditions.SpentMana);
         ClearRageOnDeath(player);
         EndTimedUnholyMightLocked(player);
         ClearGhorrHunger(player);
@@ -945,6 +947,8 @@ public static partial class Game
         float Final(uint name) => Factor(get(name));
         bool totem = get(Stat.IsTotem) != 0, handCast = get(Stat.CastingSpell) != 0 && get(Stat.IsNotHandCast) == 0;
         float modules = 1;
+        if (player is not null && get(Stat.CastSpeedPlusPctFinalWhileHoldingFishingRod) != 0)
+            modules *= Factor(PhreciaNodeStats.CastSpeedWithFishingRodUnlessMod(player, get));
         if (player is not null && GameEvents.CastSpeedMore.Any)
             foreach (var run in GameEvents.CastSpeedMore.For(player)) modules *= Factor(run(player, get));
         float final = Final(Stat.ActiveSkillCastSpeedPlusPctFinal) * 100 * Final(Stat.RighteousFireCastSpeedPlusPctFinal)
@@ -1281,8 +1285,8 @@ public static partial class Game
             Note($"righteous_fire (BuffDefinitions row {RighteousFireBuffRow}) from skill 0x{current.Skill:x4}, " +
                 $"art variation {variation} (BuffVisuals {buffVisual?.ToString() ?? "the row's"} / {auraVisual?.ToString() ?? "the row's"}, ring {ringAo ?? "none"}), " +
                 $"exact source {sourceLabel}, radius {initialRadius}, " +
-                $"{RighteousFireBaseDps(player, current, self: false):0.#} base DPS to enemies, " +
-                $"{RighteousFireBaseDps(player, current, self: true):0.#} base DPS to the player");
+                $"{RighteousFireBaseDps(player, current, supported.Stats, self: false):0.#} base DPS to enemies, " +
+                $"{RighteousFireBaseDps(player, current, supported.Stats, self: true):0.#} base DPS to the player");
         }
         // The big burning circle is not a buff visual: it is MiscAnimated RighteousFireRing, an effect object of its own
         // (EffectObject), attached to the player: the client carries it along itself, so it stays on the player whatever
@@ -1355,9 +1359,6 @@ public static partial class Game
                 if (!PlayerUpdatesCurrent(player, state)) return;
             }
             await SendTemporaryAuraExpiry(player);
-            if (!PlayerUpdatesCurrent(player, state)) return;
-            if (player.BladefallTrarthus is { PaysLife: true, OutOfLife: true })
-                await EndBladefallTrarthus(player, "out of life");
         });
         if (VerifyPresentations)
             EveryAsPlayer(player, PlayerTickMs, () => PlayerUpdatesCurrent(player, state), player =>
@@ -1632,6 +1633,7 @@ public static partial class Game
             _ => RecoveryStat(key),
         };
         var cachedRf = player.RighteousFire;
+        double cachedSelfBurn = 0;
         var rates = RecoveryRates.GetOrCreateValue(updates);
         EveryFrameAsPlayer(player, () => PlayerUpdatesCurrent(player, updates), async player =>
         {
@@ -1666,7 +1668,8 @@ public static partial class Game
                 now = updates.Schedule.ResourceNow(player);
                 if (!PlayerUpdatesCurrent(player, updates)) return;
                 rf = player.RighteousFire;
-                if (rf is not null && CurrentRighteousFireSkillLocked(player, rf) is null)
+                var fireSkill = rf is null ? null : CurrentRighteousFireSkillLocked(player, rf);
+                if (rf is not null && fireSkill is null)
                 {
                     if (PlanRighteousFireDetachLocked(player, rf) is { } stale)
                         QueueRighteousFireCleanupLocked(player, stale, "Righteous Fire source became invalid at resource commit");
@@ -1690,7 +1693,8 @@ public static partial class Game
                 if (seconds <= 0) return;
                 // The rates are read again when the stats changed (PlayerStatsUpdated: a moving or life condition too) or
                 // Righteous Fire started or ended, not every step.
-                if (rates.Stale || rf != cachedRf)
+                double selfBurn = rf is null ? 0 : RighteousFireBaseDps(player, rf, fireSkill!.Stats, self: true);
+                if (rates.Stale || rf != cachedRf || cachedSelfBurn != selfBurn)
                 {
                     rates.Stale = false; ratesRead = true;
                     recoveryStats = CachedPlayerStats(player, out lifeRate, out esFromLifeRate, out timedLifeRegeneration);
@@ -1785,10 +1789,11 @@ public static partial class Game
                         piousScaledFactor = 0;
                     }
                     vaalPact = RecoveryStat(Stat.KeystoneVaalPact) != 0;
-                    burnPerSecond = rf is null ? 0 : DamageModel.Mitigate(RighteousFireBaseDps(player, rf, self: true)
+                    burnPerSecond = rf is null ? 0 : DamageModel.Mitigate(selfBurn
                         * Math.Max(0, 1 + RecoveryStat(Stat.BuffEffectOnSelfPlusPct) / 100d),
                         Resistance(player, DamageType.Fire), MaxResistance(player, DamageType.Fire));
                     cachedRf = rf;
+                    cachedSelfBurn = selfBurn;
                 }
                 double recoveryFrom = last;
                 bool lifeFlaskActive = player.FlaskEffects.AnyLife;
@@ -2116,7 +2121,15 @@ public static partial class Game
                     double earnedMana = mana + manaRecovery + leeched.Mana;
                     if (RecoveryStat(Stat.NoManaRecovery) != 0) earnedMana = Math.Min(0, earnedMana);
                     double manaLossPerSecond = PanelStats.ManaLossPerMinute(RecoveryStat, player.Pools.Mana) / 60;
-                    double manaSpent = BladefallManaSpent(player, seconds, waivedManaSeconds) + tinctureManaDrain + manaLossPerSecond * seconds;
+                    double bladefallSeconds = 0;
+                    if (player.BladefallTrarthus is { } activeBlades)
+                    {
+                        if (activeBlades.SourceLifetime is { } source && !player.GemSourceLifetimes.IsCurrent(source))
+                            StopBladefall(player, activeBlades);
+                        else bladefallSeconds = Math.Clamp(now - activeBlades.PaidUntil, 0, seconds);
+                    }
+                    double bladefallMana = BladefallManaSpent(player, bladefallSeconds, waivedManaSeconds);
+                    double manaSpent = bladefallMana + tinctureManaDrain + manaLossPerSecond * seconds;
                     double availableManaRecovery = SiphonBlocksManaRecovery(player) || RecoveryStat(Stat.NoManaRecovery) != 0
                         ? 0 : Math.Max(0, earnedMana - manaSpent);
                     var (agnosticSacrifice, agnosticLife) = AgnosticStep(lifeBefore, player.PlayerMaxLife, lifeCap,
@@ -2145,7 +2158,7 @@ public static partial class Game
                     uint bladefallPayment = 0;
                     if (player.BladefallTrarthus is { PaysLife: true, Ended: false, OutOfLife: false } blades)
                     {
-                        bladefallPayment = Lifetap.PayOngoingLife(lifeAfter, blades.CostPerMinute * seconds / 60,
+                        bladefallPayment = Lifetap.PayOngoingLife(lifeAfter, blades.CostPerMinute * bladefallSeconds / 60,
                             ref blades.LifeCostCarry, out blades.OutOfLife);
                         player.PlayerLife = lifeAfter -= bladefallPayment;
                         if (bladefallPayment > 0) player.RecentEvents.Record(StatConditions.SpentLife, now);
@@ -2220,9 +2233,11 @@ public static partial class Game
                     lifeCommitted = player.PlayerLife;
                     bool survived = CompleteResourceRecoveryLocked(player, recoveryFrom, now, recoveryStats,
                         earnedMana, manaBefore, manaCap, ref manaCarry, manaSpent: manaSpent + agnosticSacrifice,
-                        manaIntegratedBySource: true, lifeRecoveryCover: ailmentCover);
+                        manaIntegratedBySource: true, bladefallMana: bladefallMana, lifeRecoveryCover: ailmentCover);
                     manaRestrictions.ForgetManaRestrictionsThrough(now);
                     lifeAfter = player.PlayerLife;
+                    if (player.BladefallTrarthus is { } draining && (draining.OutOfMana || draining.OutOfLife))
+                        StopBladefall(player, draining);
                     if (survived) CheckTinctureResourceDeactivationLocked(player, now, recoveryStats, ref deactivatedTinctures);
                     // The once-per-transition Loyalty triggers: Energy Shield Recharge started, Low Life reached.
                     LoyaltyResourceStateLocked(player, recoveryStats, now);
@@ -2421,14 +2436,24 @@ public static partial class Game
         Stat.DelveModSpellDamagePlusPctFinal, Stat.ActiveSkillSpellDamagePlusPctFinal,
     ];
 
-    static double RighteousFireBaseDps(Player player, RighteousFireState rf, bool self) =>
-        (player.PlayerMaxLife * (double)(self ? rf.BurnPctPerMinute : rf.DamagePctPerMinute)
-            + player.Pools.EnergyShield * (double)(self ? rf.EnergyShieldBurnPctPerMinute : rf.EnergyShieldDamagePctPerMinute)
-            + player.Pools.Mana * (double)(self ? rf.ManaBurnPctPerMinute : rf.ManaDamagePctPerMinute)) / 6000d;
+    // The retained fire keeps its ring and source lease. A changed support (for example a level
+    // modifier) can change the base percentages without replacing that active gem.
+    internal static double RighteousFireBaseDps(Player player, RighteousFireState rf,
+        IReadOnlyDictionary<uint, int> own, bool self)
+    {
+        int life = self ? own.GetValueOrDefault(Stat.BaseNonlethalFireDamagePctOfMaximumLifeTakenPerMinute, rf.BurnPctPerMinute)
+            : own.GetValueOrDefault(Stat.BaseRighteousFirePctOfMaxLifeToDealToNearbyPerMinute, rf.DamagePctPerMinute);
+        int shield = self ? own.GetValueOrDefault(Stat.BaseNonlethalFireDamagePctOfMaximumEnergyShieldTakenPerMinute, rf.EnergyShieldBurnPctPerMinute)
+            : own.GetValueOrDefault(Stat.BaseRighteousFirePctOfMaxEnergyShieldToDealToNearbyPerMinute, rf.EnergyShieldDamagePctPerMinute);
+        int mana = self ? own.GetValueOrDefault(Stat.BaseNonlethalFireDamagePctOfMaximumManaTakenPerMinute, rf.ManaBurnPctPerMinute)
+            : own.GetValueOrDefault(Stat.BaseRighteousFirePctOfMaxManaToDealToNearbyPerMinute, rf.ManaDamagePctPerMinute);
+        return (player.PlayerMaxLife * (double)life + player.Pools.EnergyShield * (double)shield
+            + player.Pools.Mana * (double)mana) / 6000d;
+    }
 
     static double RighteousFireEnemyDps(Player player, RighteousFireState rf,
         IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own) =>
-        ScaleRighteousFireDps(RighteousFireBaseDps(player, rf, self: false), playerStats, own);
+        ScaleRighteousFireDps(RighteousFireBaseDps(player, rf, own, self: false), playerStats, own);
 
     // The skill panel's "Deals X Fire Damage per second to nearby enemies": righteous_fire_base_fire_damage_to_deal_per_minute
     // (0x3848, a virtual stat). The client draws the row from it and derives none of its value (as with the ailment rows),
@@ -2479,8 +2504,8 @@ public static partial class Game
         dps = dps * Math.Max(0, 100 + dotMultiplier) / 100;
         return dps * SummonedTotemDamageMore(playerStats.GetValueOrDefault)
             * DamageStats.ElementalMore(playerStats.GetValueOrDefault(Stat.CombinedElementalDamagePlusPctFinal))
-            * DamageStats.SkillDotMore(DamageType.Fire,
-                key => ActorScale.Saturate((long)playerStats.GetValueOrDefault(key) + Own(key)));
+            * Game.SupportedDotMore(DamageType.Fire,
+                key => ActorScale.Saturate((long)playerStats.GetValueOrDefault(key) + Own(key)), lifetap: false);
     }
 
     // Righteous Fire's burn: a damage aura (DamageAuras.cs) around the player, its fire damage a share of the player's

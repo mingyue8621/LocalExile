@@ -37,21 +37,28 @@
   请保留零生命、类型、幽魂与已驯服等限制；死亡快照还需要 Actor 的条件死亡字节。
   每个新组件都用 `scripts/re/frida/check-components.js` 核对。
 - **完成标准：** 区域里的怪物与官方游戏一致（词缀、稀有度加成、破土、Boss 血条）。
+- Compare architect hazard contact widths, Expedition scatter and Legion projectile slowdown with encounter footage.
+- Verify the six Chimeral landings against the clip's 41 contacts and time the Spiker channel in encounter footage.
 - **Known:** spawning, levels, rarity, names, team, life, StateMachine / Transitionable types, walking, chasing and
   melee attacks all work ([10](../docs/protocol/10-chat-and-commands.md) §5, [11](../docs/protocol/11-skills.md) §6);
   areas are populated with their MonsterPacks and unique boss ([14](../docs/protocol/14-monster-packs.md));
   Twilight Strand has a provisional 45-monster calibration cap; complete official population and placement rules
   remain unresolved because the reference capture misses its opening.
+  Verify the weighting of extra members in packs without flagged entries against an official spawn.
   emerge monsters rise near the player ([10](../docs/protocol/10-chat-and-commands.md) §5).
+  Compare Abyss pit clearance on the Blood Aqueduct stairs with the client after a pit opens.
   Act 2's Oversoul uses its native burrow and rise during the campaign encounter. Calibrate its attack weights
   and cooldowns against an official encounter ([status](../status/monsters.md#partly-working)).
   Act 10 has three heart intervals and the allied finale; calibrate HP thresholds, AI weights and hazard geometry.
+  Check Malachai’s two Act 4 cleanses, estimated heart thresholds and recovery against a reference fight.
   Act 5 Kitava has the body/heart and rescue sequence; calibrate phase thresholds and AI weights against a reference.
+  Verify Maligaro's life bar in live co-op on late entry, after both Sanctum intermissions and after a reload.
   Arakaali has the Silk/stance transition and linked turret rails; corner travel and laser/HP calibration remain.
-  Yugul has mirror intervals, pool chill, Fearful orbs and turret volleys; calibrate Fearful magnitudes and orb AI.
+  Yugul still needs calibration of Fearful magnitudes, orb escalation and aura radii.
   Solaris/Lunaris have celestial fire/cold hazards; calibrate original handoff timing, target distribution and radii.
-  Shaper still needs live co-op checks of bubble coverage, portal timing and the Uber ring cadence.
+  Verify Shaper projectile acceleration, bubble coverage, portal timing and Uber ring cadence in live co-op.
   Check late joins during the Caer Blaidd revival and after Renkarr changes stance in Silo.
+  Check siege flare placement and bone-spire spacing in co-op footage when the targeted player leaves.
   Check Tower and Iceberg after party handoff and Distant Memory shields after a game module reload on a live client.
   Check Betrayal combo impacts, wheel state on re-entry and Malice's death spikes in both client networking modes.
   Verify normal and Uber Sirus storm radii and projection timing in co-op, then calibrate AI and reward weights.
@@ -72,7 +79,7 @@
   Ordinary Melee follows resolved native clip clocks, including slow spans and published action-speed changes.
 - **Start:** the systems the 74 unsupported monster mods need (auras on allies, retaliation and on-death skills, ailments and
   curses on the player; [14](../docs/protocol/14-monster-packs.md) §5), live calibration of Act 1–10 boss controllers,
-  pack `Grounds`, the varieties with BlightTower components
+  ground sampling on mixed tiles and pack draw order, the varieties with BlightTower components
   (each needs its deserializer, schema.md; NPC, InteractionAction and Timer are written), tile spawner bosses
   (Marceus), and wiring campaign Bestiary, Blight, Delirium and Vaal Side Area encounters once their league
   modules are implemented.

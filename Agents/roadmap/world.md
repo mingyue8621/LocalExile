@@ -80,6 +80,7 @@
 - **Known:** the port reproduces the client's generator for every recorded trace and logged load
   ([re/011](../docs/re/011-level-generation.md), [status/world.md](../status/world.md)).
 - **Known:** [status/world.md](../status/world.md) tracks the seed-1 traces and logged loads the generator matches.
+  Missing height data includes animated hulls and the Lush Hideout waypoint. Both need resolved Z samples.
   The [extra room pool](../docs/re/011-level-generation.md#3b-extra-terrain-features-extraterrainfeaturescs)
   tracks Vaal entrances across floors, including rooms injected into mission tiles.
   `/tour <file>` with `live.ps1 -Walkmaps` records new (area, seed) loads; `levelgen tourlist` writes the lists.
@@ -108,6 +109,7 @@
     and checked on sampled 3.29.3d layouts.
   - Heist generates contracts, quests and multi-wing blueprints. Client 3.29.3d matched 27 regular,
     34 quest and 58 blueprint samples. Compare rare branch placement retries against additional layouts.
+    Compare Adiyah’s stock size, level bounds and prices against the live shop in Standard and Ruthless.
     Curio rolls now use 169 rewards weighted by 29,287 recorded offers in `world.db`. Job weights, guard
     density and lockdown penalties need comparison with recorded runs. Two clients cleared the six finales.
     Compare boss priorities, phase thresholds and hazard footprints against reference encounters. See [Heist planning](../docs/protocol/21-hideouts.md#heist-planning-rogue-state-planningnpcs-and-alert-hud).
@@ -175,6 +177,7 @@
   gate.
   Other one-way links fall back to the area's spawn until their named entrance points are added.
   New one-way arrivals also need clearance from campaign chests, including where there is no return gate.
+- Twilight's End still needs a two-client check with different plate flags and a rules reload before the second claim.
 
 ### 迷宫
 ### The Wildwood (Affliction) league

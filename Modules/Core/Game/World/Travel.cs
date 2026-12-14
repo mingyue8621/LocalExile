@@ -32,12 +32,47 @@ public static partial class Game
         }
     }
 
+    // Controller interaction can arrive without the mouse press bit. Suppress repeats only while this
+    // target's walk or dialogue is still current. A cancelled walk must allow another attempt.
+    static readonly RuleTable<Player, ObjectInteraction> ObjectInteractions = new();
+
+    internal sealed class ObjectInteraction : IDisposable
+    {
+        internal readonly uint Target;
+        internal readonly int Action;
+        internal volatile bool Ended;
+
+        internal ObjectInteraction(Player player, uint target, int action)
+        {
+            (Target, Action) = (target, action);
+            ObjectInteractions.AddOrUpdate(player, this);
+        }
+
+        public void Dispose() => Ended = true;
+    }
+
+    internal static bool RepeatedInteraction(Player player, uint target) =>
+        target != 0 && (player.TalkingTo == target || ObjectInteractions.TryGetValue(player, out var pending)
+            && !pending.Ended && pending.Target == target && pending.Action == player.ActionCount);
+
+    static ushort InteractionSkill(Player player, uint target, ushort skill)
+    {
+        if (skill == 0)
+            lock (player.Npcs)
+                if (player.Npcs.ContainsKey(target)) return 0x266;
+        // An unbound attack on a breakable needs the chest walk and open, even in lockstep.
+        return skill is 0 or SkillCatalog.FirstSkillId && !player.Area.Monsters.ContainsKey(target)
+            && CampaignChests.Contains(player, target, breakableOnly: true) ? (ushort)0x266 : skill;
+    }
+
     // An area transition click. Plain: change area (0x2b4 now, the move itself once the client acknowledges with 0x2cd).
     // With Ctrl: list the destination's instances (0xae) for the client's instance chooser.
     public static async Task OnUseObject(Player player,
         InstanceTransfer.UseSkillOnObject use, double requestedAt)
     {
         if (PlayerActionBlocked(player, requestedAt, AreaTime(player))) return;
+        ushort skill = InteractionSkill(player, use.TargetId, use.SkillId);
+        if (skill != use.SkillId) use = use with { SkillId = skill };
         if (SkillsFor(player).IsGemSkill(use.SkillId))
         {
             var requested = GemSkillEffects(player).FirstOrDefault(g => g.Id == use.SkillId);
@@ -190,6 +225,18 @@ public static partial class Game
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} area transition 0x{use.TargetId:x} out of reach from ({stop.X}, {stop.Y})");
             return;
+        }
+        if (PromenadeGarden.Entrance(player.Layout, transition))
+        {
+            if (!PromenadeGarden.Unlocked(player))
+            {
+                await PromenadeGarden.Locked(player);
+                await SendWorldRecord(player, player.Id, InstanceProtocol.ActionEnded(player.Id), null,
+                    still: () => PlayerActionCurrent(player, action));
+                return;
+            }
+            await CampaignDoors.OpenGardenDoor(player, action);
+            if (!PlayerActionCurrent(player, action)) return;
         }
         if (await UseLinkedAreaGate(player, transition, action)) return;
         // A gate within the area (a map's boss arena): next to its pair, in the same instance.
@@ -1401,6 +1448,12 @@ public static partial class Game
         if (player.PlayerLife == 0 && !allowWhileDead)
         {
             t.Done?.Invoke(new() { Ok = false, Error = "cannot change area while dead" });
+            return;
+        }
+        if (LeceHandshake.Refusal(player, t.Area) is { } modArea)
+        {
+            t.Done?.Invoke(new() { Ok = false, Error = modArea });
+            await PlayerOf(player).Tell(modArea);
             return;
         }
         foreach (var check in GameEvents.TravelRefusal.For(player))

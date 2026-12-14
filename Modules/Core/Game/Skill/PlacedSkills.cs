@@ -1935,7 +1935,7 @@ public static partial class Game
             groundMore *= Math.Max(0, 1 + Get(Stat.SupportTrapAndMineDamagePlusPctFinal) / 100d);
             double dps = Get(Stat.BaseFireDamageToDealPerMinute) / 60d * Math.Max(0, 1 + increased / 100d)
                 * Math.Max(0, 1 + (Get(Stat.DotMultiplierPlus) + Get(Stat.FireDotMultiplierPlus)) / 100d) * groundMore * skitterMore * damageMore
-                * DamageStats.SkillDotMore(DamageType.Fire, Get);
+                * Game.SupportedDotMore(DamageType.Fire, Get, lifetap: false);
             if (fireTrap) dps *= LifetapDamageOverTimeMore(player, now, placed.Own.GetValueOrDefault);
             var damage = new SkillDamageContext(SkillHitKind.Spell, placed.Offense?.Caster ?? TotemCasterStats(playerStats))
                 .OverTime(new(DamageType.Fire, dps, 1));
@@ -2234,6 +2234,13 @@ public static partial class Game
             player.Minions.StatRevision++;
         }
 
+        RetirePlacedObjects(player, area, retired);
+    }
+
+    /// <summary>Remove a snapshot of placed object IDs from the area and its join replay when their owner leaves.</summary>
+    public static void RetirePlacedObjects(Player player, GameArea area, IReadOnlyCollection<uint> retired)
+    {
+        if (retired.Count == 0) return;
         static byte[] RemoveBytes(uint id)
         {
             var remove = InstanceProtocol.RemoveObject(id);

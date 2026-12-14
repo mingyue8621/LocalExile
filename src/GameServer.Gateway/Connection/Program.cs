@@ -42,9 +42,13 @@ try
     GameServer.Storage.ModAreaRows.Update(ClientTables.DefaultPath, modAreas, sqlLog);
     // The level generator's WorldAreas (the game files with the same areas) is read now: an area it cannot make, or
     // makes at another row, stops the start instead of the first time the area is generated.
-    if (modAreas.Count > 0 && File.Exists(GameServer.Data.Ggpk.GamePack.DefaultFile))
-        GameServer.Data.Dat.DatAppend.CheckRows(GameServer.Storage.ModAreaRows.RowsOf(ClientTables.DefaultPath),
-            GameServer.Data.Ggpk.GamePack.Default.Read("Data/WorldAreas.datc64"));
+    if (modAreas.Count > 0)
+    {
+        var rows = GameServer.Storage.ModAreaRows.RowsOf(ClientTables.DefaultPath);
+        if (File.Exists(GameServer.Data.Ggpk.GamePack.DefaultFile))
+            GameServer.Data.Dat.DatAppend.CheckRows(rows, GameServer.Data.Ggpk.GamePack.Default.Read("Data/WorldAreas.datc64"));
+        LeceHandshake.Configure(modAreas, GameServer.Core.Accounts.ModAreaDigest.Compute(modAreas, rows));
+    }
 }
 catch (Exception e) when (e is GameServer.Storage.SqlUpdateException or IOException or InvalidDataException
     or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException or GameServer.Data.Dat.DatFormatException)
@@ -201,12 +205,13 @@ StartMods();
 // Loading the tables above leaves free GC memory committed; give it back
 // before serving, since several stacks often run side by side (Agents/docs/dev/performance.md).
 GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+using var cts = new CancellationTokenSource();
+var stopSignal = GatewayControl.ListenForStopAsync(cts);
 listener.Start();
 Console.WriteLine($"[gateway] listening on {bind}:{port}");
 // The launcher's console (ConsoleChannel.cs): chat commands run here, on the character in game, without the game client.
 ConsoleChannel.Start();
 
-using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 // Periodically prune expired idle instances so InstanceEvents.InstanceClosing fires even when no new player enters.
 using var instancePruner = Program.Instances.StartIdlePruning(cancellationToken: cts.Token);
@@ -233,6 +238,7 @@ while (!cts.IsCancellationRequested)
 }
 
 listener.Stop();
+await stopSignal;
 SaveUnsavedProgressNow("the Gateway stopped");
 Console.WriteLine("[gateway] stopped");
 return 0;

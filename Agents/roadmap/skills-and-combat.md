@@ -46,6 +46,14 @@
   与每次 replay），并给 Gateway 设 `Game_ICE_NOVA_REPEATS=1` 让它发计数，然后逐圈打上去。
   完成标准：带 Spell Echo 画出的每一圈 Ice Nova 都恰好造成一次伤害。
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
+- Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
+
+- Verify passive summon retirement on refund and competing spectral companion sources at the family limit.
+
+- Verify minion and owner damage with both transfer rates while crossing a five-Dexterity boundary.
+
+- Check Indigon costs and Arcane Capacitor on the client as separate Mana payments expire.
+
 - Verify map drops, proxy kill credit and timed unique effects in co-op across death, area changes and reloads.
 - **Fortification extensions:** other conditional sources, permanent grants and monster ailment thresholds.
   See [Fortification](../docs/game/fortification.md).
@@ -62,6 +70,7 @@
   clock, with pauses and default attacks between throws; then read every class and stance's Melee views from the ACT
   and .ao in `scripts/re/anim_contacts.py` instead of `SpectralThrowRelease`'s table.
   Done when: each hit lands as the drawn weapon reaches the monster, out and back, for every class and weapon.
+- Verify Ambusher traps in co-op during duels, late joins, companion death, area changes and module reloads.
 - Verify Frost Bomb debuff duration independently of detonation time and Lightning Trap shock and sap in game.
 - Verify Ice Nova of Deep Freeze with repeat supports.
 - **Cyclone's area:** check the `/set_aoe` radius live.

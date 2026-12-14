@@ -93,6 +93,19 @@ Mods/Binaries/<id>/
   start only: a reload or `/mod_enable` takes effect after a restart. Turned off, a mod's areas leave client.db at the
   next start (`mod_areas` records what was applied); while client SQL updates are pending they are taken out first and
   put back after, so the game's rows keep their numbers.
+- Travel to a mod area requires a matching `areaRowsDigest`. LECE 1.7.0 sends this field in the `__host`
+  `ClientHandshake` on ruleset `0xA0`. A merged cache built with an older LECE lacks the field until the cache is
+  rebuilt, for example by reinstalling the area mod.
+  `ModAreaDigest` and LECE's `AreaRowsDigest` hash the appended `WorldAreas` rows in row order with SHA-256.
+  Each row contributes its index, `Id`, `HASH16`, lower-case source area id and overrides sorted by lower-case
+  column name. Display names and unrelated mod content do not count.
+- When the server has mod areas, `LeceHandshake` replies with its own digest in `ServerHandshake.expectedAreaRowsDigest`.
+  Mods still receive the handshake through the usual ruleset handlers. With no mod areas, the Gateway leaves it to them.
+  `ChangeArea` refuses travel to a mod area if the last handshake omitted the digest or sent a different one.
+  The map device checks before spending a portal so a refused guest cannot close the owner's map.
+  Each area change opens a new connection. Until its handshake arrives, the player gets a retry message.
+  Only a single `NMOD` frame on the host ruleset counts. Chat fallback and chunked `NMCK` messages cannot confirm
+  the rows. A character saved in a mod area can still log back in there before the first handshake.
 - Not copied: `area_topology_nodes` and `area_transition_connection_status` (nothing reads them yet), and no game area
   gets an exit to the new one: it is reached by `/goto` or a mod's own portal.
 - A file in `files/` takes the pack's place, and a new path (a mod's own `.arm`, `.tgr`, ...) is read as well; the
@@ -248,14 +261,20 @@ in the leagues that list it, then a listed mod's; the other mods' run in every l
 | `SpellRepeatCount` | resolving the repeat count of a player's spell cast (`player`, `skillId`, `effectId`, current repeats) | return a replacement repeat count (clamped `>= 0`), or `null` to keep it |
 | `RequirementAttribute` | checking a character attribute against a gem's attribute requirement (`player`, `attribute`, current value) | return a replacement attribute value, or `null` to keep the character's own |
 | `OwnedCosmetics` | the cosmetics a player owns are needed (Microtransactions panel, store owned marks, Cosmetics tab picks, hideout decorations, worn checks) | return the owned records (or add duplicate records under ids from `GameEvents.ModCosmeticIds` up); nobody subscribed means every cosmetic |
+| `OpenMysteryBox` | opening an owned Mystery Box record (C→S `0x0206`, `recordId`) | return `true` to handle opening the box (removing/granting reward records) before the local offline shop fallback |
 | `OwnedHideouts` | personal hideout rows a player can pick are needed (hideout list, Helena's choice, home hideout) | return the owned `Hideouts` rows; an unowned selected hideout falls back to the default or first owned |
+| `MapDeviceOpenableLabel`, `ActivateMapDevice` | checking whether a standalone non-Atlas recipe in the Map Device can be activated, and requesting activation by slot or exact item name from a mod | `MapDeviceOpenableLabel` returns a short button label (or null); `ActivateMapDevice` runs the activation asynchronously |
+| `HeistCurioRoll` | Grand Heist Blueprint curio display case offers are rolled (`Player`, `AreaLevel`, `Random`, mutable `Offers` list of `HeistCurioOffer`) | inspect or replace `Offer.Item`, `Type`, `Category`, and `Label` before persistence |
+| `MtxCatalog.RegisterOverlay`, `CosmeticEffects.RegisterOverlay` | registering runtime microtransaction records and visual effects for LECE-patched cosmetics (`owner`, record / `(mtxTypeHash, Effect)`) | appends/replaces `MtxCatalog` and `CosmeticEffects` entries across reloads until `owner` unloads |
 | `AtlasExtraPointsSpent`, `AtlasPresetChanged` | building Atlas passive slots / checking point budgets, and after switching or changing an Atlas preset | `AtlasExtraPointsSpent` deducts extra mod-tree spent points from the shared Atlas point pool; `AtlasPresetChanged` notifies subscribers |
 | `GameHooks.SkillTypes`, `GameHooks.Supports`, `GameHooks.SkillStats`, `GameHooks.MapAtlas` | `Modules/Core/Game` hooks for socketed skill support resolution and Atlas map stat composition (same owner/league `GameEvent<T>` lifecycle) | extra active skill types, modified `GemSupports.Applied` lists, post-support skill stats, and composed Atlas map stats |
 | `ItemModsWire` | serializing an item's `Mods` component (league-scoped via the active `GameArea` / viewer / acting player; check `Item.ContentData` for fast early-out) | flag-only bits, bit-6 bytes before `RelicStyle`, and bit-7 bytes between `MagicProperties` and `MemoryStrands` (core masks its own bits and derives bits 6/7 from non-empty payloads) |
 | `ItemExtraMods` | serializing `MagicProperties` or computing item stats, requirements, mod scaling and item-granted skills/supports (league-scoped via the active `GameArea` / viewer / acting player; check `Item.ContentData` for fast early-out) | derived `ItemMod`s applied without mutating `Item.Mods` or persisting synthetic rows; caches key by league and invalidate on unload |
 | `GrantedPassives` | resolving active equipment stats (`EquipmentStatSources`) | extra `PassiveSkillGraphId`s granted by active items or mod state, deduplicated against allocated passives and applied with their stats, attributes (including equipment qualification) and self-buffs |
-| `CurrencyUse` | applying (or Hinekora-previewing) a currency item on a target item (carries full currency `Item`, including `GemExperience` and `ContentData`) | `Result` replacement item or `Refusal` (with optional `ErrorCode`), including custom currencies on corrupted targets |
+| `CurrencyUse` | applying (or Hinekora-previewing) a currency item on a modifiable (non-mirrored) target item (carries full currency `Item`, including `GemExperience` and `ContentData`) | `Result` replacement item or `Refusal` (with optional `ErrorCode`), including custom currencies on corrupted targets |
+| `MirroredCurrencyUse` | applying (or Hinekora-previewing) a currency item on a mirrored target item (separate from `CurrencyUse` so subscribers assuming modifiable items never run on mirrored gear) | `Result` replacement item or `Refusal` (with optional `ErrorCode`) |
 | `CurrencyCrafted` | after a currency craft transforms a target item (inventory/stash crafts, Hinekora foresight previews, and bench rolls such as Ancient Orb) | inspect `Before` and `Result` on `CurrencyCraftedContext` and replace `Result` (e.g. carry, revalidate, or strip mod `Item.ContentData` keys across base/unique/rarity changes) |
+| `EquipmentHandRules` | checking `PlayerInventories` hand-slot eligibility (`Offhand1`/`Offhand2`) and main/off-hand placement conflicts (plus `Progression` both-hands-slot weapon deactivation) | override `TwoHandedInOffHand` and/or `IgnoreHandConflict` via `EquipmentHandRules`; auto-released on mod unload |
 | `CharacterAtRest` | the character has left the game (a logout or a disconnect, not an area change) and its save is written; a login of it waits for the subscribers | the character's save, which nothing of the ended connection writes again |
 | `PlayerLeaving`, `HideoutReady`, `EnterMessages`, `BeforeEnterMessages`, `AreaHeader`, `NpcOption` | the connection closing, the hideout loaded, the messages sent on entering an area (after 0x21, or before it for what the client's UI reads as it attaches to the area), the area header, a picked NPC option | |
 
@@ -272,6 +291,7 @@ Switches are plain Gateway members, held under the owner's id until it unloads:
 | `VoiceLines.Play(player, npcId, lineId)` | any time: an NPC speaks an `NPCTextAudio` line (S→C 0x1c7: text and voice), a stock one or one a client mod adds with LocalExile-ClientExtender `voiceLines` (its row is read from `Client/Mods/.merged-cache/content-row-map.json`, so it is right only for clients with the same client mods as the server's client folder); false when the NPC or line is unknown |
 | `SkillCatalog.RegisterMonsterClips(id, variety, key, clips)` | the clips `SkillCatalog` times one animation key by (a clip a client mod appended to a stock rig); latest wins |
 | `GameEventOwners.Own(id, disposable)` | anything else the owner wants released when it unloads |
+| `GameEventOwners.RegisterLeagueModOverride(modId, pred)` / `RegisterLeagueModOverride(owner, modId, pred)` | conditionally activates a listed `LeagueModRank` mod outside its own league (`(league, player, request) => bool`); with `owner`, auto-released when `owner` unloads |
 | `CharacterBuildApi.For(mod).Capture(player)` / `Prepare(player, json)` | capture the admitted record or validate a version-1 native build; the disposable plan expires after five minutes; `plan.Confirm()` accepts once, then the server drains the old connection and atomically replaces build-owned data; unload cancels unaccepted plans |
 
 A client mod (LocalExile-ClientExtender) can append rows to the client's tables. Its merge writes them to

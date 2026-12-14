@@ -56,11 +56,11 @@ public sealed class GameModule : IModule, IDisposable
         Rules.ClearReaveCounters();
         Rules.RemoveMonsterMarkersOnUnload();
         Rules.RemoveMonsterAurasOnUnload();
-        Rules.RemoveCloneTrapsOnUnload();
+        Rules.RemoveSharedMonsterTrapsOnUnload();
         Rules.RemoveTowerWarningsOnUnload();
         global::TowerPair.CleanupOnUnload();
         global::DistantMemory.CleanupOnUnload();
-        Rules.RemoveMemoryGroundsOnUnload();
+        Rules.RemoveHostileGroundsOnUnload();
         global::SyntheteMark.CleanupOnUnload();
         global::SyntheteVolatiles.CleanupOnUnload();
         global::ErsiVolatileRing.CleanupOnUnload();
@@ -168,6 +168,7 @@ public sealed class GameModule : IModule, IDisposable
         global::MapStrongboxes.LoadGameData();
         Rules.LoadCampaignCombatAreas();
         global::CampaignDoors.LoadGameData();
+        global::PromenadeGarden.LoadGameData();
         global::CampaignChests.LoadGameData();
         global::VaalSideAreas.LoadGameData();
         global::MapVaultMechanism.LoadGameData();
@@ -202,6 +203,7 @@ public sealed class GameModule : IModule, IDisposable
         module.Lifetime.Own(Rules.CleanupGrantedSkillAurasOnUnload());
         module.Lifetime.Own(Rules.CleanupTimedBuffsOnUnload());
         module.Lifetime.Own(Rules.RegisterBuffRoutine("BloodRage", Rules.StartBloodRage));
+        GameEvents.PlayerEntered.Add(module.Manifest.Id, global::Game.ReportPassiveRecovery);
         GameEvents.PlayerEntered.Add(module.Manifest.Id, global::Game.RaiseAreaEnterRules);
         GameEvents.AreaGenerated.Add(module.Manifest.Id, global::Game.RaiseAreaMadeRules);
         Rules.CombatLifetime = module.Lifetime;
@@ -266,6 +268,8 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => Rules.ClearPlayerMonsterAurasAsync(player));
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => global::Sirus.Leaving(player));
         GameEvents.PlayerStatSources.Add(module.Manifest.Id, global::Sirus.PlayerStats);
+        GameEvents.AttackHit.Add(module.Manifest.Id, PhreciaNodeStats.MaximumAttackDamageUnlessMod);
+        GameEvents.PoolSources.Add(module.Manifest.Id, PhreciaNodeStats.ManaPerDexterityUnlessMod);
         GameEvents.PlayerStatSources.Add(module.Manifest.Id, global::Game.MapPlayerStatSources);
         GameEvents.PlayerStatSources.Add(module.Manifest.Id, AtlasKeystoneMechanics.ApplyPackedWithEnergyPlayerStats);
         InstanceEvents.AreaStats.Add(module.Manifest.Id, Rules.MapAreaStats);
@@ -306,6 +310,7 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.StateBuilding.Add(module.Manifest.Id, MapStrongboxes.Describe);
         GameEvents.AreaGenerated.Add(module.Manifest.Id, CampaignDoors.OnAreaGenerated);
         GameEvents.PlayerEntered.Add(module.Manifest.Id, CampaignDoors.OnPlayerEntered);
+        GameEvents.AreaTick.Add(module.Manifest.Id, PromenadeGarden.ForArea);
         GameEvents.ObjectUse.Add(module.Manifest.Id, CampaignDoors.Use);
         GameEvents.SkillCast.Add(module.Manifest.Id, (player, _, _, from, _) => { _ = CampaignDoors.BreakSmashablesNear(player, from); return null; });
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => { CampaignDoors.Leave(player); return Task.CompletedTask; });

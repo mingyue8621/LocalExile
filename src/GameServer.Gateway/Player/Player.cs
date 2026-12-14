@@ -49,6 +49,8 @@ public enum MonsterComboDispatch
     Projectile,
     /// <summary>Spawn server summon/object/ground via S→C 0x2bb without 0x1ce.</summary>
     ServerSpawn,
+    /// <summary>Resolve a hit at a clip contact whose presentation comes from the parent action.</summary>
+    ParentArea,
 }
 
 /// <summary>One scheduled child trigger bound to a named animation clip event on an <c>EmptyAction*</c> combo parent.</summary>
@@ -78,7 +80,10 @@ public sealed record MonsterComboControl(
 
 /// <summary>Original inputs for a live monster's skill kit. The monster can outlive the rules that built it.</summary>
 public sealed record MonsterKitSource(int Effect, MonsterAttack? Primary, DamagePacket Damage, double Swing,
-    IReadOnlyDictionary<uint, int>? Native);
+    IReadOnlyDictionary<uint, int>? Native)
+{
+    public IReadOnlyList<MonsterKitSkill>? Extra { get; init; }
+}
 
 /// <summary>One skill of a boss's kit (BossKits): the granted effect it is built from, its action, and how long the
 /// tables make it wait between two uses (0: the plain attack every monster has).</summary>
@@ -129,6 +134,7 @@ public sealed class MonsterPlacedObjects
     public sealed record Marker(uint Id, uint Owner, SpawnedMonster Monster, int Effect, MonsterAttack Payload,
         MonsterDelayedStrike Strike, (int X, int Y) At, double StrikeAt)
     {
+        public double ReadyAt { get; init; }
         public double NextPulseAt { get; set; }
     }
     /// <summary>A ground a monster's skill left (Game.HostileGrounds): its object, its owner, the BuffDefinitions row it
@@ -194,6 +200,7 @@ public sealed record CorruptedBloodOnHit(int Stacks, double Seconds, int Physica
 
 public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range, DamagePacket Damage)
 {
+    public int FireExposureChance { get; init; }
     /// <summary>The ground the skill leaves where its area lands or its projectile ends (Game.HostileGrounds); null for
     /// none.</summary>
     public MonsterGroundSpec? Ground { get; init; }
@@ -208,6 +215,7 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     /// <summary>Native source ailment chances and modifiers, consumed once by the ordinary incoming-hit path.</summary>
     public PlayerElementalAilments.HitSettings Ailments { get; init; }
     public int SkillPhysicalToFire { get; init; }
+    public int MaimChance { get; init; }
     public int BlindChance { get; init; }
     public int SkillPhysicalToCold { get; init; }
     public int SkillPhysicalToLightning { get; init; }
@@ -220,6 +228,8 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     public int FrenzyAttackSpeedPerCharge { get; init; }
     public bool AlwaysStuns { get; init; }
     public bool CannotBeStunnedDuringAction { get; init; }
+    public bool CannotBeKnockedBackDuringAction { get; init; }
+    public bool CannotStun { get; init; }
     public bool CannotBeBlockedDodgedOrSuppressed { get; init; }
     /// <summary>Elemental Hit's chosen element for this action, including after temporary added damage.</summary>
     public DamageType? OnlyDamageType { get; init; }
@@ -460,7 +470,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public IReadOnlyList<int>? OwnedSkillEffects { get; init; }
     /// <summary>The effect behind each id on the actor's skill list, so a mod's command can play any of the monster's own
     /// skills by the GrantedEffects Id the client shows. Empty when the spawn named none.</summary>
-    public IReadOnlyList<(int Effect, ushort Id)> SkillIds { get; init; } = [];
+    public IReadOnlyList<(int Effect, ushort Id)> SkillIds { get; set; } = [];
     /// <summary>When each kit skill is ready again, by granted effect (Clock seconds), in the area's frame.</summary>
     public readonly Dictionary<int, double> KitReadyAt = [];
     /// <summary>Slot-indexed mirror of <see cref="KitReadyAt"/> aligned with <see cref="Kit"/> for O(1) zero-hash AI selection.</summary>
@@ -717,6 +727,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public int? SharedActionGeneration;
     public double SwingOrderedAt;
     public int? StunImmuneSwing;
+    public int? KnockbackImmuneSwing;
     public DamageType? LastWildStrikeElement;
     public DamageType? LastElementalHitElement;
     // A known ordinary melee clip's contact and recovery, measured before action speed. The generation prevents
@@ -1095,10 +1106,15 @@ public sealed record BladefallTrarthusState(ushort CostBuff, ushort BladesBuff, 
     public int CostPerMinute;
     public int? ManaCostPctPerMinute;
     public int ShownManaCostPerMinute;
-    public bool PaysLife, OutOfLife;
+    public bool PaysLife, OutOfLife, OutOfMana;
+    // The area frame its two buffs were set in, so an end in that same frame can let the add go out first.
+    public long BuffsSetFrame;
     public double LifeCostCarry;
     public bool Ended;
     public readonly List<(uint Id, (int X, int Y) At, double Landed, double Gone)> Blades = [];
+    public GemSourceLifetimes.SourceLifetime? SourceLifetime;
+    public double PaidUntil, ManaCostCarry;
+    public readonly Queue<(uint Id, double Until)> Impacts = [], Sounds = [];
 }
 
 // The last instance list shown (0xae); 0xaf picks a row of it.

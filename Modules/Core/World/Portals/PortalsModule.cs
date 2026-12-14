@@ -46,6 +46,8 @@ public sealed class PortalsModule : IModule
         LoadData();
         var stopping = module.Lifetime.Stopping;
         RegisterDeviceOpener(stopping);
+        // A refusal after spending a portal ends the owner's run for everyone.
+        GameHooks.MapPortalRefusal.Add(module.Manifest.Id, (player, map) => LeceHandshake.Refusal(player, map.Area.Hash16));
         GameEvents.AreaQuestFlags.Add(module.Manifest.Id, TransientMapAreaFlags);
         GameEvents.ArrivalSpot.Add(module.Manifest.Id, (player, kind) =>
             kind == InstanceTransfer.TransitionTownPortal ? TownPortalSpot(player) : null);
@@ -255,6 +257,8 @@ public sealed class PortalsModule : IModule
             await MoveToMapDevice(player, InstanceMapDevice.ReadMove(bytes));
             return true;
         });
+        GameEvents.MapDeviceOpenableLabel.Add(module.Manifest.Id, OpenableNonAtlasLabel);
+        GameEvents.ActivateMapDevice.Add(module.Manifest.Id, ActivateMapDeviceCommand);
         // Ctrl + click with the map device open, for the items that are not Atlas Idols: a map moves with one of these, and
         // without them the click reached no one and the map had to be dragged in.
         foreach (ushort clicked in new[] { InstanceMapDevice.MoveIntoDeviceId, InstanceMapDevice.MoveOutOfDeviceId })

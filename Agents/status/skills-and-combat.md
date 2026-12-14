@@ -803,6 +803,7 @@
 - Consecrated Ground from a player wearing the mercenary chaos resistance modifier raises the maximum chaos
   resistance of the creator and allies on the ground. Overlapping patches grant the strongest bonus.
 - Hired mercenaries clear enemies overlapping their Leap Slam landing before the hit resolves.
+- A hired Blade Ambusher uses registered object types for Blade Trap and Bear Trap in The High Gardens.
 - Seismic Cry and warcries with Debeon's Dirge push and interrupt nearby enemies within an estimated half radius.
 - Black Zenith's socketed projectile spells gain hit damage, shorter skill duration, and an added cooldown.
   Triggered spells respect it, and a direct channel starts recovery when it ends.
@@ -979,7 +980,7 @@
   windows. Docs: [11](../docs/protocol/11-skills.md) §4.
 - Chain Hook pulls and hits at beam contact at range, and uses the weapon stance's swing at close range.
 - Chain Hook of Trarthus attaches, grants Rage on attack hits and deals area damage when a chain breaks.
-- Bladefall of Trarthus volleys at its mana frequency; blades strike with their burst; mana cost modifiers apply.
+- Bladefall of Trarthus scales volleys with mana and shows worn effects. [Details](../docs/protocol/11-skills.md)
 - Flask and leech recovery fill the globes smoothly: their rate joins `life/mana_recovery_per_minute` (seen live).
 - Skill tooltips show Reservation: each gem skill sends `mana/life_reservation(_permyriad)` (seen live 2026-12-11).
 - Worn skill effects count from the skill's own art variation (Arc 10, Ice Spear 3): Arc's no longer crash the client.
@@ -2960,6 +2961,10 @@
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `fx_quantities`) preserve retail C# defaults under
   `formula = 'code'` and allow league-scoped runtime overrides with `float32`, IEEE-754 double division, and bounded
   parser depth (28 live-wired formulas verified against C# parity and Gateway tests).
+- Minion damage per five Dexterity uses final Dexterity before the owner receives the 100% or 150% share.
+
+- Recent Mana payments scale damage, costs, Surge and curses. Indigon caps its spell bonus at 2000%.
+
 - Map charge limits, Snakepit chains and timed combat effects have offline coverage. Live checks are pending.
 - Ailment prevention stops reapplication while the first chill or shock still affects speed or damage taken.
 - Combat parity (offline verified): stun thresholds, ES 50% avoid, block recovery, and boss freeze action floor.
@@ -3359,7 +3364,7 @@
 - Passive-granted skills and Summon Elemental Relic.
   Docs: [11](../docs/protocol/11-skills.md) §13, [Paladin](../docs/game/paladin.md).
 - Critical hits summon wolves from Pack Mentality or the Cleave/Reave weapon passive, and tigers from Huntleader.
-- Item and passive Raise Spiders share nearby corpse selection, including corpses removed from the live monster index.
+- Item and passive Raise Spiders share corpse selection and recheck the granting source on each release.
 - Radiant Crusade's Sentinel of Radiance arrives when the summon cast releases in Standard and Ruthless.
 - Spirit Chieftain Leadership scales with allocated tattoos of its own tribe.
 - Honoured Alliance rolls one of ten Spirit Chieftain grants. Their on-kill effects share the Spirit cooldown.
@@ -3386,6 +3391,7 @@
 - Spectre roars grant native charges ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Blood Demon Pride ramps per enemy. Spectre proximity, low-life and construct buffs apply to eligible recipients.
 - Itemised spectres cast their ally auras. Animate Guardian shows its gear in the read-only equipment panel.
+- Chains of Command weapons can strike up to recall distance. Roster links wait for the minion's create.
 - Fallen permanent spectres keep their slot and show a Dead Spectre buff and orb until they recover at full life
   in a new area.
   See [minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight).
@@ -3519,7 +3525,7 @@
   skill replacement would otherwise refresh its zero-rate entry: the ring does not sweep or replay on the first press or
   while moving (#1127).
   A stat-value-only skill refresh (flask, charge, aura, Rage) sends one `0x01b4` per changed stat set, not the whole
-  `0x02bc`; every other case sends the whole list.
+  list. Cooldowns refresh separately and predictive bar restores follow the frame with the Actor update.
   Blink cooldown refreshes use the same gem copy as the shared debit.
   Docs: [11](../docs/protocol/11-skills.md) §9, §11.
 - Vaal Immortal Call: 100 souls, its 60 s cooldown, 8 s of soul gain prevention, a duration from the Endurance Charges it
