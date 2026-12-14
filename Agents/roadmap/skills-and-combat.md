@@ -47,6 +47,8 @@
   完成标准：带 Spell Echo 画出的每一圈 Ice Nova 都恰好造成一次伤害。
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
 - Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
+- Check Bladefall of Trarthus prop breaks and co-op cleanup when the last volley spends the remaining mana.
+  Predictive rain can outlast mana exhaustion.
 
 - Verify passive summon retirement on refund and competing spectral companion sources at the family limit.
 
@@ -893,6 +895,7 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
 - Native acceptance of duplicates, removal/readd, cooldown refresh, held death notifications, Vaal Haste/Grace aura
   costs, death/resurrection and slow destination loading ([27](../docs/protocol/27-vaal-souls.md)).
   Validate the [modular Behemoth candidate](../docs/game/behemoth.md) and the remaining Vaal executors.
+  Check passive Soulwick gain across grace periods and transitions between areas.
   Compare official soul distribution and capacity across weapon swaps, area transitions and gem replacement.
   Check Vaal Sweep push reach, Vaal Lightning Warp timing and Warchief's slam coverage with the client.
   Verify Absolution's emergence radius and the official sentinel AI cadence.

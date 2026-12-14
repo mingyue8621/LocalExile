@@ -198,7 +198,7 @@ public static partial class Game
             var hit = AreaSkillHitForUse(null, Player, channel.Skill, gem, at, at, immediate: true,
                 sequence: burst.Sequence, criticalRoll: orb.Critical, radiusOverride: radius,
                 scheduledSession: this, triggeredCurrent: () => Active && Player.PlayerLife > 0,
-                hitAndAilmentMore: more, nearbyOnly: true,
+                hitAndAilmentMore: more, decayMore: more, nearbyOnly: true,
                 targetFilter: (id, p) => Player.Area.Monsters.TryGetValue(id, out var monster) && !monster.WorldHidden
                     && (Player.Layout.Sight is not { } sight || !ClientPathfinder.LineBelow(at, p, sight, 1)));
             if (!hit.IsCompleted) throw new InvalidOperationException("Storm Burst contact must not yield.");

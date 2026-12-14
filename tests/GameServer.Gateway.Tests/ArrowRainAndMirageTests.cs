@@ -351,17 +351,18 @@ public class ArrowRainAndMirageTests
             Assert.Equal(1000u, controlBefore - control.Life);
             Assert.Equal(1180u, tetheredBefore - tethered.Life);
 
-            // Moving-Bleed synergy: stationary ensnared monster takes 3x bleed damage and does not stack with Aggravate.
+            // Being ensnared no longer counts as moving (9d52bcdb9): a tethered monster bleeds like a stationary one,
+            // so it takes the plain bleed and the Aggravated bonus rather than the 3x moving-bleed rate.
             Assert.Equal(1d, Game.BleedTaken(control, .8), 6);
             Assert.Equal(2d, Game.AggravatedExtra(control, .8), 6);
-            Assert.Equal(3d, Game.BleedTaken(tethered, .8), 6);
-            Assert.Equal(0d, Game.AggravatedExtra(tethered, .8), 6);
+            Assert.Equal(1d, Game.BleedTaken(tethered, .8), 6);
+            Assert.Equal(2d, Game.AggravatedExtra(tethered, .8), 6);
             Assert.True(tethered.Bleeds.Add(.8, 100, 5));
             b.Player.Area.ActiveBleedMonsters.Add(210);
             uint beforeBleed = tethered.Life;
             b.Session.AdvanceTo(ProjectileRuntime.Time(1.8));
             await Game.BleedMonsters(b.Player);
-            Assert.Equal(300u, beforeBleed - tethered.Life);
+            Assert.Equal(100u, beforeBleed - tethered.Life);
         }
     }
 
