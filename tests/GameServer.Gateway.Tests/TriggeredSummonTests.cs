@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Sockets;
 using GameServer.Core.Accounts;
 using GameServer.Core.Projectiles;
@@ -180,7 +180,7 @@ public sealed class TriggeredSummonTests
     }
 
     [Fact]
-    public async Task Desecrate_creates_corpses_with_nonzero_wire_life_then_zeroes_them()
+    public async Task Desecrate_creates_corpses_in_the_dead_pose()
     {
         using var f = new Fixture();
         ushort source = f.Equip(("Desecrate", 20)).First();
@@ -200,30 +200,25 @@ public sealed class TriggeredSummonTests
                 var origin = f.Player.Instance.World.MonsterOrigins[id];
                 Assert.True(corpse.Dead);
                 Assert.Equal(0u, corpse.Life);
-                Assert.Equal(1u, origin.Object.Life);
-                // The create wakes the corpse itself (the blob's first byte carries 0x02), so no 0x01a9 goes with it.
-                byte[] expected =
-                [
-                    .. InstanceEntities.CreateObject(id, origin.Type, origin.Object.Blob()),
-                    .. InstanceProtocol.LifeUpdate(id, 0),
-                ];
+                // Upstream 1ecd7747 (#1904): an owned corpse is created in its dead pose, so the create's blob already
+                // carries life 0 and no 0x01b1 follows it — a living create would play a fresh death on the client.
+                Assert.Equal(0u, origin.Object.Life);
+                byte[] expected = [.. InstanceEntities.CreateObject(id, origin.Type, origin.Object.Blob())];
                 Assert.Contains(packets, p => p.SequenceEqual(expected));
+                Assert.DoesNotContain(packets, p => p.SequenceEqual(InstanceProtocol.LifeUpdate(id, 0)));
             }
 
-            // Guard in SpawnMonster: an owned spawn with damagedLife: 0 still puts life 1 in 0x02bb and zeroes it after.
+            // SpawnMonster: an owned spawn with damagedLife: 0 also creates dead in the blob instead of a 1 + life update.
             var zombie = Game.Monsters.Find("Metadata/Monsters/Zombies/Zombie")!;
             uint guarded = await Game.SpawnMonster(f.Player, zombie, 1, MonsterRarity.Normal,
                 100, 100, damagedLife: 0, mods: MonsterModSet.None, unrisen: false,
                 owned: (_, m) => { m.Dead = true; m.Life = 0; m.NoRewards = true; });
             Assert.NotEqual(0u, guarded);
             var guardedOrigin = f.Player.Instance.World.MonsterOrigins[guarded];
-            Assert.Equal(1u, guardedOrigin.Object.Life);
-            byte[] guardedExpected =
-            [
-                .. InstanceEntities.CreateObject(guarded, guardedOrigin.Type, guardedOrigin.Object.Blob()),
-                .. InstanceProtocol.LifeUpdate(guarded, 0),
-            ];
+            Assert.Equal(0u, guardedOrigin.Object.Life);
+            byte[] guardedExpected = [.. InstanceEntities.CreateObject(guarded, guardedOrigin.Type, guardedOrigin.Object.Blob())];
             Assert.Contains(packets, p => p.SequenceEqual(guardedExpected));
+            Assert.DoesNotContain(packets, p => p.SequenceEqual(InstanceProtocol.LifeUpdate(guarded, 0)));
 
             // A lockstep party member first sees these actors after the caster has already created the corpses.
             using var joining = Game.InstallJoining();
@@ -240,10 +235,18 @@ public sealed class TriggeredSummonTests
             foreach (uint id in f.Player.Summons.Corpses)
             {
                 var origin = peer.Instance.World.MonsterOrigins[id];
-                var create = InstanceEntities.CreateObject(id, origin.Type, origin.Object.Blob(), headerU32: uint.MaxValue);
+                // The join replay shows a corpse at life 1 and zeroes it with the 0x01b1 right after (AddMonsterCreate),
+                // whichever pose its own create used: that pairing is the area's, not the corpse's.
+                var shown = origin.Object with
+                {
+                    Life = 1u,
+                    EnergyShield = 0u,
+                    ObjectFlags = (byte)(origin.Object.ObjectFlags | 0x02),
+                };
+                var create = InstanceEntities.CreateObject(id, origin.Type, shown.Blob(), headerU32: uint.MaxValue);
                 Assert.Contains(packets, p => p.SequenceEqual(create));
-                Assert.DoesNotContain(packets, p => p.SequenceEqual(InstanceProtocol.LifeUpdate(id, 0)));
             }
+            var frameOne = packets.ToList();
             Assert.DoesNotContain(packets, p => p.Length >= 6 && p[0] == 2 && p[1] == 0xbb
                 && System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(p.AsSpan(2)) == guarded);
             packets.Clear();
@@ -254,6 +257,9 @@ public sealed class TriggeredSummonTests
                 // The create's blob carries the awake flag (0x02), which makes the client wake the object itself; a
                 // 0x01a9 to an awake object only logs a [CRIT] line, so the server sends none (InstanceProtocol).
                 Assert.DoesNotContain(packets, p => p.SequenceEqual(InstanceProtocol.EnterWakeZone(id)));
+                // The join replay's life 1 is zeroed in the frame after its create (a life update never precedes the
+                // create it belongs to), so the pair is split across the joiner's first two frames.
+                Assert.Contains(frameOne.Concat(packets), p => p.SequenceEqual(InstanceProtocol.LifeUpdate(id, 0)));
             }
 
             // Consumed or expired corpses are not replicated to a subsequent joining party member.
