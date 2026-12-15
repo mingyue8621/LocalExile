@@ -724,7 +724,7 @@ public static partial class Game
         }
         if (quoteOnly) return true;
         if (es > player.EnergyShield.Current
-            || rage > 0 && player.Rage.Read(ProjectileWorldTime(player), RageStats.Inputs(player, Read)).Current < rage)
+            || rage > 0 && player.Rage.Read(ProjectileWorldTime(player), RageStats.Inputs(player, Read)).Spendable < rage)
             return false;
         bool Has(uint name) => Read(name) != 0;
         if (Own(Stat.SpendEnergyShieldForCostsBeforeMana) != 0
@@ -802,7 +802,7 @@ public static partial class Game
         {
             rageAt = ProjectileWorldTime(player);
             rageInputs = RageStats.Inputs(player, playerStats.GetValueOrDefault);
-            if (player.Rage.Read(rageAt, rageInputs).Current < rage)
+            if (player.Rage.Read(rageAt, rageInputs).Spendable < rage)
             {
                 cost = 0;
                 return false;
@@ -1651,6 +1651,7 @@ public static partial class Game
         EveryFrameAsPlayer(player, () => PlayerUpdatesCurrent(player, updates), async player =>
         {
             AdvanceUtilityFlasks(player, updates);
+            await AdvanceMonsterFlaskDrain(player, updates.Schedule.Now(player));
             await PublishFlaskChanges(player);
             if (!PlayerUpdatesCurrent(player, updates)) return;
             if (ConsumePendingFlaskVaalSouls(player))
@@ -1816,7 +1817,8 @@ public static partial class Game
                 bool trackManaWaiver = player.BladefallTrarthus is { Ended: false, PaysLife: false };
                 var manaRestrictions = player.UtilityFlaskEffects;
                 (life, mana, ended) = AdvanceFlaskRecovery(player, last, now, trackManaWaiver, out double waivedManaSeconds,
-                    RecoveryStat, manaRestrictions.TracksManaRecoveryRestrictions ? manaRestrictions : null);
+                    RecoveryStat, manaRestrictions.TracksManaRecoveryRestrictions ? manaRestrictions : null,
+                    RecoveryStat(Stat.ChaosDamagePerMinuteWhileAffectedByFlask));
                 last = now;
                 lifeBefore = player.PlayerLife; lifeMarkedBefore = player.Frames.Area?.Life.LifeChanged(player) ?? true;
                 manaBefore = player.PlayerMana;
@@ -1831,6 +1833,7 @@ public static partial class Game
                     DissolutionOfTheFlesh.Reset(player);
                     AdvanceTincturesLocked(player, now, seconds, recoveryStats, out _, out _, ref deactivatedTinctures);
                     ClearPlayerDecay(player);
+                    ClearUtilityFlaskDamage(player, now);
                     ClearCorruptedBlood(player);
                     ClearEssenceAuraExposure(player);
                     ResetDotRounding(player);
@@ -1967,8 +1970,10 @@ public static partial class Game
                     double trapTakenFactor = takenFactor * unhingedFinal;
                     var elementalWindow = burnPerSecond > 0 || player.Degens.Elemental > 0
                         ? GuardDamageOverTime(player, DamageType.Fire) : default;
-                    double burnStep = (InGracePeriod(player) ? 0 : burnPerSecond * PlayerAilmentDamageTakenFactor(player, now))
-                        * DegenSeconds(elementalWindow, lethe, recoveryFrom, now) * takenFactor;
+                    int burnTakenPct = ActorScale.Saturate((long)RecoveryStat(Stat.BaseDamageTakenPlusPct)
+                        + RecoveryStat(Stat.DegenEffectPlusPct));
+                    double burnStep = (InGracePeriod(player) ? 0 : burnPerSecond * PlayerAilmentDamageTakenFactor(player, now, burnTakenPct))
+                        * DegenSeconds(elementalWindow, lethe, recoveryFrom, now) * finalTakenFactor;
                     burnCarry += burnStep;
                     int burnWhole = (int)Math.Truncate(burnCarry); burnCarry -= burnWhole;
                     bool healsElemental = ConvertsElementalDamageToHealing(DamageType.Fire, RecoveryStat);

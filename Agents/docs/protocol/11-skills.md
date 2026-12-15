@@ -3135,7 +3135,9 @@ hostiles' power; which code consumes the list was not traced, so the server's re
   warcry wave plays is not traced, so this choice is unverified.
   The same secondary-explosion damage, critical, on-hit and corpse helper is used by Infernal Cry's on-death fire
   explosion (which is not wave-delayed: it detonates at the marked monster's death time while the mark lasts), and by
-  other skill corpse explosions. The 0.22 s scan delay for chests and corpse loot is not modelled yet.
+  other skill corpse explosions. The 0.22 s scan delay is now modelled for corpse loot (`DropCorpseLoot`): the
+  corpse's flag is set when the wave reaches it, so a corpse consumed on the way drops nothing, and of overlapping
+  cries only the first to arrive rolls. The delay for chests is still not modelled.
 - Chests (`open_nearby_chests_on_warcry`): the quest chests the server has (the Twilight Strand support gem chest and
   the Mud Flats Rhoa Nests) open through the same core as walking up to them, which saves first.
 
@@ -3382,9 +3384,10 @@ BuffDefinitions row 1873 is `trauma`, with a countdown and stack count. The nati
   kills feed "1% increased Rarity of Items found per X Rampage Kills" (whole groups of X); the melee-hit source grants
   stacks on hits. The "on Rampage threshold" modifiers trigger once per tier crossed (life recovery, dispelling
   ailments, physical damage immunity, phasing); per-stack area (per 25 kills) and Chain Hook / Shield Charge attack
-  speed (per 10) count, and a kill grants the extra Vaal Soul during a streak. Not modelled: the threshold smoke cloud,
-  Unholy Might, the frenzy charge every 50 kills, starting at maximum endurance charges and losing them at the end, map
-  and leaguestone Rampage modifiers, and Soulthirst's loss of eaten souls on flask use.
+  speed (per 10) count, and a kill grants the extra Vaal Soul during a streak. The threshold smoke cloud, Unholy Might,
+  the frenzy charge every 50 kills and starting at maximum Endurance Charges are modelled, and Wyrmsign loses every
+  Endurance Charge when the streak ends (`Stat.LoseEnduranceChargesOnRampageEnd`). Not modelled: map and leaguestone
+  Rampage modifiers, and Soulthirst's loss of eaten souls on flask use.
 - **Flesh and Stone and Blood and Sand** share one persisted stance (`AuraCatalog.FleshAndStone*`): recasting switches
   both without releasing reservation, and `/auras off <name|effectId|all>` turns them off. Blood and Sand changes melee
   area damage and area; Flesh and Stone uses the gem's distance-dependent more physical hit damage and less incoming hit

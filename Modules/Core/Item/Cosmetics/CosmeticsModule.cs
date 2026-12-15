@@ -304,6 +304,7 @@ public static class CosmeticsFeature
         // A skin that turns the character into another creature in towns and hideouts (the Goblin Shaman Skin).
         await SendMorph(player, morph);
         RefreshFlaskEffectCosmetic(player, pick.Slot);
+        await RefreshCosmeticStats(player);
         if (pick.Slot is 18 or 19) await SpawnPets(player);
         if (pick.Slot == PortraitSlot)
         {
@@ -429,6 +430,7 @@ public static class CosmeticsFeature
         await Send(player, InstanceMicrotransactions.WornSlotUpdate(new(change.Slot, record.Id, record.MtxTypeHash, record.Qword, tier)),
             $"0x01ff cosmetic slot {change.Slot} tier set to {tier}");
         await SendEquipment(player, ItemsOf(player), refreshCosmetics: false);
+        await RefreshCosmeticStats(player);
         await GameEvents.RunCosmeticChanged(new(player, change.Slot, record.Id, record.MtxTypeHash, tier));
     }
 
@@ -689,6 +691,7 @@ public static class CosmeticsFeature
         if (changedSlots.Contains(InstanceMicrotransactions.PortalSlot)) await ResendMapPortals(player);
         await SendMorph(player, morph);
         foreach (byte slot in changedSlots) RefreshFlaskEffectCosmetic(player, slot);
+        await RefreshCosmeticStats(player);
         if (changedSlots.Contains(18) || changedSlots.Contains(19)) await SpawnPets(player);
         if (changedSlots.Contains(PortraitSlot))
         {

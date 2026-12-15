@@ -26,6 +26,9 @@ public static class LocalShopFeature
     /// <summary>The words a store pack id is built on, stripped longest-first to find the title it names.</summary>
     static readonly string[] PackSuffixes = ["Pack", "Bundle", "Set", "Box", "Armour", "Weapon", "Effect", "Mystery", "Collection"];
     const int MaxSalvageConsumed = 64;
+    // BackendErrors uses one-based row numbers on the wire.
+    const ushort ShopPackageDoesNotExist = 242;
+    const ushort ShopPackagePurchaseFailed = 243;
 
     static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
@@ -38,6 +41,7 @@ public static class LocalShopFeature
         public readonly HashSet<uint> MysteryBoxHashes = [];
         public readonly HashSet<uint> SalvageBoxHashes = [];
         public readonly Dictionary<string, uint> PackageToHash = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, uint[]> Bundles = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<uint> MysteryRewardPool = [];
         public readonly List<uint> SalvageOutcomePool = [];
     }
@@ -166,6 +170,9 @@ public static class LocalShopFeature
             uint hash = (uint)h;
             if (!catalog.ResolvableHashes.Contains(hash)) continue;
             mtxRowHashes[row] = hash;
+            // The shop sends this SKU, which can differ from both the path and the display name.
+            if (r.TextOrNull("__col18") is { Length: > 0 } sku)
+                catalog.PackageToHash[sku] = hash;
             if (r.TextOrNull("Id") is { Length: > 0 } id)
             {
                 catalog.PackageToHash.TryAdd(id, hash);
@@ -194,6 +201,15 @@ public static class LocalShopFeature
                 if (r.TextOrNull("BundleId") is { Length: > 0 } bundleId) catalog.PackageToHash[bundleId] = hash;
             }
         }
+
+        // Only assemble verified bundles. Never infer a bundle from a shared prefix or the price field.
+        foreach (string theme in new[] { "Originators", "Awakeners" })
+            if (catalog.PackageToHash.TryGetValue(theme + "CharacterEffect", out uint character)
+                && catalog.PackageToHash.TryGetValue(theme + "WeaponEffect", out uint weapon))
+                catalog.Bundles[theme + "EffectBundle"] = [character, weapon];
+        const string allflame = "MysteryPackCurseOfTheAllflameBoxBundle";
+        if (catalog.PackageToHash.TryGetValue(allflame, out uint box) && catalog.MysteryBoxHashes.Contains(box))
+            catalog.Bundles[allflame] = [box, box, box, box, box];
 
         if (ClientTables.TableOrNull("SalvageBoxes") is { } salvageRows)
         {
@@ -596,19 +612,20 @@ public static class LocalShopFeature
         return resolved;
     }
 
-    static uint? ResolvePackageHash(string packageId)
+    static uint[] ResolvePackage(string packageId)
     {
-        if (string.IsNullOrWhiteSpace(packageId)) return null;
+        if (string.IsNullOrWhiteSpace(packageId)) return [];
         string trimmed = packageId.Trim();
         var catalog = _catalog;
-        if (catalog.PackageToHash.TryGetValue(trimmed, out uint h)) return h;
+        if (catalog.Bundles.TryGetValue(trimmed, out var bundle)) return bundle;
+        if (catalog.PackageToHash.TryGetValue(trimmed, out uint h)) return [h];
         if (uint.TryParse(trimmed, out uint numeric))
         {
-            if (catalog.ResolvableHashes.Contains(numeric)) return numeric;
+            if (catalog.ResolvableHashes.Contains(numeric)) return [numeric];
             if (Mtx.Find(numeric) is { } rec && (catalog.ResolvableHashes.Count == 0 || catalog.ResolvableHashes.Contains(rec.MtxTypeHash)))
-                return rec.MtxTypeHash;
+                return [rec.MtxTypeHash];
         }
-        return null;
+        return [];
     }
 
     static (InstanceMicrotransactions.Record Record, bool IsLocal)? FindOwnedBox(Player player, uint recordId)
@@ -624,7 +641,16 @@ public static class LocalShopFeature
     static bool TryConsumeAndGrant(Player player, IReadOnlyList<uint> requiredLocalIds, uint rewardHash,
         out InstanceMicrotransactions.Record? granted, out string? error)
     {
-        granted = null;
+        bool ok = TryGrantBatch(player, requiredLocalIds, [rewardHash], out var records, out error);
+        granted = ok ? records[0] : null;
+        return ok;
+    }
+
+    static bool TryGrantBatch(Player player, IReadOnlyList<uint> requiredLocalIds, uint[] rewards,
+        out InstanceMicrotransactions.Record[] records, out string? error)
+    {
+        int count = rewards.Length;
+        records = [];
         error = null;
         if (!Saves.IsOpen)
         {
@@ -651,13 +677,23 @@ public static class LocalShopFeature
                 var removeSet = requiredLocalIds.ToHashSet();
                 save.Grants.RemoveAll(g => removeSet.Contains(g.Id));
             }
-            if (save.Grants.Count >= MaxLocalGrants)
+            if (count <= 0 || count > MaxLocalGrants - save.Grants.Count)
             {
                 failure = $"Local microtransaction grant limit ({MaxLocalGrants}) reached.";
                 return null;
             }
-            newId = Math.Max(FirstLocalGrantId, save.NextId);
-            var next = new LocalGrantSave(newId + 1, [.. save.Grants, new LocalGrant(newId, rewardHash)]);
+            ulong nextId = Math.Max(FirstLocalGrantId, save.NextId);
+            foreach (var g in save.Grants)
+                if ((ulong)g.Id + 1 > nextId) nextId = (ulong)g.Id + 1;
+            if (nextId > uint.MaxValue - (ulong)count)
+            {
+                failure = "Local microtransaction record IDs are unavailable.";
+                return null;
+            }
+            newId = (uint)nextId;
+            for (uint i = 0; i < count; i++)
+                save.Grants.Add(new LocalGrant(newId + i, rewards[i]));
+            var next = new LocalGrantSave(newId + (uint)count, save.Grants);
             return JsonSerializer.Serialize(next, JsonOpts);
         });
         if (!changed)
@@ -665,7 +701,9 @@ public static class LocalShopFeature
             error = failure ?? "Unable to update local microtransaction records.";
             return false;
         }
-        granted = new InstanceMicrotransactions.Record(rewardHash, newId);
+        records = new InstanceMicrotransactions.Record[count];
+        for (uint i = 0; i < count; i++)
+            records[i] = new InstanceMicrotransactions.Record(rewards[i], newId + i);
         return true;
     }
 
