@@ -104,13 +104,8 @@ public static partial class Game
     // Release still resolves again: equipment/stats may change during the ordinary cancellable windup.
     public static bool ProjectilePathAvailable(Player player, ushort skillId, int effect)
     {
-        if (!TotemPathAvailable(player, skillId, effect))
-        {
-            Console.WriteLine($"[gateway] {player.Connection.Remote} {SkillsFor(player).EffectId(effect)} unavailable: no placeable totem for this skill");
-            return false;
-        }
-        if (CremationEffect(SkillsFor(player).EffectId(effect)))
-            return PlacedKind(SupportedSkill(player, skillId)) is (false, false);
+        if (!TotemPathAvailable(player, skillId, effect)) return false;
+        if (CremationEffect(SkillsFor(player).EffectId(effect))) return true;
         if (!UsesProjectileRuntime(effect)) return true;
         try
         {
@@ -730,7 +725,9 @@ public static partial class Game
         var handWeapon = shield ?? OffHandSwing(player, swingHand);
         int? handCritical = SwingWeaponCritical(player, swingHand, playerStats);
 
-        int addedChaos = sacrifice?.AddedChaos() ?? 0;
+        int addedChaos = totem is not null && spell
+            ? SacrificeTotemLifeLocked(session, totem, own)
+            : sacrifice?.AddedChaos() ?? 0;
         string hand = spell ? "spell" : "main_hand";
         var hitInputs = SupportedHitInputsFor(player, skillId, area: false, weapon: handWeapon, capturedGem: admittedGem,
             projectile: true, addedChaos: addedChaos, totem: totem is not null, projectileTotemLife: totem?.MaxLife);
@@ -796,6 +793,9 @@ public static partial class Game
             CloseArrowHitMorePct = projectileAttack && firesArrows
                 && hitInputs is { WieldingBow: true, Secondary: false }
                 ? Get(Stat.UniqueChinSolCloseRangeBowDamagePlusPctFinal) : 0,
+            FarArrowHitMorePct = projectileAttack && firesArrows
+                && hitInputs is { WieldingBow: true, Secondary: false }
+                ? Get(Stat.UniqueFoulbornChinSolNotCloseRangeBowDamagePlusPctFinal) : 0,
             FinalSpellRepeat = spell && repeat > 0 && repeatsLeft == 0,
             DirectAttackContact = hitInputs is { Attack: true, Secondary: false },
             Secondary = hitInputs?.Secondary == true,
@@ -934,7 +934,13 @@ public static partial class Game
                     SpawnAnimationValue = -172f,
                     EffectLifetime = ProjectileRuntime.Time(1)
                 }
-                : release is { } launch && definition.Presentation is null ? new() { LaunchHeight = launch.HeightSteps } : null,
+                : definition.Presentation is null
+                    ? release is { } launch
+                        ? WithArrowTerrainAttachment(new() { LaunchHeight = launch.HeightSteps }, player, profile.Id, Get)
+                        : ArrowTerrainAttachmentChancePercent(player, profile.Id, Get) is not null
+                            ? WithArrowTerrainAttachment(new(), player, profile.Id, Get)
+                            : null
+                    : null,
         };
         shot = shot with { IntimidatingCryExerted = cryExerted, OtherWarcryExertions = otherWarcryExertions, RallyingDamage = rallyingDamage };
         if (SkillsFor(player).EffectId(gem.Effect) == "LightningArrowAltX")
@@ -1020,6 +1026,8 @@ public static partial class Game
             && Get(Stat.SkillCanFireWandProjectiles) != 0 && Get(Stat.ProjectilesAreNotFired) == 0
             && use.Payload is ProjectileOffense wandShot)
             use = use with { Payload = wandShot with { FiresWandProjectiles = true } };
+        if (ownerAttack && projectileDamage && sacrifice?.Triggered != true && use.Payload is ProjectileOffense ownerShot)
+            use = use with { Payload = ownerShot with { OwnerAttackProjectile = true } };
         if (use.Profile.SequentialDelay > 0 && use.CanEmit is null)
             use = use with
             {

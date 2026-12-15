@@ -205,7 +205,8 @@
 - **Start** (remaining polish and follow-ups):
   1. Encounter levels: run the levelgen gate on the seed-1 traces of `DeepwaterEncounter` and `DeepwaterEncounterVoyage`
      ([server-side level generation](#server-side-level-generation)).
-  2. Chart & Voyage polish: Friendly Jellyfish behaviour after spawning, the remaining chart stats
+  2. Calibrate the Treasure Clam drop rate for Rotmother's Mutiny.
+     Chart & Voyage polish: Friendly Jellyfish behaviour after spawning, the remaining chart stats
      (Pantheon rare mods, rare fracture-on-death, highly fishy),
      and account+league shared Chart
      Locker / charted storage (`Inventories.__col6` = 1) once an account-wide inventory store exists.
@@ -231,7 +232,8 @@
   the campaign have no campaign hook yet:
   - **Vaal Side Areas** (Acts 1–10 corruption side areas and Vaal Vessel bosses).
   - **Bestiary / Einhar** (Act 2+ campaign beast spawns, Einhar appearances and capture encounters).
-  - **Blight / Cassia** (live-verified on 3.29.3d for maps/Blighted/Blight-ravaged; HUD packets `0x0266`–`0x0269` and campaign live check pending).
+  - **Blight / Cassia** (live-verified on 3.29.3d for maps/Blighted/Blight-ravaged; the 20 s build countdown and
+    Blighted-map layout repair are in; HUD packets `0x0266`–`0x0269` and campaign live check pending).
   - **Delirium Mirrors** (Act 5+ campaign Delirium Mirror spawns and fog scaling).
 - **Done when:** each league module is implemented and wired into campaign area generation at its retail act threshold.
 
@@ -241,10 +243,10 @@
   (`VaalTempleChest`, `VaalEmpoweredChest`, `OrnateVaalBox*`): innately corrupted and rare, guarded by a Vaal side-area
   boss, and the Exquisite ones of Valdo's maps roll the Vaalsmithed prefixes, daemons that cast a Vaal skill
   (`ChestDaemonVaal*`: Spark, Flameblast, Firestorm, Caustic Arrow, Blade Vortex, Thrown Weapon, Volcanic Fissure).
-- **Done:** Vaal Temple Map vessels and the Exquisite Vessel implicit are placed ([status](../status/hideouts-and-maps.md)).
-- **Start:** the Vaal side-area boss that guards them; then each Vaalsmithed daemon, as the strongbox spell daemons
-  are (`StrongboxDaemonSpells.cs`).
-- **Done when:** the Vaal side-area boss spawns and the Vaalsmithed prefixes act.
+- **Done:** Vaal Temple Map vessels and the Exquisite Vessel implicit are placed, and their Vaal side-area boss is
+  summoned ([status](../status/hideouts-and-maps.md)).
+- **Start:** each Vaalsmithed daemon, as the strongbox spell daemons are (`StrongboxDaemonSpells.cs`).
+- **Done when:** the Vaalsmithed prefixes act.
 
 ### The Labyrinth
 
@@ -313,7 +315,9 @@
      own landing spots, where the server places the guardians).
      Curse Fonts (Cruel/Merciless/Eternal) and their surviving return objects are implemented.
   2. Done: Izaro's chests in the last arena (LabyrinthIzaroChests at the IzaroChestMarkers), opened by Treasure Keys.
-     Left: their themed contents (a chest drops a rich chest's roll).
+     Verify the loot distribution of directly placed Hidden Coffers and check keyed and puzzle rewards separately.
+     Calibrate the base quantity and pools for chests without explicit reward mods, gem experience, map tiers
+     and the exact distribution of the additional magic items.
   3. The Merciless Labyrinth (its select-window choice) and trials, then the secret rooms' objects (hidden doors, the Gauntlet, and the Payload room's cart `LabyrinthTrapKeyDelivery`, `pushed_by_player`, whose rail leads to the door: live, the user, it goes on while the player stands in its radius, goes back a little slower when they leave, and monsters seem to spawn round it) and darkshrines, the Divine Font (LabyrinthCraftOptions),
      enchantments, and remaining polish for the Eternal Labyrinth.
      Those two have Sentinel traps (wiki, 2.3.0): monsters (`Metadata/Monsters/Totems/LabyrinthPopUpTotem*`, type

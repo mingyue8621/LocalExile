@@ -30,7 +30,7 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
             Until = value.Remaining > 0 ? at + value.Remaining : 0;
         }
     }
-    internal KalisaState Kalisa, ReplicaKalisa;
+    internal KalisaState Kalisa, ReplicaKalisa, FoulbornKalisa;
     public sealed record Snapshot(ManaRecoupState.Carried Mana, (double Seconds, int Less)[] Blind,
         PhysicalAegisState.Carried? Aegis, Game.CarriedSiphoning? Siphoning, Game.CarriedAvatar? Avatar = null,
         Game.CarriedHerEmbrace? HerEmbrace = null, Game.CarriedElusive? Elusive = null,
@@ -39,6 +39,7 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
     {
         internal (uint Mana, double Remaining) Kalisa { get; init; }
         internal (uint Mana, double Remaining) ReplicaKalisa { get; init; }
+        internal (uint Mana, double Remaining) FoulbornKalisa { get; init; }
         public (uint Amount, double Remaining)[] DelayedHitLifeLoss { get; init; } = [];
         internal VaalTemptationState.Snapshot? Temptation { get; init; }
         internal int TawhanukuPaidSpells { get; init; }
@@ -66,6 +67,7 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
             (loss.Element, Math.Max(0, loss.Priority - at)))],
         Kalisa = Kalisa.Capture(at),
         ReplicaKalisa = ReplicaKalisa.Capture(at),
+        FoulbornKalisa = FoulbornKalisa.Capture(at),
         Temptation = Temptation?.Capture(at),
         TawhanukuPaidSpells = TawhanukuPaidSpells,
     };
@@ -129,6 +131,7 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
     {
         Kalisa.Restore(value.Kalisa, at);
         ReplicaKalisa.Restore(value.ReplicaKalisa, at);
+        FoulbornKalisa.Restore(value.FoulbornKalisa, at);
     }
 
     void RestoreDelayedHitLifeLoss(Snapshot value, double at)
@@ -148,7 +151,7 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
         MinionLifeLossCarry = MinionShieldLossCarry = 0;
         TawhanukuPaidSpells = 0;
         VaalTailwindUses = null;
-        Kalisa = ReplicaKalisa = default;
+        Kalisa = ReplicaKalisa = FoulbornKalisa = default;
         if (player is not null)
         {
             if (player.Frames.Area?.Buffs.Has(player.Id, Game.KalisaBuffRow, player.Id) == true)
@@ -181,8 +184,12 @@ public sealed class ResourceEffectsState(IModuleLifetime? rules, IModuleLifetime
         // explicit/source/death/connection retirement keeps the existing copied-effect cleanup policy.
         if (player is not null && (Rules is not { IsActive: false } || Source is { IsActive: false }
             || player.Closed || player.RageRetired))
+        {
             foreach (var effect in player.FlaskEffects.End(e => e.CopyManaToLife))
                 if (effect.Buff != 0) retired.Add((player.Id, effect.Buff));
+            // A recovery unique flask's own icon goes with the last of its use's effects.
+            if (player.Frames.Area is not null) Game.EndRecoveryUniqueFlaskBuffs(player);
+        }
         Mana.Clear(); PlayerBlind.Clear(); Targets.Clear(); DelayedHitLifeLoss.Clear(); TransferCheckpoint = null;
     }
 }
@@ -255,6 +262,9 @@ public static partial class Game
         RecordKalisaMana(player, ref state.Kalisa, amount, Get(Stat.GainCriticalStrikeChancePctFor2SecondsWhenYouSpend800Mana), KalisaBuffRow);
         StepHierophantArcaneSurgeManaSpendLocked(player, playerStats, amount, ResourceEffectsTime(player));
         RecordKalisaMana(player, ref state.ReplicaKalisa, amount, Get(Stat.GainAreaOfEffectPlusPctFor2SecondsWhenYouSpend800Mana), ReplicaKalisaBuffRow);
+        bool reducedCost = Get(Stat.BaseManaCostEfficiencyPlusPctFor2SecondsWhenYouSpend800Mana) != 0
+            || Get(Stat.ManaCostPlusPctFor2SecondsWhenYouSpend800Mana) != 0;
+        RecordKalisaMana(player, ref state.FoulbornKalisa, amount, reducedCost ? 1 : 0, 0);
         long gain = state.Mana.Spent(amount, Get(ManaRecoveryRules.RagePer200));
         if (gain > 0) player.Rage.Gain(gain, ResourceEffectsTime(player), RageStats.Inputs(player, Get), Get(Stat.HasSoulGainPrevention) != 0);
         var (frenzy, power) = state.Mana.SpentForCharges(amount, Get(Stat.GainXFrenzyChargesAfterSpending200Mana),
@@ -268,7 +278,7 @@ public static partial class Game
     {
         if (bonus <= 0)
         {
-            if (counter.Until > 0) player.Area.Buffs.Clear(player.Id, row, player.Id);
+            if (row != 0 && counter.Until > 0) player.Area.Buffs.Clear(player.Id, row, player.Id);
             counter = default;
             return;
         }
@@ -276,7 +286,7 @@ public static partial class Game
         counter.Mana = (uint)(spent % 800);
         if (spent < 800) return;
         counter.Until = ResourceEffectsTime(player) + 2;
-        player.Area.Buffs.Set(player.Id, new(row, player.Id, Values: [(uint)bonus], U68: Buff.Seconds(2)));
+        if (row != 0) player.Area.Buffs.Set(player.Id, new(row, player.Id, Values: [(uint)bonus], U68: Buff.Seconds(2)));
         InvalidatePlayerStatSources(player);
     }
 
@@ -332,10 +342,12 @@ public static partial class Game
     static void RecordUsedSkillLocked(Player player, double now, int effect = -1, bool activated = true, ushort? manualSkill = null,
         bool triggered = false, uint manaCost = 0)
     {
-        if (MapSkillActionSpeedPerUse(player) != 0)
+        bool affectsSpeed = MapSkillActionSpeedPerUse(player) != 0;
+        bool affectsCost = MapSkillCostPerUse(player) != 0;
+        if (affectsSpeed || affectsCost)
         {
             player.RecentEvents.RecordAmount(StatConditions.UsedSkill, now);
-            if (!player.Connection.LockstepClient || !player.Frames.Running)
+            if (affectsSpeed && (!player.Connection.LockstepClient || !player.Frames.Running))
             {
                 player.ApplyMovementSpeedAt(now);
                 if (player.Frames is { Running: true, Area: { } area })

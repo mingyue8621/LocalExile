@@ -64,6 +64,12 @@ Compare Catarina's life gates, grave groups, edge inclusion, rune charge time, p
 - **入手：** 图鉴的保存进度（已完成节点、相邻解锁、点数发放）与图鉴图谱校验；虚空石；地图仓库页签的布局（18 A5）；
   官方掉落池。
 - **完成标准：** 地图能按 3.29 的方式掉落、存储与运行，图鉴能显示并保存进度。
+- Live checks remaining for a party entering the Depths from a completed pit, a fresh Polaric Void with
+  Twice Tempted and Paranormal Meeting, and Inspired Learning after a Mirage Archer kills a rare monster.
+- Flask meteors passed a solo Ziggurat run with a mercenary. Party coverage for companion hits remains open.
+- **Boss placement** now follows the markers in Precinct, Whakawairua Tuahu, Olmec's Sanctum and The Coward's Trial.
+  See [map encounters](../docs/game/maps.md#in-this-server-today). The Ancient Seal interaction remains to be checked.
+
 - **Known:** the 3.29 rules and the 20 generic map bases (`MapKeyTier1` … `MapKeyTier16` and four special ones) are in
   [game/maps.md](../docs/game/maps.md).
   Generic `MapKeyTierN` items, `MapKeys.dat` tiers, Atlas saved progress (`0x01a3`/`0x01a4`), 4-slot Voidstones, Maven
@@ -102,7 +108,7 @@ Compare Catarina's life gates, grave groups, edge inclusion, rune charge time, p
   ([Legion](../docs/game/legion.md)). Client checks cover scarab inputs, breakouts, drops and crystal redemption.
   Earlier logs show Lioneye's volleys and fire circle and Aukuna's thrusts. Party visuals still need verification.
   The Enshrouding Crystals drop from the Generals in maps (no Domain roll); the 3% General gem chance is ESTIMATED.
-- **Start:** close the crystal panel on direct transfers, calibrate power and rarity weights, then
+- **Start:** check crystal dismissal on controllers, calibrate power and rarity weights, then
   faction-vs-faction fighting and Domain rewards. Verify Legion sequences in parties and tune the estimated
   Imperial Banner bonuses against retail.
 - **Done when:** the monoliths, scarabs, Domain and crystals match the real client.
@@ -146,6 +152,8 @@ Compare Catarina's life gates, grave groups, edge inclusion, rune charge time, p
   The dev `/statue` command creates a stone Monster Statue of any MonsterVarieties row at the player and
   saves it per character/template; C→S 0x0209 replaces a targeted hideout monster the same way. The
   statues play their idle and are recreated on entry. See [21](../docs/protocol/21-hideouts.md), Monster Statue.
+- Check the reported permanent Trialmaster freeze with the original modifiers. Both stops ended in solo tests.
+  Multiple active challengers still fight at the altar. Verify shared travel and settlement before moving parties.
 - Client clips establish Trialmaster contacts. The rotation, spear pulse interval and round prize
   weights still rely on estimates. The boss pool has 203 observations across two older versions.
   Room Vial weights are known. Measuring their absolute chance needs runs with every room tier recorded.
@@ -154,14 +162,16 @@ Compare Catarina's life gates, grave groups, edge inclusion, rune charge time, p
   maps: retail calibration of Resplendent Tempest placement/decay and Wildwood Wisp selection/scaling;
   live checks of the Act 7 Trialmaster introduction and party re-entry at both campaign altars;
   retail calibration for Ultimatum density, hazard placement, remaining boss contacts and reward weights;
+  measure frame times near the Trialmaster after a capture trial with a rendered client,
   check both architect icons on a late join and their removal on a kill or timeout,
-  compare Alva’s dialogue at earlier sites with retail and check for a separate exit portal in timed rooms,
+  compare Alva’s dialogue, return portal placement and early party departures with retail,
   calibrate Alva’s one-entry fallback, cache and Vial odds, normal Sadist’s Den possession count,
   wall volleys, phantasm count and shield per sacrifice,
   Betrayal board calibration,
   and retail calibration of Essence enhancement scaling (#505);
   Bestiary follow-up: the recipes' two unlock groups (BestiaryRecipes `Achievements`), exact red-beast weights and
-  party capture rules, Craiceann's path order, phase timing, minion selection and water barrier trigger.
+  party capture rules, Craiceann's path order, phase timing and minion selection. Check the burrow seal
+  and death unlock against a retail capture of the pool and both cave exits.
   Check the boss's SpellAreaOfEffectFire animation and pair the croaker's leap with its landing damage.
   Torment spirits' and Grips' skills (#1129);
   Harbinger follow-up: The Beachhead unique map (`HarbingerPortal` boss encounter, Harbinger unique piece drops,

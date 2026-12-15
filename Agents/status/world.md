@@ -146,7 +146,8 @@
   Docs: [09](../docs/protocol/09-area-change.md) §4.
 - Campaign chests and breakables keep the same seeded positions across entry routes and leave entrances clear.
 - Instances: one per town (all 12 act towns from WorldAreas `IsTown`);
-  other areas get private instances that live 6 minutes once empty.
+  other areas get private instances that live 6 minutes once empty, or as long as a new instance made to hold them
+  (`PendingTransfer.HoldsPrevious`); a new instance can copy another instance's level (`PendingTransfer.CopyOf`).
   Code: `InstanceRegistry.cs`, `WorldAreaTowns.cs`.
   Docs: [09](../docs/protocol/09-area-change.md).
 - Walk maps and area transitions captured from the client on first visit (optional, `live.ps1 -Walkmaps`: without
@@ -574,11 +575,14 @@
   the Labyrinth map (0x7b kind 0x0f) with the run's rooms (S→C 0x1cb),
   and a statue by an exit also shows the room behind it, the way there in green (checked live 2026-11-07);
   being anywhere else ends the run, and the plaza's door shuts again. Checked live 2026-11-03.
+  Hidden Coffers placed directly in a room open once. A Normal Labyrinth coffer stayed open after re-entry.
   In the last room's Ascendancy Chamber the font gives the tier's two ascendancy points and opens the class selector
   (0x7b kind 0x0a; the choice, C→S 0x39, is saved and reloads the same instance at the font), and its portal goes back to town.
   Checked live 2026-11-03: the class chosen there stays after a relog.
   Cruel (C→S 0x212 = 2) requires level 40, Normal completion and the three Act 6–7 trials. The door and destination
   are per player, and the run keeps the selected day. In both, defeating Izaro in the last arena unlocks the font and its two points.
+  Izaro's Treasure reads the selected chest's implicit mods for additional uniques, maps, gems, Vaal fragments,
+  equipment, rarity, sockets and links. Chests with no named pool keep the existing container rolls.
   Eternal with Tribute, Gift or Dedication to the Goddess (C→S 0x212 = its LabyrinthBonusItems row + 1 in the high
   nibble, tier 4 in the low one) opens the door and takes that item. The run is played at the row's AreaLevel (83:
   0x1d, monsters, drops, Izaro, his chests); Fortune draws Izaro's Treasure from chest tier 5, Opportunity adds 6
@@ -678,6 +682,8 @@
 - Breach: maps roll Unstable Breaches; a touch opens the arena and the wave. Hive, boss and rewards are pending.
 - Breach: Unstable Breaches, Hives, Hive Fortress, Monastery, Genesis Tree, Wombgifts, Foulborn, Vruun, and Tul & Esh.
 - Breach: Unstable Breaches, kill-driven Hives/Fortress, Monastery, Genesis Tree, Wombgifts, Foulborn, Vruun & Tul/Esh.
+  Unstable Breaches, Hive and Fortress waves count indirect kills once, including shattered victims.
+  Unstable wave packs check the wake zone of nearby living players before placement.
   Map Hives: burnable wall rings and rifts within reach of the arrival, a burning aura and zone sound, hunting waves,
   loot held to the end; the defence HUD (Ailith, waves) and dissolving corpses in Hives and the Fortress.
   Unstable Breaches use 25% fewer wave packs in 3.29. Waves move outward as the ring grows, and kills advance

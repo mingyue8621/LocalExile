@@ -42,12 +42,13 @@ public static partial class Game
     }
 
     static void ApplyMeleeThornsToMonsterLocked(Player player, uint id, SpawnedMonster m,
-        IReadOnlyDictionary<uint, int> stats, double now, bool byMinion = false)
+        IReadOnlyDictionary<uint, int> stats, double now, bool byMinion = false, int reflectedPhysical = 0)
     {
         if (!m.Hostile || m.Dead || m.Life == 0 || m.Invulnerable
             || m.Effects[Stat.BaseCannotBeDamaged] > 0 || m.Effects[Stat.ImmuneToReflectedDamage] != 0)
             return;
         var raw = BuildMeleeThornsPacket(stats, panelResolved: !byMinion, player, null);
+        if (reflectedPhysical > 0) raw = raw.Add(DamageType.Physical, new(reflectedPhysical, reflectedPhysical));
         if (!ReferenceEquals(raw, DamagePacket.Empty)) ApplyMeleeThornsDamageLocked(player, id, m, raw, now, byMinion);
     }
 
@@ -83,7 +84,8 @@ public static partial class Game
         int initialChaosDamage = chaosDamage;
         uint shieldBefore = CaptureMonsterShieldForHitLocked(player.Area, m);
         int afterShell = AbsorbSomaticShell(m, totalDamage, ref chaosDamage, now, bypassesShell: false);
-        int lifeDamage = AbsorbMonsterEnergyShieldLocked(player.Area, m, afterShell, chaosDamage, now);
+        int afterWard = AbsorbMonsterWardLocked(player.Area, m, afterShell, ref chaosDamage, now);
+        int lifeDamage = AbsorbMonsterEnergyShieldLocked(player.Area, m, afterWard, chaosDamage, now);
         uint before = m.Life;
         bool stageStarts = false;
         if (lifeDamage > 0) (m.Life, stageStarts) = TakeOwnerDamageLocked(player, m, lifeDamage);

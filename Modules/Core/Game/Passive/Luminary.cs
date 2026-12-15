@@ -380,8 +380,8 @@ public static partial class Game
         hit.ContactAt = now + hit.Attack.Seconds * (hit.Attack.Release?.Fraction ?? 0.5);
         hit.Monster.BusyUntil = now + hit.Attack.Seconds;
         hit.Monster.Walk.Order(from.X, from.Y, now);
-        return InstanceProtocol.ActionStarted(hit.Enemy, from.X, from.Y, to.X, to.Y, hit.Attack.SkillId,
-            0xffff, player.MonsterOrderFlags, targetObjectId: hit.Target.EntityId);
+        return InstanceProtocol.ActionStartedNow(hit.Enemy, from.X, from.Y, to.X, to.Y, hit.Attack.SkillId,
+            0xffff, player.MonsterOrderFlags, hit.Target.EntityId);
     }
 
     internal static void CompanionIncomingContactsLocked(Player player, double now)
@@ -430,7 +430,7 @@ public static partial class Game
     /// <summary>Applies an enemy melee, area, or projectile hit to the player's active companion, delegating final
     /// mitigation/recoup/death to <see cref="ActiveCompanion.ApplyDamageLocked"/> when provided.</summary>
     internal static bool CompanionTakeEnemyHitLocked(Player player, ActiveCompanion comp, uint attacker,
-        SpawnedMonster source, MonsterAttack attack, double now, bool area = false)
+        SpawnedMonster source, MonsterAttack attack, double now, bool area = false, bool actorSource = true)
     {
         if (!CompanionAliveInArea(player, comp) || comp.Monster.Invulnerable
             || comp.Monster.Effects[Stat.BaseCannotBeDamaged] != 0)
@@ -571,6 +571,9 @@ public static partial class Game
             m.Ailments.Inflict(mitigated, critical, AilmentThresholdOf(m), now, Attacker, name => effects[name], random);
         }
         EnemyFortifyOnHitLocked(player, attacker, source, attack, rolled, m.MaxLife, m.Rarity, now);
+        // Effect-only hazards (e.g. flask meteors) have no client Actor to receive ActionHit.
+        // Damage, ailments and the mercenary's life update above still apply.
+        if (!actorSource) return true;
         var from = source.Walk.Position(now);
         var to = m.Walk.Position(now);
         player.Minions.OutputQueue.Add(new(InstanceProtocol.ActionHit(attacker, 0xffff, comp.EntityId,

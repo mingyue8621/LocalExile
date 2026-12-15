@@ -49,20 +49,15 @@ public sealed partial class UltimatumModule
         var p = drop.Player;
         var live = Of(p);
         bool member = live?.Members.ContainsKey(drop.Monster.ObjectId) == true;
-        if (drop.Monster.VarietyId != UltimatumTables.Boss)
-        {
-            if (!member) return;
-            drop.Cancel = true;
-            drop.Gold = 0;
-            return;
-        }
+        if (drop.Monster.VarietyId != UltimatumTables.Boss) return;
         if (!member && p.Layout.Id != StandaloneTrialmasterArea) return;
 
         // The Tower uses the same variety, without any of the trial's map bonuses.
         int duplicate = member ? S(p, "map_ultimatum_reward_duplicated_chance_%") : 0;
         drop.AddTransform(items => FinishBossUnique(p, items, duplicate, Random.Shared));
         if (!member || live is null) return;
-        if (MapRunOf(p) is { Atlas: true } run && run.Mods.ContentFlags.Contains(MapInfluence.OriginatorVoidstoneRewards)
+        if (MapRunOf(p) is { } run && (run.Atlas || p.Layout.Id == BossArena)
+            && run.Mods.ContentFlags.Contains(MapInfluence.OriginatorVoidstoneRewards)
             && TrialmasterSupport(ItemsFor(p), LeagueFor(p).Rules, live.Level, Random.Shared) is { } gem)
             drop.Made.Add(gem);
         if (Stats(p).GetValueOrDefault(Stat.MapTrialmasterDropsStackOfCatalysts) > 0
@@ -188,6 +183,11 @@ public sealed partial class UltimatumModule
         return null;
     }
 
+    static bool HighTierUltimatumCurrency(ItemCatalog.BaseType type) =>
+        type.Id is not ("Metadata/Items/Currency/CurrencyModValues" or "Metadata/Items/Currency/CurrencyAddModToRare"
+            or "Metadata/Items/Currency/CurrencyRemoveMod" or "Metadata/Items/Currency/CurrencyRerollDefences"
+            or "Metadata/Items/Currency/CurrencyDuplicate");
+
     static Item? RollCategory(Player p, byte level, int round, Random rng, bool mapOwner, string category)
     {
         if (category == "heist")
@@ -214,11 +214,13 @@ public sealed partial class UltimatumModule
             return UniqueCatalog.WithUniqueSockets(unique, uniqueType, catalog, rng, naturalDropSockets: true)
                 with { Corrupted = true };
         }
-        var weighted = category == "currency_items" ? DropsFor(p).CurrencyDrop(level, rng, excludeScrolls: true)
+        int tier = Math.Max(1, round + S(p, "map_ultimatum_reward_tiers_+"));
+        var weighted = category == "currency_items"
+            ? DropsFor(p).CurrencyDrop(level, rng, excludeScrolls: true,
+                accepts: tier < 9 ? HighTierUltimatumCurrency : null)
             : category == "divination_cards" ? DropsFor(p).Card(rng, level, areaId: null, mapTier: 0) : null;
         var type = category is "currency_items" or "divination_cards" ? weighted?.Type : PickBase(p, level, category, rng);
         if (type is null) return null;
-        int tier = Math.Max(1, round + S(p, "map_ultimatum_reward_tiers_+"));
         int stackCount;
         if (category == "currency_items")
         {

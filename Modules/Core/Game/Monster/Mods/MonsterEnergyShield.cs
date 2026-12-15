@@ -240,6 +240,7 @@ public static partial class Game
         ForgetMonsterAction(area, m);
         if (m.Variety?.Row == 7783) SanctusShatterShield.Retire(m);
         SettleReapMarksOnDeathLocked(area, m, reapHitOwner, reapDamageEnd);
+        UnionOfSoulsDeathLocked(area, id, m);
         MaimDotTaken.Remove(m);
         TimedWitherResistances.Remove(m);
         ClearMonsterEnergyShieldLocked(area, m);
@@ -248,6 +249,8 @@ public static partial class Game
         ClearMonsterChargesLocked(area, id, m);
         ClearSomaticShellLocked(m);
         ClearExtinguishedLocked(area, id, m);
+        ClearNearbyLifeReservationOnDeathLocked(area, id, m);
+        ClearMaledictionOnDeathLocked(area, id, m);
         if (id == 0 || m.CorpseConsumed || m.Effects[Stat.BaseMonsterWillBeDeletedOnDeath] == 0) return;
         // Exclude the body immediately from corpse selection, then remove its object after the lethal frame.
         m.CorpseConsumed = true;

@@ -188,7 +188,7 @@ public static partial class Game
                             Quality(p.Socket, p.Gem), p.Socket));
                 else if (variant.Effect2 >= 0
                     && Supports.Of(variant.Effect2) is { Support: true, Id: SnipeSupportEffect or GeneralsCrySupportEffect
-                        or "SupportBrandSupport" or "SupportIntuitiveLink" or BattlemagesCrySupport or AutomationSupport or AutoexertionSupport or SpellslingerSupport })
+                        or ArcanistBrandSupportEffect or "SupportIntuitiveLink" or BattlemagesCrySupport or AutomationSupport or AutoexertionSupport or SpellslingerSupport })
                     candidates.Add(new(variant.Effect2, EffectiveGemLevel(player, p.Gem, LocalBonus(p.Socket, p.Gem).Level),
                         Quality(p.Socket, p.Gem), p.Socket));
             }
@@ -414,12 +414,18 @@ public static partial class Game
         // Supports socketed in the granting host apply without link groups; an item-granted active is not a gem link.
         foreach (var place in GemRequirementSnapshot.PlacesIn(equipment).Where(p => p.ItemId == grant.Host
             && GemRequirementsUnmetAt(player, p.Gem, requirements) is null))
-            if (ItemsFor(player).ByHash(place.Gem.TypeHash) is { } type && ItemsFor(player).Gem(type) is { IsSupport: true } gem
+            if (ItemsFor(player).ByHash(place.Gem.TypeHash) is { } type && ItemsFor(player).Gem(type) is { } gem
                 && IsPlayableGemVariant(type, gem, place.Gem.GemVariant))
             {
                 var variant = gem.Variants[place.Gem.GemVariant];
-                foreach (int effect in new[] { variant.Effect, variant.Effect2 }.Where(e => e >= 0))
-                    candidates.Add(new(effect, EffectiveGemLevel(player, place.Gem, LocalBonus(place.Socket, place.Gem).Level),
+                if (gem.IsSupport)
+                    foreach (int effect in new[] { variant.Effect, variant.Effect2 }.Where(e => e >= 0))
+                        candidates.Add(new(effect, EffectiveGemLevel(player, place.Gem, LocalBonus(place.Socket, place.Gem).Level),
+                            Quality(place.Socket, place.Gem), place.Socket));
+                else if (Supports.Of(variant.Effect2) is { Support: true, Id: ArcanistBrandSupportEffect }
+                    && LeagueFor(player).Rules.AllowsGemBase(type.Id)
+                    && LeagueFor(player).Rules.AllowsGemEffect(ArcanistBrandSupportEffect))
+                    candidates.Add(new(variant.Effect2, EffectiveGemLevel(player, place.Gem, LocalBonus(place.Socket, place.Gem).Level),
                         Quality(place.Socket, place.Gem), place.Socket));
             }
         var itemSupports = Supports.ItemCandidates(host, ItemsFor(player).Mods);
@@ -666,6 +672,7 @@ public static partial class Game
         return PlayerSkillSourcesLocked(player).FirstOrDefault(source => source.Active && source.Identity.Host == host
             && skills.EffectId(source.Effect) == effectId
             && (source.Identity.Socket == socket
+                || support.Gem.ItemModifierId is { } modifier && source.WornGrant?.ModId == modifier
                 || source.WornGrant?.ModId == hungryLoopSupport && source.Level == support.Gem.Level));
     }
 
@@ -1254,6 +1261,20 @@ public static partial class Game
         {
             double factor = 1 + InherentAttackSpeedMore(profile, Get) / 100d;
             int skillSpeed = gem.Stats.GetValueOrDefault(raw) + TaggedAttackAndCastSpeedPct(skills, gem.Effect, Get);
+            if (profile.DualWield && !skills.RequiresShield(gem.Effect))
+            {
+                var mainWeapon = WeaponFor(player);
+                var selected = AttackWeaponProfile(profile, offHand ?? mainWeapon);
+                var actor = CharacterPlayerStats(player);
+                // FinalPlayerStats already scoped MainHandAttackSpeedPlusPct to the main hand; restore the combined
+                // baseline before applying this skill's selected hand family and Undeniable accuracy deltas.
+                int combinedSpeed = actor.GetValueOrDefault(final);
+                int mainScopedSpeed = DefaultMainHandFamilySpeedPct(player, profile, mainWeapon, actor, combinedSpeed);
+                if (mainScopedSpeed != combinedSpeed)
+                    stats[final] = ActorScale.Saturate((long)Get(final) - (mainScopedSpeed - combinedSpeed));
+                skillSpeed = ActorScale.Saturate((long)skillSpeed
+                    + AttackFamilySpeed(selected, Get) - AttackFamilySpeed(profile, actor.GetValueOrDefault));
+            }
             if (profile.Claw && IsDualStrike(skills.EffectId(gem.Effect)))
                 skillSpeed += Get(Stat.DualStrikeAttackSpeedPlusPctWhileWieldingClaw);
             if (offHand is not null && skills.RequiresShield(gem.Effect)
@@ -1401,14 +1422,21 @@ public static partial class Game
 
     // Close Combat: a supported melee hit grants Combat Rush, which speeds up travel skills the support does not
     // support. A paid travel use consumes it, retaining the speed only for that use's action.
-    public static void CombatRushOnHit(Player player, IReadOnlyDictionary<uint, int>? skill, double now)
+    public static void CombatRushOnHit(Player player, IReadOnlyDictionary<uint, int>? skill, double now) =>
+        CombatRushOnHit(player, skill, now, playerStats: null);
+
+    public static void CombatRushOnHit(Player player, IReadOnlyDictionary<uint, int>? skill, double now,
+        IReadOnlyDictionary<uint, int>? playerStats)
     {
         int Get(uint name) => skill is not null && name is var k ? skill.GetValueOrDefault(k) : 0;
         if (Get(Stat.SupportedBySlashing) == 0) return;
         int milliseconds = Get(Stat.SupportSlashingBuffBaseDurationMs);
         int speed = Get(Stat.SupportSlashingBuffAttackSpeedPlusPctFinalToGrant);
         if (milliseconds <= 0 || speed <= 0) return;
-        player.CombatRushUntil = Math.Max(player.CombatRushUntil, now + milliseconds / 1000.0);
+        double duration = SkillDurationModifiers.Seconds(milliseconds,
+            name => playerStats?.GetValueOrDefault(name) ?? 0, Get, SkillDurationModifiers.Kinds.Buff);
+        if (duration <= 0) return;
+        player.CombatRushUntil = Math.Max(player.CombatRushUntil, now + duration);
         player.CombatRushAttackSpeed = Math.Max(player.CombatRushAttackSpeed, speed);
     }
 
@@ -1863,8 +1891,9 @@ public static partial class Game
         // Elemental Overload's per-skill window (see WithElementalOverload): this skill's hits and ailments, including a
         // totem's or a trap's use of it, gain the bonus while its own eight-second crit window is open.
         if (HasElementalOverload(stats)) AddElementalOverload(player, SkillsFor(player).EffectId(gem.Effect), stats);
-        if (gem.PrismaticBurstElement is { } burstElement)
-            raw = DamagePacket.Empty.Add(burstElement, raw[burstElement]);
+        if (gem.PrismaticBurstElement is { } burstElement
+            && gem.Stats.GetValueOrDefault(Stat.PrismaticBurstUnchosenTypeDamageMinus100PctFinal) != 0)
+            raw = raw.Select((type, range) => type == burstElement ? range : default);
         Func<uint, int> hitStats = attackWeapon is null || secondary ? Get : SupportedAttackDamage.HitModifiers(attackWeapon, Get, attackAccuracy);
         if (iceShot && area is true) stats[Stat.SkillPhysicalDamagePctToConvertToCold] = 100;
         var conversion = DamageStats.Conversion(stats, Stats, secondary ? null : attack);
@@ -2092,8 +2121,12 @@ public static partial class Game
                 int rating = WeaponAccuracyFor(player, offHand, playerStats, gem.Stats, gem.Effect);
                 attackIncrease = AttackCriticalIncreaseForAccuracy(player.Pools, perAccuracy, rating);
             }
-            long increased = attackIncrease + extraIncrease
-                + AttackBaseCriticalStrike.IncreasedSum(weapon, name => Own(name))
+            var selected = skills.RequiresShield(gem.Effect) ? weapon : AttackWeaponProfile(weapon,
+                weaponCritical is null ? WeaponFor(player) : HandWeapon(player, AttackHand.Off));
+            long familyIncrease = selected == weapon ? 0 : AttackBaseCriticalStrike.IncreasedSum(selected, key => Player(key))
+                - AttackBaseCriticalStrike.IncreasedSum(weapon, key => Player(key));
+            long increased = attackIncrease + extraIncrease + familyIncrease
+                + AttackBaseCriticalStrike.IncreasedSum(selected, name => Own(name))
                 + (weaponCritical is null && !skills.RequiresShield(gem.Effect)
                     ? JewelRound5AttackCriticalChanceBonusPct(playerStats, AttackHand.Main) : 0);
             if (skills.IsProjectile(gem.Effect))
@@ -2270,7 +2303,14 @@ public static partial class Game
         if (attack && Sum(Stat.CriticalStrikeMultiplierPlusPctWithClawsDaggers) != 0)
             extra += ClawDaggerCriticalBonus(hitWeapon ?? WeaponFor(player), playerStats, gem.Stats);
         var activeHand = hand ?? (hitWeapon?.OffHand == true ? AttackHand.Off : AttackHand.Main);
-        extra += JewelRound5SkillCriticalMultiplierBonus(skills, gem.Effect, WeaponProfileFor(player, activeSet: true), activeHand,
+        var equipped = WeaponProfileFor(player, activeSet: true);
+        if (attack && equipped.DualWield && !skills.RequiresShield(gem.Effect))
+        {
+            var selected = AttackWeaponProfile(equipped, hitWeapon ?? HandWeapon(player, activeHand));
+            extra += AttackFamilyCriticalMultiplier(selected, playerStats.GetValueOrDefault)
+                - AttackFamilyCriticalMultiplier(equipped, playerStats.GetValueOrDefault);
+        }
+        extra += JewelRound5SkillCriticalMultiplierBonus(skills, gem.Effect, equipped, activeHand,
             k => ActorScale.Saturate(Sum(k)));
         return CriticalHitMultiplier((long)(attack ? AttackCriticalMultiplier(player, playerStats, gem.Effect, gem.Stats)
             : player.Pools.SpellCriticalStrikeMultiplier) + extra, playerStats, gem.Stats);

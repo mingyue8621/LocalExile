@@ -29,6 +29,29 @@ public sealed record PendingTransfer(ushort Area, ulong Instance, bool New, bool
 
     /// <summary>How the player leaves, sent in 0x27 (<c>InstanceTransfer.Transition*</c>): an exit (0) unless set.</summary>
     public byte TransitionType { get; init; }
+
+    /// <summary>The loading screen 0x2b4 shows (1-based <c>LoadingScreenOverrides</c> row, 0 = the area's own).</summary>
+    public ushort LoadingScreen { get; init; }
+
+    /// <summary>With <see cref="New"/>: the new instance plays the level of another instance of the same area
+    /// (<see cref="InstanceCopy"/>).</summary>
+    public InstanceCopy? CopyOf { get; init; }
+
+    /// <summary>With <see cref="New"/>: the new instance holds the one the player leaves (<see cref="InstanceState.Holds"/>),
+    /// which then stays at least as long, so the player can come back to it from the new one.</summary>
+    public bool HoldsPrevious { get; init; }
+}
+
+/// <summary>A new instance that copies <paramref name="Source"/>'s level: its area stats, display stats, league category
+/// and terrain plugin states are taken from the source instead of being composed again, and with the source's 0x1d
+/// <paramref name="Seed"/> (<c>Player.Seed</c> of a player in it) as the transfer's seed it generates the same layout.
+/// The transfer is to the source's area; without its own <see cref="PendingTransfer.Map"/> it keeps the source's map run,
+/// whose level is part of the layout. It fails when Auth does not give a new instance at that seed.
+/// <see cref="ExtraStats"/> are added to (summed with) the copy's area stats, 0x1d's first list, but not to its level
+/// generation, so they must be stats the level generator does not read.</summary>
+public sealed record InstanceCopy(InstanceState Source, uint Seed)
+{
+    public IReadOnlyDictionary<uint, int>? ExtraStats { get; init; }
 }
 
 // A monster this connection spawned: label for /mobs, the server's estimate of its walk, and its AI state.
@@ -769,6 +792,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     // independent time plain Maim does not refresh; shown with its own maimed buff.
     public double MaimedUntil = double.NegativeInfinity, MaimShownUntil;
     public double DebilitatedUntil = double.NegativeInfinity;
+    public double MaledictedUntil = double.NegativeInfinity;
     public uint DebilitateSource;
     public double MaimedPhysicalTakenUntil = double.NegativeInfinity;
     public ushort MaimBuff;
@@ -921,10 +945,39 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     /// player who simply walked away (live 2026-11-08); the data's own row keeps the chase as long as the game's.</summary>
     public int ChaseRange => chaseRange > 0 ? chaseRange : 2 * aggroRange;
     public uint MaxLife { get; set; } = maxLife;
-    public uint? MaxLifeWithoutParty { get; init; }
+    public uint? MaxLifeWithoutParty { get; set; }
+    uint life = maxLife;
     /// <summary>Its life; a change goes to every client at the frame's end (AreaLife).</summary>
-    public uint Life { get; set { if (field == value) return; field = value; LifeChanged?.Invoke(); } } = maxLife;
+    public uint Life
+    {
+        get => life;
+        set
+        {
+            value = ClampToUnreservedLife(value);
+            if (life == value) return;
+            life = value;
+            LifeChanged?.Invoke();
+        }
+    }
+    uint ClampToUnreservedLife(uint value) =>
+        LifeReservedPct > 0 && value > 0 && MaxLife > 0
+            ? Math.Min(value, Math.Max(1u, (uint)(MaxLife * (long)(100 - LifeReservedPct) / 100)))
+            : value;
+    /// <summary>Share of its maximum Life a nearby player reserves (0..99%); no recovery goes above the rest.</summary>
+    public int LifeReservedPct
+    {
+        get;
+        set
+        {
+            value = Math.Clamp(value, 0, 99);
+            if (field == value) return;
+            field = value;
+            life = ClampToUnreservedLife(life);
+            if (!Dead) LifeReservedChanged?.Invoke();
+        }
+    }
     internal Action? LifeChanged;
+    internal Action? LifeReservedChanged;
     public double? LastLifeEndedAt { get; internal set; }
     // Until when its last flinch plays (Clock seconds; HitReaction): no new action or flinch before.
     // Owned by the area's frame.
@@ -1287,6 +1340,7 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
             RecentEvents.Clear();
             LastCritTakenAt = double.NegativeInfinity;
             ElementalAilments.Clear();
+            ElementalAilments.ReleaseActionStops();
             RuleAilments.Clear();
             IncomingAilments.Clear();
             PresentedIncomingAilments = null;

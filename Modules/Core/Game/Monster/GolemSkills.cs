@@ -99,6 +99,7 @@ public static partial class Game
                     "cold_damage_resistance_%" => Stat.BaseColdDamageResistancePct,
                     "lightning_damage_resistance_%" => Stat.BaseLightningDamageResistancePct,
                     "chaos_resistance_%" => Stat.BaseChaosDamageResistancePct,
+                    "energy_shield_leech_from_elemental_damage_permyriad" => Stat.BaseEnergyShieldLeechFromElementalDamagePermyriad,
                     // The stripped name nothing on the minion reads; the minion reader
                     // (GolemDamage) takes the base stat.
                     "spell_suppression_chance_%" => Stat.BaseSpellSuppressionChancePct,
@@ -208,7 +209,8 @@ public static partial class Game
         }
         if (ExemplarAttackCriticals(player, golem, now) is int criticals and > 0)
         {
-            AddStat(Stat.CriticalStrikeChancePlusPct, (int)Math.Min(100,
+            // Exemplar's native chance cap is 200% despite the legacy stat ID.
+            AddStat(Stat.CriticalStrikeChancePlusPct, (int)Math.Min(200,
                 (long)criticals * GolemStat(golem.Own, Stat.MinionCriticalStrikeChancePlusPctPerAttackCritRecentlyUpTo100)));
             AddStat(Stat.BaseCriticalStrikeMultiplierPlus, (int)Math.Min(100,
                 (long)criticals * GolemStat(golem.Own, Stat.MinionCriticalStrikeMultiplierPlusPerAttackCritRecentlyUpTo100)));
@@ -566,7 +568,7 @@ public static partial class Game
             int Raw(uint name) => GolemStat(raw, name);
             bool spell = catalog.IsSpell(effect) && !catalog.IsAttack(effect);
             var projectile = effect == ElementalHitCloneShot ? ElementalHitCloneArrow(catalog, prismatic) : null;
-            projectile ??= catalog.MonsterProjectile(effect, includeWeaponAttacks: true) ?? GolemProjectile(effect, catalog);
+            projectile ??= catalog.MonsterProjectile(effect, includeWeaponAttacks: true) ?? GolemProjectile(effect, catalog, raw);
             // Hostile monster profiles use Count as a simultaneous volley. Only the minion launcher
             // expands a spiral into separately timed shots.
             if (projectile is { SpiralAngle: not 0 } && Raw(Stat.NumberOfProjectilesOverride) <= 0
@@ -580,12 +582,13 @@ public static partial class Game
             double speed = (1 + mods[Stat.MonsterRarityAttackCastSpeedPlusPctAndDamageMinusPctFinal] / 100d) * (1 + (spell ? mods[Stat.CastSpeedPlusPct] + mods[Stat.BaseCastSpeedPlusPct] + mods[Stat.AttackAndCastSpeedPlusPct] : mods[Stat.AttackSpeedPlusPct] + Raw(Stat.AttackSpeedPlusPct)) / 100.0);
             speed *= Math.Max(.01, 1 + Raw(spell ? Stat.ActiveSkillCastSpeedPlusPctFinal : Stat.ActiveSkillAttackSpeedPlusPctFinal) / 100.0);
             speed *= Math.Max(.01, 1 + Own(spell ? Stat.Of("active_skill_minion_cast_speed_+%_final") : Stat.ActiveSkillMinionAttackSpeedPlusPctFinal) / 100d);
-            bool multistrike = MinionSupportMatches(effect, "SupportMultistrike");
+            bool multistrike = MinionMultistrikeMatches(player, golem, effect);
             bool spellEcho = spell && MinionSpellEchoRepeats(player, effect, Own) > 0;
             if (spellEcho) speed *= Math.Max(.01, 1 + Own(Stat.SupportMulticastCastSpeedPlusPctFinal) / 100d);
             if (!spell && catalog.IsMelee(effect))
                 speed *= (multistrike ? Math.Max(.01, 1 + Own(Stat.SupportMultipleAttacksMeleeAttackSpeedPlusPctFinal) / 100d) : 1)
-                    * Math.Max(.01, 1 + Own(Stat.SupportMeleePhysicalDamageAttackSpeedPlusPctFinal) / 100d);
+                    * Math.Max(.01, 1 + Own(Stat.SupportMeleePhysicalDamageAttackSpeedPlusPctFinal) / 100d)
+                    * Math.Max(.01, 1 + Own(Stat.SupportPulveriseAttackSpeedPlusPctFinal) / 100d);
             if (!spell && projectileSkill)
                 speed *= Math.Max(.01, 1 + Own(Stat.SupportProjectileAttackSpeedPlusPctFinal) / 100d);
             if (!spell) speed *= Math.Max(.01, 1 + catalog.AttackSpeedMultiplier(effect, skillLevel) / 100.0);
@@ -625,14 +628,15 @@ public static partial class Game
                 double added = shieldChaos * AddedEffectiveness(player, effect, skillLevel);
                 damage = damage.Add(DamageType.Chaos, new(added, added));
             }
+            double addedDamageEffectiveness = catalog.DamageCoefficients(effect, skillLevel).Added / 10000d;
             // Flat damage augments an existing hit; it must not turn movement, auras or DoTs into attacks.
-            if (damage.MaxTotal > 0 && Raw(Stat.BaseDealNoDamage) == 0)
+            if (addedDamageEffectiveness > 0 && damage.MaxTotal > 0 && Raw(Stat.BaseDealNoDamage) == 0)
                 foreach (var type in DamageTypes.ConversionOrder)
                 {
                     string slug = type.ToString().ToLowerInvariant();
                     int min = mods[Stat.Of($"global_minimum_added_{slug}_damage")] + mods[Stat.Of($"{(spell ? "spell" : "attack")}_minimum_added_{slug}_damage")];
                     int max = mods[Stat.Of($"global_maximum_added_{slug}_damage")] + mods[Stat.Of($"{(spell ? "spell" : "attack")}_maximum_added_{slug}_damage")];
-                    if (max != 0) damage = damage.Add(type, new(min, max));
+                    if (max != 0) damage = damage.Add(type, new(min * addedDamageEffectiveness, max * addedDamageEffectiveness));
                 }
             if (!spell && golem.Definition.IsGolem && catalog.IsAttack(effect) && damage.MaxTotal > 0
                 && Raw(Stat.BaseDealNoDamage) == 0
@@ -713,6 +717,7 @@ public static partial class Game
             var supportStats = golem.Own.Select(p => (Id: p.Key, p.Value))
                 .Where(p => multistrike || p.Id != Stat.SupportMultipleAttackDamagePlusPctFinal).ToArray();
             bool zombieSlam = golem.Definition.Kind == "Zombie" && IsMonsterSlamEffect(effect);
+            bool trackPhysicalOrigin = types.Contains(19) && Own(Stat.SupportBloodlustMeleePhysicalDamagePlusPctFinalVsBleedingEnemies) != 0;
             (DamagePacket Hit, DamagePacket Ignited) ResolveDamage(DamagePacket source, int againstIgnited)
             {
                 var modified = DamagePacket.Empty;
@@ -745,9 +750,11 @@ public static partial class Game
                     double elementalMore = (path.History & DamageTypeHistory.Elemental) != 0
                         ? MinionElementalArmyMore(golem.Own) : 1;
                     var baseRange = path.Range.Scale(more * physicalMore * auraMore * general * typed * elementalMore);
-                    modified = modified.Add(path.Type, baseRange.Scale(Math.Max(0, 1 + increase / 100)));
+                    bool physicalOrigin = trackPhysicalOrigin && (path.History & DamageTypeHistory.Physical) != 0;
+                    modified = modified.Add(path.Type, baseRange.Scale(Math.Max(0, 1 + increase / 100)), physicalOrigin);
                     if (againstIgnited != 0)
-                        versusIgnited = versusIgnited.Add(path.Type, baseRange.Scale(Math.Max(0, 1 + (increase + againstIgnited) / 100)));
+                        versusIgnited = versusIgnited.Add(path.Type,
+                            baseRange.Scale(Math.Max(0, 1 + (increase + againstIgnited) / 100)), physicalOrigin);
                 }
                 return (modified, versusIgnited);
             }
@@ -809,7 +816,6 @@ public static partial class Game
                 && mods[Stat.CannotLeechEnergyShield] == 0 && mods[Stat.BaseCannotLeechEnergyShield] == 0
                 ? LeechSources.Coefficients("energy_shield", LeechStat, !spell, weaponLocal is null ? null : weaponLocal.GetValueOrDefault)
                 : DamagePacket.Empty;
-            double addedDamageEffectiveness = catalog.DamageCoefficients(effect, skillLevel).Added / 10000d;
             bool canAddDamage = !rawDamage.IsZero && Raw(Stat.BaseDealNoDamage) == 0 && addedDamageEffectiveness > 0;
             var profile = BuildHitProfile(0);
             GolemState.Ability? Alternative(int increase, DamagePacket packet, GolemState.Ability? ignited = null)
@@ -913,8 +919,14 @@ public static partial class Game
             : GolemStat(player, Stat.Of($"unique_primordial_tether_golem_{kind}_+%_final"));
     }
 
-    static SkillCatalog.MonsterProjectileInfo? GolemProjectile(int effect, SkillCatalog skills) => effect switch
+    static SkillCatalog.MonsterProjectileInfo? GolemProjectile(int effect, SkillCatalog skills,
+        IReadOnlyDictionary<uint, int> raw) => effect switch
     {
+        // GuardianFire spectres use MonsterMultiFireball/SplitFireball/LesserMultiFireball (ActiveSkill 'fireball',
+        // art variation 21 -> FlameSentinelFireball), so MonsterProjectile returns null. Resolve the Flame Sentinel
+        // fireball and carry the skill's native projectile count (3 for Multi, 2 for LesserMulti, 1 for Split).
+        35 or 36 or 37 or 38 or 39 or 40 => NamedProjectile(skills, "Metadata/Projectiles/FlameSentinelFireball",
+            count: BossKits.SkillProjectileCount(raw)),
         2378 => new("Metadata/Projectiles/FireElementalSpray", 750, false, 2),
         5025 or 5026 => new("Metadata/Projectiles/IceElementalProjectile", 750, false, 2),
         529 => NamedProjectile(skills, "Metadata/Projectiles/AtlasEyrieArcherArrow"),
@@ -925,9 +937,9 @@ public static partial class Game
         _ => null,
     };
 
-    static SkillCatalog.MonsterProjectileInfo? NamedProjectile(SkillCatalog skills, string metadata, bool lobbed = false) =>
+    static SkillCatalog.MonsterProjectileInfo? NamedProjectile(SkillCatalog skills, string metadata, bool lobbed = false, int count = 1) =>
         skills.Projectile(metadata) is { } p
-            ? new(p.Id, p.Speed, lobbed, skills.ProjectileContactCells(p.Id) ?? 2)
+            ? new(p.Id, p.Speed, lobbed, skills.ProjectileContactCells(p.Id) ?? 2) { Count = Math.Max(1, count) }
             : null;
 
     static double GolemSkillRadius(GolemState.Golem golem, int effect, string id, MonsterModEffects mods,
