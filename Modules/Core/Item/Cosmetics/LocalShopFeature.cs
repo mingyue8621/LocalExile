@@ -449,6 +449,22 @@ public static class LocalShopFeature
         return [];
     }
 
+    /// <summary>Resolves one store package id to a single cosmetic hash, or null when it names nothing local.</summary>
+    static uint? ResolvePackageHash(string packageId)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return null;
+        string trimmed = packageId.Trim();
+        var catalog = _catalog;
+        if (catalog.PackageToHash.TryGetValue(trimmed, out uint h)) return h;
+        if (uint.TryParse(trimmed, out uint numeric))
+        {
+            if (catalog.ResolvableHashes.Contains(numeric)) return numeric;
+            if (Mtx.Find(numeric) is { } rec && (catalog.ResolvableHashes.Count == 0 || catalog.ResolvableHashes.Contains(rec.MtxTypeHash)))
+                return rec.MtxTypeHash;
+        }
+        return null;
+    }
+
     /// <summary>The title a store pack id is built on, longest first: "EthercraftArmourPack" → "EthercraftArmour",
     /// "Ethercraft"; "OriginatorsEffectBundle" → "OriginatorsEffect", "Originators".</summary>
     static IEnumerable<string> PackStems(string packageId)
