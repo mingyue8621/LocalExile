@@ -256,7 +256,7 @@ public static partial class Game
                 : (state.AreaAction == HolyHammersAction
                     ? HolyHammersContactDelay(player, context.StrikeSeconds ?? SupportedAttackSeconds(player, skillId, state.Hand),
                         out state.ContactClip, out state.ContactFraction)
-                    : GemAttackContactDelay(player, gem.Effect, state.StormPeriod ?? context.StrikeSeconds ?? SupportedAttackSeconds(player, skillId, state.Hand), context.Sequence,
+                    : GemAttackContactDelay(player, gem.Effect, state.StormPeriod ?? context.StrikeSeconds ?? SupportedAttackSeconds(player, skillId, state.Hand),
                         out state.ContactClip, out state.ContactFraction))
                     + context.RepeatDelay;
         }
