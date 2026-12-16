@@ -148,6 +148,7 @@ public sealed class MonsterPlacedObjects
         double LandAt, double Armed, double Until, double TriggerRadius)
     {
         public bool Landed;
+        public (GolemState.Golem Owner, GolemState.Ability Ability)? Friendly { get; init; }
         /// <summary>Set off, it stays until <see cref="Until"/> only because its action draws the ground it left
         /// (Fire Trap's burning ground); it is set off no more.</summary>
         public bool Spent;
@@ -248,6 +249,7 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     public int DamageMoreVsBurning { get; init; }
     public int DamageMoreAtAreaCentre { get; init; }
     public int ProjectileFormCriticalIncreasePct { get; init; }
+    public bool ProjectileContact { get; init; }
     public int FortifyOnMeleeHitPct { get; init; }
     public bool GrantsFrenzyOnHit { get; init; }
     public int FrenzyPhysicalDamagePerCharge { get; init; }
@@ -493,11 +495,13 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     /// <summary>The attack it was created with, before a kit's rotation replaced <see cref="Attack"/>. A melee one tells
     /// <see cref="BossKits.Choose"/> to walk up first instead of standing at a spell's reach.</summary>
     public MonsterAttack? DefaultAttack { get; init; }
+    IReadOnlyList<MonsterKitSkill> kit = [];
+    IReadOnlyList<int>? ownedSkillEffects;
     /// <summary>The rest of a boss's skills (BossKits): the effect each one comes from, its action and its cooldown.
     /// Empty for every monster that swings one attack.</summary>
-    public IReadOnlyList<MonsterKitSkill> Kit { get; init; } = [];
+    public IReadOnlyList<MonsterKitSkill> Kit { get => kit; init => kit = value; }
     public MonsterKitSource? KitSource { get; init; }
-    public IReadOnlyList<int>? OwnedSkillEffects { get; init; }
+    public IReadOnlyList<int>? OwnedSkillEffects { get => ownedSkillEffects; init => ownedSkillEffects = value; }
     /// <summary>The effect behind each id on the actor's skill list, so a mod's command can play any of the monster's own
     /// skills by the GrantedEffects Id the client shows. Empty when the spawn named none.</summary>
     public IReadOnlyList<(int Effect, ushort Id)> SkillIds { get; set; } = [];
@@ -526,10 +530,32 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public bool TemporarilyAllied => TemporaryAllyUntil > 0 && !Dead && Life > 0;
     public bool FightsForPlayers => AlliedFighter || TemporarilyAllied;
 
+    bool scripted;
     /// <summary>A controller drives every action (a Survivors gate boss): the ordinary AI neither chases nor swings.</summary>
-    public bool Scripted { get; init; }
+    public bool Scripted { get => scripted; init => scripted = value; }
     /// <summary>When this unique's next AI state line goes to the log (a boss that stands still and never swings says why).</summary>
     public double NextAiTrace;
+
+    /// <summary>Replaces this actor's runtime combat kit, active attack, and persisted owned-skill effects while keeping
+    /// the original <c>init</c> property ABIs intact.</summary>
+    public void SetKit(IReadOnlyList<MonsterKitSkill> nextKit, MonsterAttack? attack = null, IReadOnlyList<int>? ownedEffects = null)
+    {
+        kit = nextKit;
+        KitReadyAtSlot = null;
+        if (attack is not null) Attack = attack;
+        else if (nextKit.Count > 0) Attack = nextKit[0].Attack;
+        if (ownedEffects is not null) ownedSkillEffects = ownedEffects;
+    }
+
+    /// <summary>Transitions an actor's allegiance and scripted-control mode in place on the same entity id.</summary>
+    public void SetCombatMode(bool hostile, bool isScripted, IReadOnlyList<MonsterKitSkill>? nextKit = null,
+        MonsterAttack? attack = null, IReadOnlyList<int>? ownedEffects = null)
+    {
+        originallyHostile = hostile;
+        scripted = isScripted;
+        if (nextKit is not null) SetKit(nextKit, attack, ownedEffects);
+        else if (attack is not null) Attack = attack;
+    }
     /// <summary>Non-blocking actor (e.g. Mirage Warrior): excluded from living collision so walkers pass through it. Read
     /// each frame, so a caller may give a monster its body later (false), in the area's frame.</summary>
     public bool NonBlocking { get; set; }
@@ -556,6 +582,9 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public ((int X, int Y) At, double Radius)? AlliedCombatAnchor;
     /// <summary>An allied companion bound to a player (distinct from summoned minions and shrine allies).</summary>
     public bool IsAlliedCompanion;
+    /// <summary>Content walks this ally while it has no target (its own follow): the AI's surround of the player leaves
+    /// it out, so the two do not order it back and forth. It still fights as before.</summary>
+    public bool ContentFollows;
     /// <summary>True when this allied companion is a permanent follower (eligible for permanent-companion passives and links).</summary>
     public bool IsPermanentCompanion;
     public int Overkill;
@@ -672,6 +701,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     void MarkStats(int layer) { Graph.MarkLayer(layer); StatsDirty = true; StatsMarked?.TryAdd(this, 0); }
     /// <summary>Where its world lists the monsters a change marked (MonsterTable).</summary>
     internal System.Collections.Concurrent.ConcurrentDictionary<SpawnedMonster, byte>? StatsMarked;
+    public GameArea? ActiveArea { get; internal set; }
     /// <summary>The graph's step and layer counts, for Game_TRACE=budget.</summary>
     public (long Steps, long Layers) StatWork => statGraph is { } g ? (g.Steps, g.LayerBuilds) : (0, 0);
     MonsterModEffects? effects;
@@ -743,7 +773,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     // The ailments of kinds the rules define (RuleAilments); kept on the corpse.
     public readonly RuleAilments RuleAilments = new();
     // All outgoing attacks share this defender's sequence, in the area's frame. A new spawn starts fresh.
-    public readonly GameServer.Core.World.EvasionEntropy AttackEvasion = new();
+    public readonly GameServer.Core.World.EvasionEntropy AttackEvasion = GameServer.Core.World.EvasionEntropy.ForMonster();
     // While a swing runs (Clock seconds) the monster neither chases nor swings again.
     public double BusyUntil;
     // A script holds this monster with an infinite BusyUntil (a boss waiting for its fight, a phase controller, a kneeling
@@ -959,6 +989,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
         {
             value = ClampToUnreservedLife(value);
             if (life == value) return;
+            if (life == 0 || value == 0) ActiveArea?.MonsterLifeStateChanged(restored: life == 0);
             life = value;
             LifeChanged?.Invoke();
         }
@@ -1017,7 +1048,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public bool CorpseConsumed;
     public int HitFireExplosionPercent;
     public bool CursedAtDeath;
-    public bool? ShockedAtDeath, FrozenAtDeath;
+    public bool? ShockedAtDeath, FrozenAtDeath, MaimedAtDeath, ChilledAtDeath;
     public IReadOnlyList<uint>? BleedSourcesAtDeath;
     public IReadOnlyDictionary<uint, int>? CurseStatsAtDeath;
     public IReadOnlySet<uint>? MarkCastersAtDeath;
@@ -1142,6 +1173,7 @@ public sealed record RighteousFireState(ushort Buff, ushort SelfAura, ushort Ski
     public string? RingArt { get; init; }
     /// <summary>The current gem's neutral righteous_fire_spell_damage_+%_final value, refreshed from its own stats.</summary>
     public int SpellDamageMore { get; set; }
+    public int SpellDamageIncreased { get; set; }
     public int CastSpeedMore { get; set; }
     public int ManaBurnPctPerMinute { get; init; }
     public int ManaDamagePctPerMinute { get; init; }
@@ -1194,6 +1226,9 @@ public sealed class ActiveCompanion(uint entityId, SpawnedMonster monster, bool 
     public uint EntityId { get; } = entityId;
     public SpawnedMonster Monster { get; } = monster;
     public bool IsPermanent { get; } = isPermanent;
+    public double WarcryOnslaughtUntil { get; set; } = double.NegativeInfinity;
+    public double AttackBlockedAt { get; set; } = double.NegativeInfinity;
+    public double SpellBlockedAt { get; set; } = double.NegativeInfinity;
 
     /// <summary>Number of unique items currently equipped on this companion (for per-unique scaling stats).</summary>
     public int EquippedUniqueCount { get; set; }
@@ -1204,10 +1239,17 @@ public sealed class ActiveCompanion(uint entityId, SpawnedMonster monster, bool 
     /// <summary>Synchronous hit/diversion damage handler invoked inside a locked combat frame; returns actual life
     /// damage taken by the companion.</summary>
     public Func<Player, int, double, int>? ApplyDamageLocked { get; init; }
+    public Action<Player, uint>? RecoverEnergyShieldLocked { get; init; }
 
     /// <summary>Optional typed damage handler taking <c>bypassEnergyShield</c> (e.g. Chaos damage) inside a locked
     /// combat frame; returns actual life damage taken.</summary>
     public Func<Player, int, bool, double, int>? ApplyTypedDamageLocked { get; init; }
+    /// <summary>Optional hit-only typed damage handler (enables hit-only recoup on the companion); falls back to
+    /// <see cref="ApplyTypedDamageLocked"/> when unset.</summary>
+    public Func<Player, int, bool, double, int>? ApplyHitTypedDamageLocked { get; init; }
+    public WardState Ward { get; } = new();
+    public Func<uint>? CurrentEnergyShield { get; init; }
+    public Func<bool>? EnergyShieldFull { get; init; }
 
     /// <summary>Asynchronous damage handler for out-of-frame callers; returns actual life damage taken.</summary>
     public Func<Player, int, double, Task<int>>? ApplyDamageAsync { get; init; }
@@ -1771,7 +1813,7 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public EnergyShield EnergyShield => energyShield ??= new()
     {
         ConditionsChanged = () => MarkStatsDirty(StatInput.EnergyShield),
-        Changed = () => Frames.Area?.Life.ChangedPool(this),
+        Changed = () => Frames.Area?.Life.ChangedEnergyShield(this, InstanceProtocol.LifeReasonCost),
         RechargeStarted = at => RecentEvents.Record(StatConditions.EnergyShieldRechargeStarted, at),
     };
     EnergyShield? energyShield;
@@ -1920,6 +1962,8 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
                 VaalPreventionUntil = 0; VaalUseState = null;
                 MoltenStrikeAttackCounts.Clear(); MoltenStrikeFifthBuffs.Clear();
                 Rage.Clear(); Rampage.Clear(); RetireOwnedCombat(); RetireResourceEffects();
+                LastStoppedTakingFireAt = NoBurningDamageUntil = TakingHazardFireUntil = double.NegativeInfinity;
+                TakingFireLastTick = false;
             }
             PreviousLife = playerLife;
             bool changed = playerLife != value;
@@ -1931,7 +1975,7 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public Random CriticalRandom { get; init; } = Random.Shared;
     public Random AttackAccuracyRandom { get; set; } = Random.Shared;
     // The player's mana as the server keeps it: spent by gem skills (mana_cost), regenerated by RunPlayerTick.
-    public uint PlayerMana { get => playerMana; set { if (playerMana == value) return; playerMana = value; MarkStatsDirty(StatInput.Mana); Frames.Area?.Life.ChangedPool(this); } }
+    public uint PlayerMana { get => playerMana; set { if (playerMana == value) return; playerMana = value; MarkStatsDirty(StatInput.Mana); Frames.Area?.Life.ChangedMana(this, InstanceProtocol.LifeReasonCost); } }
     uint playerMana;
     // When the server last sent the pool back after an attack-move, whose use the client pays for but the server only walks.
     public double LastManaResyncAt = double.NegativeInfinity;
@@ -1942,6 +1986,12 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public double LastStunnedOrBlockedStunAt = double.NegativeInfinity;
     public double LastStoppedTakingDotAt = double.NegativeInfinity;
     public bool TakingDotLastTick;
+    // Kaom's Binding: when the player last stopped taking Burning Damage, and until when they take none of it for that.
+    public double LastStoppedTakingFireAt = double.NegativeInfinity;
+    public double NoBurningDamageUntil = double.NegativeInfinity;
+    public bool TakingFireLastTick;
+    // A boss's burning ground deals its own damage (ArenaHazards.Ground): until when its last step counts.
+    public double TakingHazardFireUntil = double.NegativeInfinity;
     public double LastCritTakenAt = double.NegativeInfinity;
     public double StationarySince = double.NegativeInfinity;
     public bool OnBurningGround;
@@ -2033,6 +2083,11 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public LabyrinthDay.Entry? LabyrinthEntry;
     public int? NpcRewardOffer;
     public Dictionary<uint, Item> NpcRewardItems = [];
+    // Whether a window of the NPC talked to covers its dialogue (a shop, a sale, the divination trade), and whether an
+    // option was picked from its list since the click: closing that window then leads back to the list (NpcListReturn.cs).
+    public volatile bool NpcWindowOpen, NpcOptionPicked;
+    // The option list about to come back after such a window, or the talk after a claimed reward; null for neither.
+    public volatile NpcListReturn? NpcListReturn;
     // NPCs created on this connection by object id (town NPCs, /npc).
     public readonly Dictionary<uint, SpawnedNpc> Npcs = [];
 
@@ -2097,6 +2152,8 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public ((int X, int Y) Aim, double At)? LastLockstepChannelAim;
     /// <summary>The instance this connection is in (its number), for a portal back to it.</summary>
     public ulong InstanceNumber { get; init; }
+    /// <summary>When Auth created that instance (Unix ms). A reused number has another time.</summary>
+    public long InstanceCreated { get; init; }
     /// <summary>Arrive at this cell instead of the spawn (back through a town portal).</summary>
     public (int X, int Y)? ArriveAt;
     /// <summary>The last gate of this area the player came through (its landing cell, with the area it belongs to): where

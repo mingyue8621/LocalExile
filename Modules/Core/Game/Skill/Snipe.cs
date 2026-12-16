@@ -42,6 +42,12 @@ public static partial class Game
 
     static readonly RuleTable<Player, SnipeRuntime> SnipeRuntimes = new();
 
+    static int SnipeStunAvoidance(Player player, int chance) =>
+        chance != 0 && SnipeRuntimes.TryGetValue(player, out var state) && state.Channelling
+        && state.SkillId == player.ChannelSkill && state.Action == player.ActionCount
+        && state.ChannelGeneration == player.ChannelGeneration && state.Epoch == player.ProjectileEpoch
+        && ReferenceEquals(state.Rules, CombatLifetime) ? chance : 0;
+
     internal static bool IsSnipeEffect(string? effectId) => effectId == SnipeEffect;
 
     internal static bool IsSnipe(int effect) => IsSnipeEffect(Skills.EffectId(effect));
@@ -324,7 +330,8 @@ public static partial class Game
             if (!session.Active || player.PlayerLife == 0 || ResolveProjectileDefinition(snipeGem.Effect) is null) return 0;
             var (hitFactor, ailmentFactor) = SnipeStageMultipliers(snipeSupported.Stats, stages);
             var critical = CaptureSkillCriticalRoll(player, skillId);
-            var use = CaptureGemProjectile(player, session, skillId, snipeGem, aim, critical);
+            var use = CaptureGemProjectile(player, session, skillId, snipeGem, aim, critical, weaponHand: null,
+                additionalArrows: TakeBowArrows(player, snipeGem.Effect));
             var scaled = ScaleSnipeOffense((ProjectileOffense)use.Payload!, hitFactor, ailmentFactor);
             session.ReleaseNow(use with { Payload = scaled });
             fired = 1;

@@ -66,6 +66,7 @@ Item component vtables (slot 4 write / slot 5 read). The ones with a bare `ret` 
 | Mods | `0x1435ea350` | `0x1421e6050` | u8 +0x2b8 (item level), u8 +0x2bc (the level requirement, kept as sent: §2d), u16 flags (§2f: bit1 mirrored, bit2 split, bit4 relic, bit5 synthesised, bit6 incubator u16 u16 u8 and then bit4's u8, bit7 → 0x1c8 record `0x1424bdb90`), base magic properties `0x142208700` (rarity, identified, mod lists: §2a), u8, u8 |
 | Quality | `0x143645898` | `0x1424b5720` | u8 |
 | NecropolisCorpse | `0x143647a60` | `0x1424fed20` | u16 MonsterVarieties HASH16, u8 level, u8 crafting mod key |
+| SentinelDrone | `0x143645350` | `0x1424ae640` | Sentinel items (component 163). u8 +0x20, the charges spent: the tooltip shows the Sentinel's charges minus it, and at its maximum the deploy button refuses with "Sentinel has no Charge" (seen live 2026-12-15). Write `0x1424ae600`. The server sends it from the item's ContentData `SentinelDrone` (hex) |
 | CocoonedItem | `0x143645e80` | `0x1424c9ce0` | Enshrouded items (3.29 Legion), component type 0xae. u8 +0x18, u8 +0x19, u32 +0x1c, u32 +0x20, u32 a Words key (looked up in Words.dat's u32 map at +0x78; the row kept at +0x28 is the "Original Unique" name, ClientStrings `CocoonedItemOriginalUnique`), u32 +0x24, u16 an ItemVisualIdentity key (map at +0x60; kept at +0x38). Write `0x1424c9bd0` sends the same order. Read off the tooltip with probe values (robot, 2026-12-08): u8 +0x19 the Variant Rarity ("{0}/3 Variant Rarity"), u32 +0x1c the Variants Tested needed, u32 +0x20 the Variants Tested in hundredths (100000000 shows "1,000,000/9" and a full bar); u8 +0x18 and u32 +0x24 change nothing shown. The server sends it from the item's ContentData `CocoonedItem` |
 | DeepwaterChart | | `0x1424bbe90` | u8 +0x30 the Area Level (tooltip, icon "L"), u8 +0x31 the rotation (quarter turns of the room's connection mask, the DeepwaterPlugin cell orientation `0x141fbeda0`; the component copy does not copy it), u8 +0x20 a DeepwaterRooms row, the chart's room (its name in the tooltip); a row past the end (`0xff`) crashes the client when it draws the chart |
 | Charges | `0x1436445f8` | `0x1424a3f80` | signed compact (`0x141e4c7e0`) |
@@ -475,6 +476,12 @@ own way, and drop weights use the same key.
 name words and artwork, unique rarity and the fixed mods; a base type's implicits are rolled as usual unless the
 unique has its own (for Mageblood the Heavy Belt's +25-35 Strength). A unique's alternate-art row in `UniqueStashLayout` is not its art. Checked live 2026-10-26: the client shows the Mageblood name, unique art
 and full tooltip. Chancing and most uniques' own mechanics remain open (#60).
+The six unique Heist contracts are each rogue's last quest contract on that rogue's repeatable contract base; the
+base's `HeistQuestContracts` row fixes the target, job, job level and crew (`ItemCatalog.WithQuestContract`, a
+`HeistContracts` AreaLevel of 0 taking the item level, or the drop level when higher). `ItemCatalog.Create` gives every
+contract its data, so `/item` creates any contract: a quest base its fixed contract, a regular base (its `HeistAreas`
+`Contract_BaseItemTypesKey`) an unsigned one at its drop level with an equally likely job, tier and target (cache drops
+roll their own with the Atlas's weights).
 
 **Utility flask orb enchantments** (`FlaskEnchantments`, Game's flask handlers): Enkindling and Instilling
 use native generation types 21/22, first-match tag weights and effective mod ranges from Mods.dat.
@@ -765,7 +772,7 @@ All senders sit together at `0x142165c70`… and queue through `0x1421752b0`.
 | 0x2d | 8 | `0x1435cacf0` / `0x141f96c30`, senders `0x142165e90` / `0x142165ee0` | inventory request, not mapped: u8, u32, u8 flag (0 / 1 by sender) | not handled |
 | 0x58 | 10 | `0x1435ca2c0` / `0x141f98f90` | use an item that needs no target (right-click): u32 inventory id, u32 item id, both big-endian | an Orb of Regret loses one item and adds one refund point (0xbf the stack, 0x33 the tree) |
 | 0x71 | 18 | not traced | use an item on an item (right-click it, then click the target): u32 inventory id, u32 item id of the used item, then of the target, all big-endian (live 2026-10-20); the first inventory id is a stash tab (e.g. 2053) when the currency is right-clicked in the open stash (live 2026-10-23): one is taken off that tab's stack; the target inventory id can be a stash tab too, e.g. the currency tab's crafting slot (live 2026-10-23: currency in its slot used on the item in the crafting slot, both inventory ids 2053). `ItemMoves.Use`: the currency and the target saved together, one 0xbf per place changed (one for both when they share it) | a Scroll of Wisdom identifies the target (§2b); a Chromatic Orb uses the 3.29 rule (`CurrencyEffects.Chromatic`, below): one socket is forced non-white, the rest roll normally, gems and links stay: 0xbf with the stack and the target |
-| 0x72 | 23 | not traced | the held currency used again with **Shift** (the client keeps it on the cursor while the inventory has more, live 2026-10-21): u32 its BaseItemTypes HASH32 (the type, not an item), u32 inventory id and u32 item id of the target, all big-endian, then u32 0, u8 1, u8 0, u8 7, u16 2 (unknown) | as 0x71, with a stack of that type from the inventories (the main inventory first), then from the stash tabs |
+| 0x72 | 23 | not traced | the held currency used again with **Shift** (the client keeps it on the cursor while the inventory has more, live 2026-10-21): u32 its BaseItemTypes HASH32 (the type, not an item), u32 inventory id and u32 item id of the target, all big-endian, then u8 0, u32 BE source inventory and u16 BE cell x, y of the stack the client picked up (trailing 9 bytes; 3.30 capture matched 39/39 to 0x0263) | as 0x71; resolves the validated source cell first, falls back by type for an unspecified source, and sends `0x0263` result `ItemErrorNoItemsOfTypeAreFound` when none remains |
 | 0x74 | 14 | `0x1435cac10` / `0x141f9ad60` | use an item on a **world object** (right-click it, then click the object, live 2026-11-17: a currency on a strongbox): u32 inventory id, u32 item id of the used item, u32 the object's id, all big-endian (`0074 00000001 0000000E 04000000`). No reply of its own, as for 0x71 | `MapStrongboxes`: on its box, the currency's change, 0xbf with the stack, the box removed and created again (same id) |
 | 0x4a | 14 | `0x1435ca0e8` / `0x141fa7300`, sender `0x142165f30` | the held item clicked **on an item** (§4a): u32 inventory id with HNC bits from bit 20 (mask `0xc00fffff`), u32 the clicked item's id, u8 flags (bit 2 = Shift; HNC bits 3-7), u8 (3), u16 (low byte first, differs every click, unknown) | a merge (0xbf the stack, 0xbf cursor), else a swap as 0x2a |
 | 0x7c | 17 | `0x1435ca810` / `0x141f97160`, sender `0x14216bff0` | split a stack (§4a): u32 inventory id, u32 item id, u32 amount, u8 (3), u16 (unknown); no HNC bits | 0xbf the stack (same id, smaller), 0xbf cursor (a new item with the amount) |
@@ -937,8 +944,10 @@ This is deliberately an initial local rule set, not exact 3.29 socket crafting: 
 white. Special unique/mod socket overrides and corruption are not modelled. No new extracted data is needed.
 
 C→S 0x72 is 23 bytes: u16 id, u32 currency BaseItemTypes HASH32, u32 target inventory, u32 target item,
-then nine currently uninterpreted bytes. All integer fields above are big-endian. The Gateway resolves a stack
-of that currency (main inventory first) and reuses the 0x71 handler.
+then u8 0, u32 BE source inventory and u16 BE source cell x, y. All integer fields above are big-endian. The Gateway
+prefers the matching stack at that validated source cell (type, ownership, accessibility, reservation and target),
+falls back by type when the source is unspecified, and reuses the 0x71 handler. A request with no source stack left
+gets S→C 0x0263 with item `0xffffffff` and the `ItemErrorNoItemsOfTypeAreFound` ClientStrings row + 1 (resolved by Id).
 
 ### Socket colours (3.29 rules, 2026-10-26)
 
@@ -1487,8 +1496,9 @@ previous LocalExile implementation, in which both lines could appear on the same
 `CurrencyRerollSocketLinks`, HASH32 `0xC71BF58D`, uses the same 0x71/0x72 currency handler and 0xbf inventory update.
 Captured normal use on item 229: `0071000000010000005B00000001000000E5` (currency stack 91).
 Captured Shift use on that item: `0072C71BF58D00000001000000E5000000000100060000`.
-The nine trailing bytes of 0x72 vary by currency; do not validate them against the earlier Chromatic capture.
-Tests parse both, split consecutive messages and keep a partial 0x72 until all 23 bytes arrive.
+The trailing nine bytes of 0x72 name the source inventory (u32 BE) and cell x, y (u16 BE each) of the stack picked up;
+the Fusing and Chromatic captures simply name different cells. Tests parse both, split consecutive messages and keep a
+partial 0x72 until all 23 bytes arrive.
 
 `CurrencyEffects.Fusing` replaces only link groups. Socket count, colours (including white), gems and their experience,
 quality, rarity and mods stay unchanged. At least two sockets and a supported equipment class are required; the
@@ -1544,10 +1554,11 @@ item overrides remain open. No extracted-data changes are required.
 - **Tainted currency** (Chaos, Exalted, Chromatic, Fusing, Jeweller's, Armourer's Scrap, Blacksmith's Whetstone)
   applies only to a corrupted item, which stays corrupted (the client's `CurrencyItems` descriptions): Chaos rerolls
   or strips every non-fractured explicit (rarity drops as far as the fractured mods allow), Exalted adds or removes
-  one mod, Jeweller's adds a white socket or removes one, Fusing adds or removes one link of the largest group, the
-  Scrap and Whetstone set a random 0-20% quality. Each either-or is 50/50 (the wiki's tested odds for Jeweller's and
-  Fusing; none published for Chaos and Exalted). Anything else is refused before spending (`CurrencyEffects.Tainted`).
-  Tainted Mythic, Tainted Divine Teardrop, Tainted Catalyst, Tainted Oil and Tainted Blessing are not implemented.
+  one mod, Jeweller's adds a white socket or removes one (refused with `ItemErrorItemAlreadyFullSockets` at maximum
+  sockets), Fusing adds or removes one link of the largest group, the Scrap and Whetstone set a random 0-20% quality.
+  Each either-or is 50/50 (the wiki's tested odds for Jeweller's and Fusing; none published for Chaos and Exalted).
+  Anything else is refused before spending (`CurrencyEffects.Tainted`). Tainted Mythic, Tainted Divine Teardrop,
+  Tainted Catalyst, Tainted Oil and Tainted Blessing are not implemented.
 
 ## 6. Equipment on the character: visuals, attributes, gem skills
 

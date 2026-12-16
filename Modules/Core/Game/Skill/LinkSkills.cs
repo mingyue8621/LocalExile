@@ -44,6 +44,8 @@ public static partial class Game
     public static int EffectiveLinkCostPerMinute(int baseCostPerMinute, Func<uint, int> playerStats, Func<uint, int> ownStats) =>
         EffectiveLinkCostPerMinute(baseCostPerMinute, playerStats, ownStats, paysLife: false);
 
+    static readonly string[] LinkManaCostInputs = ["base_cost", "efficiency_pct"];
+
     static int EffectiveLinkCostPerMinute(int baseCostPerMinute, Func<uint, int> playerStats, Func<uint, int> ownStats,
         bool paysLife)
     {
@@ -54,8 +56,12 @@ public static partial class Game
         decimal inspiration = paysLife ? 1m : Math.Max(0m, 1 + ownStats(Stat.SupportInspirationManaCostPlusPctFinal) / 100m);
         decimal scaled = baseCostPerMinute * increased * more * inspiration;
         if (scaled == 0) return 0;
-        long denominator = paysLife ? 100 : 100 + Sum(Stat.BaseManaCostEfficiencyPlusPctOfLinkSkills);
-        return denominator <= 0 ? int.MaxValue : (int)Math.Clamp(scaled * 100 / denominator, 0m, int.MaxValue);
+        long efficiencyPct = paysLife ? 0 : Sum(Stat.BaseManaCostEfficiencyPlusPctOfLinkSkills);
+        long denominator = 100 + efficiencyPct;
+        int code = denominator <= 0 ? int.MaxValue : (int)Math.Clamp(scaled * 100 / denominator, 0m, int.MaxValue);
+        return paysLife || !Quantities.HasOverrides ? code
+            : (int)Math.Clamp(decimal.Truncate(Quantities.Of("wave13_link_mana_cost", code,
+                LinkManaCostInputs, [scaled, efficiencyPct])), 0, int.MaxValue);
     }
 
     /// <summary>
@@ -190,10 +196,12 @@ public static partial class Game
             var pos = comp.Monster.Walk.Position(now);
             if (Reachable(pos)) valid.Add(new(comp.EntityId, pos));
         }
-        if (playerStats(Stat.LinkSkillsCanTargetMinions) != 0)
+        bool allMinions = playerStats(Stat.LinkSkillsCanTargetMinions) != 0;
+        if (allMinions || playerStats(Stat.LinkSkillsCanTargetAnimateGuardian) != 0)
         {
             foreach (var m in player.Minions.All)
             {
+                if (!allMinions && m.Kind != "AnimatedGuardian") continue;
                 if (valid.Any(v => v.Id == m.Id)) continue;
                 if (!LinkTargetAliveLocked(player, m)
                     || m.Monster.Invulnerable || m.Monster.Effects[Stat.BaseCannotBeDamaged] != 0
@@ -215,8 +223,9 @@ public static partial class Game
         return player.Minions.All.FirstOrDefault(m => m.Id == id) is { } minion && LinkTargetAliveLocked(player, minion);
     }
 
-    static bool RequiresMinionLinkPermission(LinkSkills.Link link) =>
-        link.PlayerTarget is null && (!LinkTargetTags.TryGetValue(link, out var tag) || !tag.IsCompanion);
+    static bool RequiresMinionLinkPermission(LinkSkills.Link link, bool guardianAllowed) =>
+        link.PlayerTarget is null && (!LinkTargetTags.TryGetValue(link, out var tag)
+            || !tag.IsCompanion && !(guardianAllowed && tag.Minion?.Kind == "AnimatedGuardian"));
 
     static bool LinkTargetAliveLocked(Player player, LinkSkills.Link link) =>
         link.PlayerTarget is { } peer ? LinkPeerPresent(player, peer) && peer.PlayerLife > 0 : LinkTargetAliveLocked(player, link.Target);
@@ -409,6 +418,7 @@ public static partial class Game
         foreach (uint target in spent.Select(f => f.Target).Distinct())
             if (OwnedFighter(player, target) is { } minion) RefreshMinionFlaskStatsLocked(player, minion, now);
         bool canTargetMinions = Stat.LinkSkillsCanTargetMinions is var can && playerStats.GetValueOrDefault(can) != 0;
+        bool guardianAllowed = playerStats.GetValueOrDefault(Stat.LinkSkillsCanTargetAnimateGuardian) != 0;
         bool oathProtectsMerc = playerStats.GetValueOrDefault(Stat.ObjectsLinkedToYourPermanenetMercenariesDoNotDieWhenTheyDie) != 0;
         string? all = player.PlayerLife == 0 ? "the player died" : null;
         var active = links.All.ToArray();
@@ -420,7 +430,7 @@ public static partial class Game
         {
             foreach (var link in active)
             {
-                if (!canTargetMinions && RequiresMinionLinkPermission(link)) continue;
+                if (!canTargetMinions && RequiresMinionLinkPermission(link, guardianAllowed)) continue;
                 double end = LinkEndAt(link);
                 if (!LinkTargetAliveLocked(player, link))
                 {
@@ -457,6 +467,7 @@ public static partial class Game
             {
                 if (fromShield > 0) player.EnergyShield.Spend(fromShield);
                 (player.PlayerMana, links.ManaCarry, paid) = (player.PlayerMana - fromMana, due - whole, whole > 0);
+                ManaSpentLocked(player, fromMana, playerStats);
             }
         }
         foreach (var link in links.All) link.ManaPaidAt = now;
@@ -465,7 +476,7 @@ public static partial class Game
         {
             string? why = all, expiryReason = null;
             double end = LinkEndAt(link);
-            if (why is null && !canTargetMinions && RequiresMinionLinkPermission(link))
+            if (why is null && !canTargetMinions && RequiresMinionLinkPermission(link, guardianAllowed))
                 why = "link_skills_can_target_minions is gone";
             if (why is null && outOfMana && link.ManaPerMinute > 0)
                 why = "not enough mana";
@@ -486,9 +497,10 @@ public static partial class Game
                 uint payment = Lifetap.PayOngoingLife(player.PlayerLife, link.LifePerMinute * seconds / 60,
                     ref link.LifeCarry, out bool exhausted);
                 player.PlayerLife -= payment;
-                if (payment > 0) player.RecentEvents.Record(StatConditions.SpentLife, now);
+                if (payment > 0) player.RecentEvents.RecordAmount(StatConditions.SpentLife, now, payment);
                 lifePaid += payment;
                 link.LifePaidAt = now;
+                LifeSpentForArcaneSurge(player, payment, playerStats, now);
                 if (exhausted) why = "not enough life";
             }
             if (why is null && now >= end)

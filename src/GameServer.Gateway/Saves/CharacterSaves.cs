@@ -38,9 +38,6 @@ public static class CharacterSaves
 
         // Keep the public constructor/deconstructor ABI for already installed mods.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public byte MemoryStrands { get; init; }
-
-        /// <summary>The support a Soul Core imbued into the gem (IndexableSupportGems index); null for an ordinary gem.</summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ushort? GemSupport { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public byte Intangibility { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? RequiredLevel { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte? RelicStyle { get; init; }
@@ -59,6 +56,8 @@ public static class CharacterSaves
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? SkillBarGemId { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? ContentData { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public MapKeyData? MapKey { get; init; }
+        /// <summary>A skill gem's imbued support (<see cref="Item.SupportGemIndex"/>), 0 for none.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public ushort SupportGemIndex { get; init; }
     }
 
     public sealed record SavedPlacement(uint Id, byte X, byte Y, SavedItem Item);
@@ -1015,8 +1014,9 @@ public static class CharacterSaves
             IncursionTemple = i.IncursionTemple, ExpeditionSaga = i.ExpeditionSaga,
             BrequelFruitLevel = i.BrequelFruitLevel, Foulborn = i.Foulborn,
             MercenaryContract = i.MercenaryContract, MercenaryLocked = i.MercenaryLocked,
-            Note = i.Note, CustomName = i.CustomName, SkillBarGemId = i.SkillBarGemId, GemSupport = i.GemSupport,
-            ContentData = i.ContentData is { Count: > 0 } data ? new(data, StringComparer.Ordinal) : null, MapKey = i.MapKey };
+            Note = i.Note, CustomName = i.CustomName, SkillBarGemId = i.SkillBarGemId,
+            ContentData = i.ContentData is { Count: > 0 } data ? new(data, StringComparer.Ordinal) : null, MapKey = i.MapKey,
+            SupportGemIndex = i.SupportGemIndex };
 
     /// <summary>The item again, with its socketed gems and mods. A type, gem or mod the game data doesn't know throws
     /// <see cref="UnknownSavedItemException"/>: dropping it would lose it at the next save.</summary>
@@ -1038,13 +1038,16 @@ public static class CharacterSaves
             Console.WriteLine($"[saves] {t.Name} 0x{t.Hash:x8} without its original item loads as {standIn.Name} 0x{standIn.Hash:x8}");
             t = standIn;
         }
-        var item = ItemCatalog.Create(t, defenceBaseRoll: s.DefenceBaseRoll) with
+        var created = ItemCatalog.CreateWithoutContract(t, defenceBaseRoll: s.DefenceBaseRoll);
+        if (s.HeistBlueprint is not { Wings.Count: > 0 } && t.Components.Contains("HeistBlueprint"))
+            created = GameEvents.CompleteNewItem(t, created, Random.Shared);
+        var item = created with
         {
             VisualIdentity = (fragmentUpgrade is not null || standIn is not null ? null : s.Visual) ?? t.VisualIdentity,
             DefenceBaseRoll = s.DefenceBaseRoll,
             ItemLevel = s.ItemLevel, Quality = s.Quality, Charges = s.Charges,
             StackSize = fragmentUpgrade is not null ? Math.Clamp(s.StackSize, (ushort)1, Math.Max((ushort)1, t.MaxStack)) : s.StackSize,
-            GemExperience = s.GemExperience, GemVariant = s.GemVariant, GemFlags = s.GemFlags, GemSupport = s.GemSupport,
+            GemExperience = s.GemExperience, GemVariant = s.GemVariant, GemFlags = s.GemFlags,
             Sockets = emptyResonator ? ItemCatalog.ResonatorSocketList(t)
                 : [.. (s.Sockets ?? []).Select(k => new ItemSocket(k.Colour, k.Gem is null ? null : FromSaved(k.Gem, catalog)))],
             Links = emptyResonator ? null : s.Links, Rarity = s.Rarity, Identified = s.Identified, NameWords = s.Name ?? [], Corrupted = s.Corrupted, FracturedCount = s.Fractured, Mirrored = s.Mirrored,
@@ -1052,14 +1055,16 @@ public static class CharacterSaves
             SkinTransferSource = s.SkinTransferSource is not { } source ? null : source.SkinTransferSource is null
                 ? FromSaved(source, catalog) : throw new InvalidDataException("Nested skin transfers are not supported"),
             Influences = s.Influences, Split = s.Split, Synthesised = s.Synthesised, Vestigial = s.Vestigial, Foulborn = s.Foulborn,
-            HeistBlueprint = s.HeistBlueprint, Chart = s.Chart, RitualEncounter = s.RitualEncounter, UltimatumTrial = s.UltimatumTrial,
+            // A Blueprint saved without wings (made before every new one got them) keeps the fresh roll: the client
+            // asserts "Heist: No wings" on the empty one.
+            HeistBlueprint = s.HeistBlueprint is { Wings.Count: > 0 } ? s.HeistBlueprint : created.HeistBlueprint ?? s.HeistBlueprint, Chart = s.Chart, RitualEncounter = s.RitualEncounter, UltimatumTrial = s.UltimatumTrial,
             IncursionTemple = s.IncursionTemple, ExpeditionSaga = s.ExpeditionSaga, BrequelFruitLevel = s.BrequelFruitLevel,
             MercenaryContract = s.MercenaryContract, MercenaryLocked = s.MercenaryLocked,
             Foreseeing = s.Foreseeing, ForeseeSeed = s.ForeseeSeed, AlternateQualityType = s.AlternateQualityType,
             MemoryStrands = s.MemoryStrands, Intangibility = s.Intangibility,
             RelicStyle = s.RelicStyle, ScryingAreaHash = s.ScryingAreaHash, Note = s.Note, CustomName = s.CustomName, SkillBarGemId = s.SkillBarGemId,
             ContentData = s.ContentData is { Count: > 0 } data ? new Dictionary<string, string>(data, StringComparer.Ordinal) : null,
-            MapKey = s.MapKey,
+            MapKey = s.MapKey, SupportGemIndex = s.SupportGemIndex,
         };
         if (s.Mods is not null)
         {

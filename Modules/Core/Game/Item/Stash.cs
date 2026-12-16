@@ -179,6 +179,8 @@ public static partial class Game
             && player.StashAt == at
             && GameServer.Core.World.PlayerWalk.InWalkUpRange(stop, at, Player.StashBlockerSize);
         if (!Current()) return;
+        await CloseNpcForOtherPanel(player, "0x0084 close NPC dialogue before opening stash");
+        if (!Current()) return;
         player.Shop = null;
         player.StashOpen = true;
         player.GuildStashOpen = false;
@@ -219,12 +221,7 @@ public static partial class Game
     public static async Task OpenAsyncTradeStash(Player player)
     {
         if (player.Closed || player.LeavingArea) return;
-        player.TalkingTo = 0;
-        player.InNpcTalk = false;
-        player.NpcFinishFlag = null;
-        player.NpcFinishLeagueFlag = null;
-        player.NpcTalkScript = null;
-        player.NpcRewardOffer = null;
+        ClearNpcDialogueState(player);
         await Send(player, InstanceNpcs.Talk(0), "0x0084 close NPC dialogue for async-trade stash");
         if (player.Character.Ssf)
         {
@@ -670,24 +667,27 @@ public static partial class Game
     // transaction; on refusal or partial stack remainder the inventory item keeps the note it had.
     public static async Task ListInMerchantTab(Player player, InstanceItems.ListWithPrice request)
     {
-        string what = $"0x01a2 item {request.ItemId} \"{request.Note}\" to merchant inventory 0x{request.InventoryId:x}";
+        string what = $"0x01a2 item {request.ItemId} to merchant inventory 0x{request.InventoryId:x}";
         if (!player.TradeStashOpen || player.Character.Ssf || player.Closed || player.LeavingArea || player.PlayerLife == 0)
         {
-            Console.WriteLine($"[gateway] {player.Connection.Remote} <= {what}: refused (merchant window closed)");
+            Console.WriteLine($"[gateway] {what}: refused (merchant window closed)");
             return;
         }
         var trade = TradeStashOf(player);
         if (trade.TabOf(request.InventoryId) is not int tab || !trade.IsShownTab(tab) || trade.TabType(tab) != StashRules.Trade)
         {
-            Console.WriteLine($"[gateway] {player.Connection.Remote} <= {what}: refused (no merchant tab)");
+            Console.WriteLine($"[gateway] {what}: refused (no merchant tab)");
             return;
         }
         byte sourceRow = request.Expanded ? PlayerInventories.ExpandedInventory : PlayerInventories.MainInventory;
         var items = ItemsOf(player);
         var moved = ItemMoves.ListInMerchantTab(trade, items, tab, sourceRow, request.ItemId, request.Note, ShapeOf, out string refused);
-        Console.WriteLine($"[gateway] {player.Connection.Remote} <= {what}: move item {request.ItemId} from row {sourceRow} to merchant tab {tab}"
+        Console.WriteLine($"[gateway] {what}: move item {request.ItemId} from row {sourceRow} to merchant tab {tab}"
             + (moved is null ? $": refused ({refused})" : ""));
-        if (moved is not null) await SendTransfer(player, items, trade, moved, tabFirst: false);
+        if (moved is null) return;
+        await Send(player, InstanceVendors.VendorDialogue(InstanceVendors.DialogueEvent.AsyncListForSale),
+            "0x02d7 merchant listing dialogue");
+        await SendTransfer(player, items, trade, moved, tabFirst: false);
     }
 
     // C→S 0xe1: Ctrl + click on an inventory item that has an affinity tab (currency …): into the first matching tab
@@ -710,7 +710,13 @@ public static partial class Game
         bool anyMoved = false;
         foreach (uint id in ids)
         {
-            foreach (var (tab, affinity) in move.Tabs)
+            // A mod's tabs for the item (GameEvents.StashDepositTabs) come before the ones the client named.
+            var tabs = GameEvents.StashDepositTabs.Any && ItemOf(items, id) is { } depositing
+                && GameEvents.DepositTabsFor(player, stash, depositing) is { Count: > 0 } first
+                ? [.. first.Where(t => t.Tab >= 0 && (t.Tab == InstanceStash.LockerTabIndex || stash.IsShownTab(t.Tab)))
+                    .Select(t => ((ushort)t.Tab, t.Affinity)), .. move.Tabs]
+                : move.Tabs;
+            foreach (var (tab, affinity) in tabs)
             {
                 if (tab == InstanceStash.LockerTabIndex)
                 {
@@ -759,10 +765,22 @@ public static partial class Game
         {
             uint[] ids = [clicked.Id, .. items.Items(row).Where(i => i.Item.TypeHash == clicked.Item.TypeHash && i.Id != clicked.Id).Select(i => i.Id)];
             foreach (uint id in ids)
-                await TryCtrlClickToStash(player, stash, tab, id, $"{why} Ctrl + right click, all {ids.Length} stacks", allowCraftingSlot: true);
+                await TryShownTabDeposit(player, stash, tab, id, $"{why} Ctrl + right click, all {ids.Length} stacks");
             return;
         }
-        await TryCtrlClickToStash(player, stash, tab, itemId, why, allowCraftingSlot: true);
+        await TryShownTabDeposit(player, stash, tab, itemId, why);
+    }
+
+    // A Ctrl + click into the tab shown (0xe0): a mod's tabs for the item (GameEvents.StashDepositTabs) come first.
+    static async Task<ItemMoves.Transfer?> TryShownTabDeposit(Player player, AccountStash stash, int tab, uint itemId, string why)
+    {
+        if (GameEvents.StashDepositTabs.Any && ItemOf(ItemsOf(player), itemId) is { } depositing)
+            foreach (var (first, _) in GameEvents.DepositTabsFor(player, stash, depositing))
+                if (first >= 0 && first != tab && stash.IsShownTab(first)
+                    && await TryCtrlClickToStash(player, stash, first, itemId, $"{why} (a mod's tab for it, not {tab})",
+                        allowCraftingSlot: false) is { } rerouted)
+                    return rerouted;
+        return await TryCtrlClickToStash(player, stash, tab, itemId, why, allowCraftingSlot: true);
     }
 
     public static Task CtrlClickToStash(Player player, int tab, uint itemId, string why) =>
@@ -799,6 +817,9 @@ public static partial class Game
         }
         return moved;
     }
+
+    static Item? ItemOf(PlayerInventories items, uint itemId) =>
+        items.RowOf(itemId) is byte row ? items.Items(row).FirstOrDefault(i => i.Id == itemId)?.Item : null;
 
     // An item out of a stash tab into the main inventory (C→S 0xe3 / 0xf5 / 0xf9), a stack onto the inventory's stacks first
     // (ItemMoves.StashToInventory), one transaction.
@@ -984,11 +1005,22 @@ public static partial class Game
 
     static async Task QuickMoveHeistNpcEquipmentCore(Player player, byte slot, uint itemId, bool intoTarget, bool fromExpanded, string opcode)
     {
+        if (!player.Connection.PlayerSent || player.Closed || player.LeavingArea
+            || player.PendingTransfer is not null || player.PlayerLife == 0)
+            return;
         var items = ItemsOf(player);
-        if (ItemMoves.MoveHeistNpcEquipment(items, slot, itemId, intoTarget, fromExpanded, ShapeOf,
-            canEquip: (row, item, x) => GameEvents.FirstInventoryRefusal(player, row, item, null, x, 0) is null) is not { } moved)
+        string? objection = null;
+        if (ItemMoves.MoveHeistNpcEquipment(items, slot, itemId, intoTarget, fromExpanded, ShapeOf, out var why,
+            refusal: (row, item, x, y) => objection = GameEvents.FirstInventoryRefusal(player, row, item, null, x, y),
+            expandedAllowed: ExpandedInventoryGranted(player),
+            sourceHeld: row => GameEvents.HoldsItems(player, row)) is not { } moved)
         {
-            Console.WriteLine($"[gateway] {player.Connection.Remote} <= {opcode} Heist NPC slot {slot} item {itemId} ({(intoTarget ? "into" : "out")}): refused");
+            Console.WriteLine($"[gateway] {player.Connection.Remote} <= {opcode} Heist NPC slot {slot} item {itemId} ({(intoTarget ? "into" : "out")}): refused ({why})");
+            // No room plays the InvFull voice line, as a ground pickup does; a placement guard's objection goes to chat, as
+            // a refused gem level-up's does (no ClientStrings row carries these texts).
+            if (why == ItemMoves.NoRoom)
+                await Send(player, InstanceItems.InventoryFull(), $"0x0117 inventory full ({opcode} Heist NPC slot {slot})");
+            else if (objection is not null && player.Commands is { } chat) await chat.Reply(objection);
             return;
         }
         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(moved.From),
@@ -997,5 +1029,7 @@ public static partial class Game
         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(moved.To),
             items.NextRevision(moved.To), [], [moved.Placed]),
             $"{opcode} Heist NPC quick-move: item {itemId} into row {moved.To} at ({moved.Placed.X}, {moved.Placed.Y})");
+        await GameEvents.RunInventoryChanged(player, moved.From);
+        await GameEvents.RunInventoryChanged(player, moved.To);
     }
 }

@@ -43,7 +43,17 @@ public static partial class Game
         int StageStat(uint key) => shot.SkillStats.GetValueOrDefault(key);
         double more = Math.Max(0, 1 + StageStat(Stat.VirulentArrowDamagePlusPctFinalPerStage) * (double)stages / 100);
         long pods = (long)stages + (stages == maxStages ? StageStat(Stat.VirulentArrowAdditionalSporesAtMaxStages) : 0);
-        return shot.ScaleDamage(more) with { ScourgePods = (int)Math.Clamp(pods, 0, 256) };
+        var released = shot.ScaleDamage(more) with { ScourgePods = (int)Math.Clamp(pods, 0, 256) };
+        long poison = (long)StageStat(Stat.VirulentArrowChanceToPoisonPctPerStage) * stages;
+        if (poison == 0) return released;
+        // Capture the paid stages once. Thorns inherit this shot without mutating the equipped skill.
+        return released with
+        {
+            SkillStats = new Dictionary<uint, int>(released.SkillStats)
+            {
+                [Stat.BaseChanceToPoisonOnHitPct] = ActorScale.Saturate(StageStat(Stat.BaseChanceToPoisonOnHitPct) + poison),
+            },
+        };
     }
 
     sealed class ScourgeChannel(SupportedGem source, ushort skill, int generation, int action,
@@ -125,7 +135,8 @@ public static partial class Game
                 () => session.Active && player.PlayerLife > 0 && player.ProjectileEpoch == channel.Epoch,
                 () =>
                 {
-                    var use = CaptureGemProjectile(player, session, channel.Skill, gem, channel.Aim, critical, channel.Sequence);
+                    var use = CaptureGemProjectile(player, session, channel.Skill, gem, channel.Aim, critical, weaponHand: null, channel.Sequence,
+                        additionalArrows: TakeBowArrows(player, gem.Effect));
                     return use with { Payload = ScourgeWithStages((ProjectileOffense)use.Payload!, channel.Stages, channel.MaxStages) };
                 });
         }
@@ -153,6 +164,7 @@ public static partial class Game
             int variation = SkillArtVariation(Player, shot.Gem);
             var thorn = new ProjectileProfile(Art.Projectile(ScourgeThorn, variation))
             {
+                ContactCells = SkillsFor(Player).ProjectileContactCells(ScourgeThorn),
                 Speed = thornSpeed, Range = Math.Min(rangeCap, reachBeforeExpiry), Count = Math.Min(256, thorns),
                 Lifetime = ProjectileRuntime.Time(thornLife), NativeVolley = new() { Nova = true },
                 Pierce = -1, CannotPierce = arrow.Profile.CannotPierce,

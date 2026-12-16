@@ -37,6 +37,7 @@ public static partial class Game
         long typedIncrease = type switch
         {
             DamageType.Fire => (long)effects[Stat.FireDamagePlusPct] + effects[Stat.ElementalDamagePlusPct],
+            DamageType.Lightning => (long)effects[Stat.LightningDamagePlusPct] + effects[Stat.ElementalDamagePlusPct],
             DamageType.Physical => effects[Stat.PhysicalDamagePlusPct],
             _ => effects[Stat.ChaosDamagePlusPct],
         };
@@ -184,7 +185,7 @@ public static partial class Game
             ReportMonsterDotLocked(player, id, target, DamageType.Fire, damage, lifeBefore, shieldBefore, now);
             if (stageStarts) CommitBossStage(player, id, target, now);
             CommitAcceptedHitLocked(player, id, target, new(target.Life, false), damage, now,
-                "Infernal Legion", playerKill: false, damageOverTime: true);
+                "Infernal Legion", playerKill: false, damageOverTime: true, killerId: field.Minion.Id);
             if (target.Life == 0)
                 ResolveCursedMinionKillLocked(player, id, target, field.Minion.Monster, field.Minion.Own, now);
         }

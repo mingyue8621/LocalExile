@@ -30,32 +30,42 @@ public static partial class Game
     /// "Curse Enemies with X on Hit" does, and the effect rules' "curse". <paramref name="resend"/>: a hit within this
     /// many seconds of the last application leaves the running curse alone (0: every hit applies it again).</summary>
     internal static void CurseOnHitLocked(Player player, SpawnedMonster target, string effect, int level,
-        IReadOnlyDictionary<uint, int> hitStats, double now, double resend, bool ignoreCurseLimit = false)
+        IReadOnlyDictionary<uint, int> hitStats, double now, double resend, bool ignoreCurseLimit = false, int addedEffect = 0)
     {
         if (level <= 0 || target.Dead || target.Life == 0 || player.Reservations.Secondary) return;
-        if (resend > 0 && target.Curses.FindApplication(player.Id, effect, ignoreCurseLimit) is { } held && now < held.Until && now - held.Applied < resend) return;
+        if (resend > 0 && addedEffect == 0 && target.Curses.FindApplication(player.Id, effect, ignoreCurseLimit) is { } held && now < held.Until && now - held.Applied < resend) return;
         var curse = ItemCurseOnHitGemStats.GetValue(SkillsFor(player), static _ => new()).GetOrAdd((effect, level),
             static IReadOnlyDictionary<uint, int> (key, catalog) => catalog.EffectRow(key.Effect) is int row and >= 0
                 ? catalog.EffectStats(row, key.Level).ToDictionary(p => p.Item1, p => p.Item2) : new Dictionary<uint, int>(),
             SkillsFor(player));
         if (curse.Count != 0) ApplyCurseDataLocked(player, target, 0, effect, curse, now, false, hitStats,
-            ignoresLimit: ignoreCurseLimit);
+            addedEffect: addedEffect, ignoresLimit: ignoreCurseLimit);
     }
 
     // In the area's frame, with the other on-hit curses. Each qualifying hit reapplies the hex for its full duration.
     internal static void ItemCursesOnHitLocked(Player player, SpawnedMonster target, IReadOnlyDictionary<uint, int> hitStats,
         double now, bool mayTriggerMark = true, Random? random = null)
     {
-        if ((!target.HasCurses || !target.Curses.HasActive(now))
-            && hitStats.GetValueOrDefault(Stat.CurseWithEnfeebleOnHitPctAgainstUncursedEnemies) is > 0 and var enfeebleChance
-            && GameServer.Core.World.RandomRolls.Chance(enfeebleChance, 100, random ?? AreaRng(player)))
-            ApplyItemCurseLocked(player, target, "Enfeeble", 1, now, hitStats);
+        TryItemEnfeebleOnHitLocked(player, target, hitStats, now, random ?? AreaRng(player));
         ItemHexesOnHitLocked(player, target, hitStats, now);
         ApplyUniqueCurseOnHitPctLocked(player, target, hitStats, now, random);
         if (mayTriggerMark && !ItemEffectRules.Enabled)
             TryTriggeredAssassinsMarkLocked(player, target, hitStats.GetValueOrDefault(Stat.CurseOnHitLevelAssassinsMark),
                 now, hitStats, "AssassinsMarkTriggered");
     }
+
+    static void TryItemEnfeebleOnHitLocked(Player player, SpawnedMonster target, IReadOnlyDictionary<uint, int> hitStats,
+        double now, Random random, uint? casterId = null)
+    {
+        if (target.HasCurses && target.Curses.HasActive(now)) return;
+        int chance = hitStats.GetValueOrDefault(Stat.CurseWithEnfeebleOnHitPctAgainstUncursedEnemies);
+        if (!GameServer.Core.World.RandomRolls.Chance(chance, 100, random)) return;
+        const string effect = "Enfeeble";
+        var stats = ItemCurseStats(SkillsFor(player), effect, 1);
+        if (stats.Count != 0)
+            ApplyCurseDataLocked(player, target, 0, effect, stats, now, false, hitStats, casterId: casterId);
+    }
+
 
     static void ItemCursesOnBlockLocked(Player player, SpawnedMonster attacker, double now,
         IReadOnlyDictionary<uint, int> stats, bool spell, bool projectile, bool melee)
@@ -114,7 +124,7 @@ public static partial class Game
                 ApplyCurseLocked(player, target, hex.Skill, now, aura: false, hex.Gem, hitStats);
     }
 
-    static void ItemHexesOnHitLocked(Player player, SpawnedMonster target, IReadOnlyDictionary<uint, int> stats,
+    internal static void ItemHexesOnHitLocked(Player player, SpawnedMonster target, IReadOnlyDictionary<uint, int> stats,
         double now, uint? casterId = null)
     {
         foreach (var (stat, effect) in ItemCurseOnHitStats)
@@ -159,7 +169,11 @@ public static partial class Game
             double rate = Math.Max(0, 1 + paying.GetValueOrDefault(Stat.VirtualCooldownSpeedPlusPct) / 100d);
             player.SkillReadyAt[row] = rate > 0 ? now + cooldown / 1000d / rate : double.PositiveInfinity;
         }
-        if (lifePaid > 0) PresentStats(player);
+        if (lifePaid > 0)
+        {
+            CorruptingFeverOnLifeSpentLocked(player, lifePaid, null, now);
+            PresentStats(player);
+        }
         if (lifePaid > 0 || manaPaid > 0)
         {
             player.Frames.Area?.Life.Resend(player);
@@ -170,13 +184,13 @@ public static partial class Game
     }
 
     static void ApplyItemCurseLocked(Player player, SpawnedMonster target, string effect, int level, double now,
-        IReadOnlyDictionary<uint, int> stats, bool ignoresLimit = false, int addedEffect = 0)
+        IReadOnlyDictionary<uint, int> stats, bool ignoresLimit = false, int addedEffect = 0, uint? casterId = null)
     {
         if (level <= 0) return;
-        if (target.HasCurses && target.Curses.FindApplication(player.Id, effect, ignoresLimit) is { } held
+        if (target.HasCurses && target.Curses.FindApplication(casterId ?? player.Id, effect, ignoresLimit) is { } held
             && addedEffect == 0 && now < held.Until && now - held.Applied < 1) return;
         var curse = ItemCurseStats(SkillsFor(player), effect, level);
-        if (curse.Count != 0) ApplyCurseDataLocked(player, target, 0, effect, curse, now, false, stats, addedEffect: addedEffect, ignoresLimit: ignoresLimit);
+        if (curse.Count != 0) ApplyCurseDataLocked(player, target, 0, effect, curse, now, false, stats, addedEffect: addedEffect, casterId: casterId, ignoresLimit: ignoresLimit);
     }
 
     static IReadOnlyDictionary<uint, int> ItemCurseStats(SkillCatalog skills, string effect, int level) =>

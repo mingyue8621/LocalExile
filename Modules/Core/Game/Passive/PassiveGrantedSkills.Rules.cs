@@ -432,6 +432,7 @@ public static partial class Game
             AddIntensityBaseStats(player, grant.Effect, own);
         }
         ApplySkillSpecificStats(player, grant.Effect, own);
+        MasteryMechanics.ApplyTaggedSkillStats(player, grant.Effect, own, supports);
         if (SkillsFor(player).IsAura(grant.Effect, supports.Select(s => s.Effect.Row))) own[OwnAuraRestriction.BaseAura] = 1;
         own[OwnAuraRestriction.Aura] = OwnAuraRestriction.IsAura(own) ? 1 : 0;
         return new(grant.Effect, grant.Level, 0, supports, own, Granted: true);
@@ -692,18 +693,22 @@ public static partial class Game
                 int witheredElemental = WitheredElementalHitTaken(m, player.Id, hitAt, playerStats);
                 var (damage, _, mitigated, takenRules) = ResolveMonsterHit(m, rolled, critical, attack: false, hitAt, mods,
                     PenetrationAgainst(player, id, hitAt, pen),
-                    hitRolls.InvertsResistance(AreaRng(player)), AreaRng(player), additionalElementalTakenPct: witheredElemental);
+                    hitRolls.InvertsResistance(AreaRng(player)), AreaRng(player), additionalElementalTakenPct: witheredElemental,
+                    cannotSuppress: TargetStateModifiers.CannotSuppressSpell(m, hitAt, player.Id, playerStats, own));
                 if (critical) damage = DamageModel.CriticalDamage(damage,
-                    BifurcatedCriticalMultiplier(CriticalMultiplierOn(m, multiplier, hitAt, playerStats, own), twiceCritical));
+                    BifurcatedCriticalMultiplier(CriticalMultiplierOn(m, multiplier, hitAt, playerStats, own, player), twiceCritical));
                 int chaosDamage = MonsterHitChaosDamage(m, mitigated, spell: true, hitAt, damage, takenRules);
+                var cull = Cull.Of(playerStats, own, critical, spell: true);
                 if (blockedPct > 0)
                 {
-                    ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, hitAt, skillStats: own);
+                    ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, hitAt,
+                        cannotKill: cull.PreventsKill(m, hitAt), skillStats: own);
                     continue;
                 }
                 var stun = OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false, spell: true, critical, playerStats, own);
+                cull = StunCullsLocked(ref stun, cull, m, playerStats, own, hitAt, AreaRng(player));
                 var applied = ApplyTypedMonsterHitLocked(player, m, damage, chaosDamage, playerStats: playerStats,
-                    cull: Cull.Of(playerStats, own, critical, spell: true), critical: critical, breakdown: mitigated);
+                    cull: cull, critical: critical, breakdown: mitigated);
                 if (applied is not null) ApplyMonsterReflectToPlayerLocked(player, id, m, mitigated, damage,
                     critical, hitAt, playerStats, own, takenRules, spell: true);
                 if (applied is { StageStarts: true } staged)

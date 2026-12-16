@@ -8,7 +8,29 @@ public static partial class Game
 {
     public static readonly Store<Player, LeechSession> LeechSessions = new();
     public static LeechSession LeechOf(Player player) =>
-        LeechSessions.GetValue(player, owner => new(owner.UtilityFlaskEffects));
+        LeechSessions.GetValue(player, owner => new(owner.UtilityFlaskEffects)
+        {
+            LifeRemovedByFilling = (now, adrenaline, onslaught) => OnLeechFilledLocked(owner, now, adrenaline, onslaught),
+        });
+
+    static void OnLeechFilledLocked(Player player, double now, int adrenaline, int onslaught)
+    {
+        if (player.PlayerLife == 0 || player.Closed || player.LeavingArea) return;
+        if (onslaught > 0 && RandomRolls.Chance(onslaught, 100, AreaRng(player))
+            && KillOnslaughtOf(player).Gain(now, 4))
+        {
+            MarkPlayerStats(player, PlayerStatStep.Onslaught);
+            PresentStats(player);
+        }
+        if (adrenaline > 0 && RandomRolls.Chance(adrenaline, 100, AreaRng(player))
+            && player.WardBreak.GrantAdrenaline(now, 2000, Stat.ChanceToGainAdrenalineFor2SecondsOnLeechRemovedByFillingUnreservedLifePct))
+        {
+            ApplyOnGainAdrenalineEffectsLocked(player, now, PlayerStatValues(player));
+            EnsureWardBreakPools(player);
+            MarkPlayerStats(player, PlayerStatStep.Sources);
+            PresentStats(player);
+        }
+    }
 
     // Invisible BuffDefinitions rows for the leech overlay on the life, mana and energy-shield orbs.
     const ushort LifeLeechBuffRow = 39, ManaLeechBuffRow = 38, EnergyShieldLeechBuffRow = 40;
@@ -120,12 +142,26 @@ public static partial class Game
         int vsShocked = Math.Max(0, Get(Stat.BaseLifeLeechPermyriadVsShockedEnemies));
         int vsCursed = Math.Max(0, Get(Stat.LifeLeechPermyriadVsCursedEnemies));
         int vsFrozen = Math.Max(0, Get(Stat.EnergyShieldLeechPermyriadVsFrozenEnemies));
-        return life.IsZero && mana.IsZero && shield.IsZero && overkill == 0 && vsShocked == 0 && vsCursed == 0 && vsFrozen == 0
+        int frozenLife = Math.Max(0, Get(Stat.BaseLifeLeechPermyriadVsFrozenEnemies));
+        int frozenMana = Math.Max(0, Get(Stat.ManaLeechPermyriadVsFrozenEnemies));
+        int criticalLife = Math.Max(0, Get(Stat.LifeLeechPermyriadOnCrit));
+        int onBleed = Math.Max(0, Get(Stat.LifeGainedOnBleedingEnemyHit));
+        int onTaunt = Math.Max(0, Get(Stat.ManaGainedOnHittingTauntedEnemy));
+        int vitality = Math.Max(0, Get(Stat.LifeGainPerTargetHitWhileAffectedByVitality));
+        int discipline = Math.Max(0, Get(Stat.EnergyShieldGainPerTargetHitWhileAffectedByDiscipline));
+        int elemental = Math.Max(0, Get(Stat.LifeLeechPermyriadFromElementalDamageAgainstEnemiesWithElementalStatusAilments));
+        int fireHit = Math.Max(0, Get(Stat.EnergyShieldLeechIfHitIsAtLeast25PctFireDamagePermyriad));
+        return elemental == 0 && fireHit == 0 && onBleed == 0 && onTaunt == 0 && vitality == 0 && discipline == 0
+            && life.IsZero && mana.IsZero && shield.IsZero && overkill == 0 && vsShocked == 0 && vsCursed == 0 && vsFrozen == 0
+            && frozenLife == 0 && frozenMana == 0 && criticalLife == 0
             ? null : new(life, mana, shield)
             {
+                ElementalLifeLeechVsAilments = elemental, ShieldLeechOnFireHit = fireHit,
+                LifeOnBleedingHit = onBleed, ManaOnTauntedHit = onTaunt, GainOnHit = (vitality, 0, discipline),
                 NoLifeLeechOnCritical = Get(Stat.CannotLeechLifeFromCriticalStrikes) != 0,
                 OverkillLifePct = overkill, LifeLeechVsShocked = vsShocked,
                 LifeLeechVsCursed = vsCursed, EnergyShieldLeechVsFrozen = vsFrozen,
+                LifeLeechVsFrozen = frozenLife, ManaLeechVsFrozen = frozenMana, LifeLeechOnCritical = criticalLife,
             };
     }
 
@@ -142,30 +178,17 @@ public static partial class Game
     {
         if (!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || player.Closed || player.LeavingArea || player.Paused || player.PlayerLife == 0) return;
         double now = ProjectileWorldTime(player);
-        long extraLife = 0, extraMana = 0, extraEs = 0;
+        var (extraLife, extraMana, extraEs) = sources.TargetBonuses(target, now);
         var gain = sources.GainOnHit;
         if (sources.Attack && target.HasCurses)
         {
-            var curses = target.Curses;
-            extraLife = Math.Max(0, curses[Stat.LifeLeechOnAnyDamageWhenHitByAttackPermyriad]);
-            extraMana = Math.Max(0, curses[Stat.ManaLeechOnAnyDamageWhenHitByAttackPermyriad]);
-            gain.Life += curses[Stat.LifeGrantedWhenHitByAttacks];
-            gain.Mana += curses[Stat.ManaGrantedWhenHitByAttacks];
+            var curses = target.Curses.StatsAt(now);
+            extraLife += Math.Max(0, curses.GetValueOrDefault(Stat.LifeLeechOnAnyDamageWhenHitByAttackPermyriad));
+            extraMana += Math.Max(0, curses.GetValueOrDefault(Stat.ManaLeechOnAnyDamageWhenHitByAttackPermyriad));
+            gain.Life += curses.GetValueOrDefault(Stat.LifeGrantedWhenHitByAttacks);
+            gain.Mana += curses.GetValueOrDefault(Stat.ManaGrantedWhenHitByAttacks);
         }
-        if (sources.LifeLeechVsBleeding > 0 && target.Bleeds.IgnitedAt(now)) extraLife += sources.LifeLeechVsBleeding;
-        if (sources.LifeLeechVsShocked > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Shock, now) > 0)
-            extraLife += sources.LifeLeechVsShocked;
-        if (sources.LifeLeechVsChilled > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0)
-            extraLife += sources.LifeLeechVsChilled;
-        if (sources.LifeLeechVsMaimed > 0 && target.MaimedUntil > now) extraLife += sources.LifeLeechVsMaimed;
-        if (sources.LifeLeechVsCursed > 0 && target.HasCurses && target.Curses.HasActive(now))
-            extraLife += sources.LifeLeechVsCursed;
-        if (sources.ManaLeechVsPoisoned > 0 && target.Poisons.Stacks(now) > 0) extraMana += sources.ManaLeechVsPoisoned;
-        if (sources.EnergyShieldLeechVsFrozen > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0)
-            extraEs += sources.EnergyShieldLeechVsFrozen;
-        if (sources.Spell && sources.EnergyShieldLeechFromSpellPerCurse > 0 && target.HasCurses)
-            extraEs += (long)sources.EnergyShieldLeechFromSpellPerCurse * TargetStateSnapshot.CountActiveCurses(target, now);
-        var amounts = sources.Amounts(taken, directDamage, extraLife, extraMana, extraEs);
+        var amounts = sources.TargetAmounts(target, now, taken, directDamage, extraLife, extraMana, extraEs);
         if (directDamage > 0 && taken.MinTotal > 0)
         {
             if (critical && sources.LifeLeechOnAttackCritical > 0)
@@ -187,6 +210,8 @@ public static partial class Game
         if (target.Effects[Stat.MapMonstersCannotBeLeechedFrom] != 0) amounts = default;
         else
         {
+            ScaleTargetLeech(target.Effects, session.ConvertsLifeToEnergyShield, ref amounts.Life, ref amounts.EnergyShield);
+            if (amounts.Mana > 0) amounts.Mana *= LeechFactor(target.Effects[Stat.ResistManaLeechPct]);
             if (target.Effects[Stat.CannotHaveLifeLeechedFrom] != 0) amounts.Life = 0;
             if (target.Effects[Stat.CannotHaveManaLeechedFrom] != 0) amounts.Mana = 0;
             if (target.Effects[Stat.CannotHaveEnergyShieldLeechedFrom] != 0)
@@ -195,16 +220,20 @@ public static partial class Game
                 if (session.ConvertsLifeToEnergyShield) amounts.Life = 0;
             }
         }
+        if (sources.LifeOnLeechingHit > 0 && session.Active(now) is var active && (active.Life || active.Mana || active.EnergyShield))
+            gain.Life = ActorScale.Saturate((long)gain.Life + sources.LifeOnLeechingHit);
+        if (sources.ManaOnCursedSpellHit > 0 && target.HasCurses && target.Curses.HasActive(now))
+            gain.Mana = ActorScale.Saturate((long)gain.Mana + sources.ManaOnCursedSpellHit);
         session.SetLifeRecoveryRedirected(now, HasVampiricRecipient(player, now));
         double powerInstant = sources.InstantLeechPerEnemyPower == 0 ? 0
             : (double)sources.InstantLeechPerEnemyPower * WarcryPower(target.Rarity);
         bool lifeFull = player.PlayerLife >= LifeCap(player);
         if (amounts.Life > 0 && session.LifeLeechReflectionPercent is > 0 and var reflectedPct)
             ApplyLifeLeechReflectionLocked(player, target, targetId, now, reflectedPct,
-                session.LifeLeechReflection(amounts.Life, lifeFull, sources.Melee, sources.WeaponLifeLeechInstant, powerInstant));
+                session.LifeLeechReflection(amounts.Life, lifeFull, sources.Melee, sources.WeaponLifeLeechInstant, powerInstant, critical));
         var instant = session.HitWithWeapon(now, amounts, lifeFull,
             player.PlayerMana >= UnreservedMana(player), player.EnergyShield.Current >= player.EnergyShield.Maximum,
-            sources.Attack, sources.Melee, sources.WeaponLifeLeechInstant, powerInstant);
+            sources.Attack, sources.Melee, sources.WeaponLifeLeechInstant, powerInstant, sources.WeaponManaLeechInstant, critical);
         if (instant.Life > 0 && RecoverVampiricRecipients(player, instant.Life, now)) instant.Life = 0;
         if (sources.ChanceToGain200LifeOnAttackHit > 0 && !session.LifeGainOnHitBlocked
             && RandomRolls.Chance(sources.ChanceToGain200LifeOnAttackHit, 100, AreaRng(player)))
@@ -216,6 +245,8 @@ public static partial class Game
             gain.Life = ActorScale.Saturate((long)gain.Life + cursedGain.Life);
             gain.Mana = ActorScale.Saturate((long)gain.Mana + cursedGain.Mana);
         }
+        if (sources.ManaOnTauntedHit > 0 && (target.TauntedUntil > now || target.DecoyTaunt is { } taunt && taunt.Until > now))
+            gain.Mana = ActorScale.Saturate((long)gain.Mana + sources.ManaOnTauntedHit);
         if (sources.LifeOnBleedingHit > 0 && target.Bleeds.IgnitedAt(now))
             gain.Life = ActorScale.Saturate((long)gain.Life + sources.LifeOnBleedingHit);
         if (sources.LifeOnIgnitedHit > 0 && target.Ignites.IgnitedAt(now))
@@ -306,6 +337,18 @@ public static partial class Game
         LeechFromOwnedDamageLocked(player, target, life, now, shield: shield);
     }
 
+    static double LeechFactor(int resistance) => Math.Max(0, 100d - resistance) / 100;
+
+    static void ScaleTargetLeech(MonsterModEffects effects, bool converted, ref double life, ref double shield)
+    {
+        if (life > 0) life *= LeechFactor(effects[Stat.ResistLifeLeechPct]);
+        // Converted Life also respects the target's ES restriction, as for full immunity.
+        if (shield <= 0 && !(converted && life > 0)) return;
+        double factor = LeechFactor(effects[Stat.ResistEnergyShieldLeechPct]);
+        shield *= factor;
+        if (converted) life *= factor;
+    }
+
     static void LeechFromOwnedDamageLocked(Player player, SpawnedMonster target, double life, double now, double shield = 0)
     {
         if (life <= 0 && shield <= 0) return;
@@ -315,17 +358,19 @@ public static partial class Game
             shield = 0;
             if (session.ConvertsLifeToEnergyShield) life = 0;
         }
+        ScaleTargetLeech(target.Effects, session.ConvertsLifeToEnergyShield, ref life, ref shield);
         if (life > 0 || shield > 0) ApplyOwnedLeechLocked(player, session, Math.Max(0, life), 0, now, Math.Max(0, shield));
     }
 
     // Applies amounts already resolved by a minion hit or a corpse meal. The leech session handles conversion and limits.
-    static void ApplyOwnedLeechLocked(Player player, LeechSession session, double life, double mana, double now, double shield = 0)
+    static void ApplyOwnedLeechLocked(Player player, LeechSession session, double life, double mana, double now,
+        double shield = 0, int increasedPerSecond = 0)
     {
         uint manaCap = (uint)UnreservedMana(player);
         session.SetLifeRecoveryRedirected(now, HasVampiricRecipient(player, now));
-        var instant = session.Hit(now, (life, mana, shield),
+        var instant = session.OwnedLeech(now, (life, mana, shield),
             player.PlayerLife >= LifeCap(player), player.PlayerMana >= manaCap,
-            player.EnergyShield.Current >= player.EnergyShield.Maximum);
+            player.EnergyShield.Current >= player.EnergyShield.Maximum, increasedPerSecond);
         if (instant.Life > 0 && !RecoverVampiricRecipients(player, instant.Life, now))
         {
             uint before = player.PlayerLife;

@@ -80,6 +80,8 @@ static partial class Sirus
                     : PlayerDamageTaken.ShiftOverTime(Ground(p, p.Walk.Position(now), false, now), Get);
                 SetDesolation(p, e, p.PlayerLife > 0 && !InGracePeriod(p) && patches.Any(g => g.Covers(p.Walk.Position(now), now)));
                 var immune = PlayerImmunities(p);
+                if (raw[DamageType.Fire].Min > 0 && !immune.Contains(DamageType.Fire))
+                    p.TakingHazardFireUntil = Math.Max(p.TakingHazardFireUntil, now + seconds * 1.5);
                 double shieldBefore = p.EnergyShield.Current;
                 uint lifeBefore = p.PlayerLife;
                 uint reservedBefore = p.PlayerReservedLife;
@@ -98,7 +100,7 @@ static partial class Sirus
                     double factor = PlayerAilmentDamageTakenFactor(p, now, Get(global::Stat.BaseDamageTakenPlusPct)
                         + Get(global::Stat.DegenEffectPlusPct) + conditional
                         + Get(global::Stat.Of(type.ToString().ToLowerInvariant() + "_damage_taken_+%")))
-                        * PlayerFinalOverTimeTakenFactor(p, Get, p.FlaskEffects.AnyLife);
+                        * PlayerFinalOverTimeTakenFactor(p, Get, p.FlaskEffects.CategoriesAt(now).Life);
                     double earned = e.DotCarry[slot];
                     if (raw[type].Min > 0 && !immune.Contains(type))
                         earned += raw[type].Min * Math.Max(0, 1 - resistance / 100d)
@@ -120,17 +122,22 @@ static partial class Sirus
                 {
                     if (g.Monster.Dead || GolemIgnoresDots(g)
                         || g.Monster.Effects[global::Stat.BaseCannotBeDamaged] != 0) continue;
-                    var hit = Ground(p, g.Monster.Walk.Position(now), true, now);
+                    var hit = PlayerDamageTaken.ShiftMonsterDot(g.Monster.Effects, Ground(p, g.Monster.Walk.Position(now), true, now));
+                    if (hit.IsZero) continue;
                     bool elementalImmune = GolemElementalImmune(g);
                     double damageSeconds = seconds * GolemSupportDamageTaken(p, g, now)
                         * MinionLinkDamageTaken(p, g, Math.BitDecrement(now));
-                    double shielded = 0, elemental = 0, bypassingChaos = 0;
-                    bool chaosBypasses = g.Monster.Effects[global::Stat.ChaosDamageDoesNotBypassEnergyShield] == 0
-                        && g.Monster.Effects[global::Stat.VirtualChaosDamageDoesNotBypassEnergyShield] == 0;
-                    foreach (var type in DamageTypes.ConversionOrder)
+                    bool chaosBypasses = GolemChaosBypassesEnergyShield(g);
+                    bool elementalHeals = g.Monster.Effects[global::Stat.BaseElementalDamageHeals] != 0;
+                    var key = (p, g.Id);
+                    if (!carry.TryGetValue(key, out var slots)) carry[key] = slots = new double[5];
+                    uint previousShield = g.ShieldPool.Current;
+                    long loss = 0;
+                    bool healed = false;
+                    foreach (var (type, range) in hit.Components)
                     {
-                        if (elementalImmune && DamageTypes.IsElemental(type)) continue;
-                        double taken = hit[type].Min * damageSeconds;
+                        if (g.Monster.Effects.IsImmuneTo(type) || elementalImmune && DamageTypes.IsElemental(type)) continue;
+                        double taken = range.Min * damageSeconds;
                         if (type == DamageType.Physical)
                             taken *= (100 - g.Monster.Effects.PhysicalReduction) / 100d;
                         else
@@ -138,31 +145,34 @@ static partial class Sirus
                             var res = MonsterHitResistance(g.Monster, type, default, now);
                             taken = DamageModel.Mitigate(taken, res.Value, res.Maximum);
                         }
-                        if (type == DamageType.Chaos && chaosBypasses) bypassingChaos += taken;
-                        else shielded += taken;
-                        if (DamageTypes.IsElemental(type)) elemental += taken;
+                        int slot = (int)type;
+                        double exact = slots[slot] + taken;
+                        double whole = Math.Floor(exact);
+                        slots[slot] = exact - whole;
+                        int amount = (int)Math.Min(int.MaxValue, whole);
+                        if (amount <= 0) continue;
+                        if (elementalHeals && DamageTypes.IsElemental(type))
+                        {
+                            healed |= RecoverMinionElementalDamageAsLife(g.Monster, amount);
+                            continue;
+                        }
+                        loss += g.ShieldPool.Damage(amount, bypass: type == DamageType.Chaos && chaosBypasses, now);
                     }
-                    var key = (p, g.Id);
-                    var previous = carry.GetValueOrDefault(key);
-                    var next = previous.Shielded.Apply(g.Monster, shielded, elemental, out int damage, out bool healed);
-                    double exactChaos = previous.BypassingChaos + bypassingChaos;
-                    int chaosDamage = (int)Math.Min(int.MaxValue, Math.Floor(exactChaos));
-                    carry[key] = (next, exactChaos - chaosDamage);
-                    uint previousShield = g.ShieldPool.Current;
-                    long loss = g.ShieldPool.Damage(damage, bypass: false, now)
-                        + (long)g.ShieldPool.Damage(chaosDamage, bypass: true, now);
                     bool minionShieldChanged = previousShield != g.ShieldPool.Current;
                     if (minionShieldChanged) PublishEnergyShieldLocked(p, g);
                     g.Monster.Life = (uint)Math.Max(0, (long)g.Monster.Life - loss);
                     if (loss > 0) MinionHeldAtOneLife(p, g, now);
                     if (loss > 0 || healed) p.Minions.OutputQueue.Add(new([], "Sirus ground changes minion life", g.Id, g.Monster, PlayerMinions.OutputKind.Life,
                         DeathKind: DotDeathKind(g.Monster, g.Monster.Life)));
-                    if (g.Monster.Life == 0) GolemDieLocked(p, g, now);
+                    if (g.Monster.Life == 0)
+                    {
+                        carry.Remove(key);
+                        GolemDieLocked(p, g, now);
+                    }
                 }
                 return lifeBefore == p.PlayerLife && reservedBefore == p.PlayerReservedLife
                     ? null
-                    : InstanceProtocol.LifeUpdate(p.Id, p.PlayerLife, p.PlayerReservedLife,
-                        u2c: p.PlayerLife == 0 ? InstanceProtocol.DeathKindDegen : InstanceProtocol.DeathKindNormal);
+                    : PlayerLifeUpdate(p, InstanceProtocol.DeathKindDegen);
             });
             if (shieldChanged) await SendPlayerEnergyShield(p);
             if (manaChanged) await SendPlayerMana(p, "[Sirus] ground mana");

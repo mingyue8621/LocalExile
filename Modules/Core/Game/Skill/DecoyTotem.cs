@@ -416,7 +416,7 @@ public static partial class Game
         MonsterAttack attack, double now, double multiplier)
     {
         double clock = AreaTime(player);
-        if (!totem.Alive(clock)) return false;
+        if (!totem.Alive(clock) || FriendlyCastShieldBlocksLocked(player, attacker, totem.At, now)) return false;
         var random = player.IncomingHitRandom;
         bool decoy = totem.DecoyRadius > 0;
         var snapshot = player.Instance?.PlayersSnapshot;
@@ -435,25 +435,30 @@ public static partial class Game
             if (random.Next(100) >= DamageModel.AccuracyHitChance(defences.Evasion, accuracy)) return false;
         }
         double sigil = decoy ? SigilEnemyDamageFactor(player, attacker, now) : 1;
-        var rolled = MonsterModHit(attacker, attack.Damage.Roll(random, BoneFeederHitUnlucky(attacker, now) ? -1 : 0),
+        var rolled = MonsterModHit(attacker, MonsterTemporaryHit(attacker, attack, random).Roll(random, BoneFeederHitUnlucky(attacker, now) ? -1 : 0),
             totem.Life, totem.MaxLife, random,
             out bool critical, now: now, cannotCrit: MonsterAttackCannotCrit(player, attacker, attack));
-        double incoming = multiplier * SappedDamageFactor(attacker, now);
+        double incoming = multiplier * SappedDamageFactor(attacker, now) * attacker.Ailments.ChillDamageDealtFactor(now);
         if (incoming != 1) rolled = rolled.Scale(incoming);
         // Totems/Totem.ot (the variety's base type) has -80% inherent damage taken. Its elemental and chaos resistances
         // are from MonsterTypes; defensive player/ally auras (Determination, Grace, Discipline, Vitality, Purities) apply.
         var variety = Monsters.Find(totem.VarietyId);
         if (sigil != 1) rolled = rolled.Scale(sigil);
         bool elementalHit = !rolled[DamageType.Fire].IsZero || !rolled[DamageType.Cold].IsZero || !rolled[DamageType.Lightning].IsZero;
-        int eleResBonus = elementalHit ? TotemElementalResistanceBonus(CharacterPlayerStats(player)) : 0;
+        int eleResBonus = elementalHit
+            ? ActorScale.Saturate((long)TotemElementalResistanceBonus(CharacterPlayerStats(player)) + totem.SkillElementalResistancePct)
+            : 0;
         var resisted = rolled.Select((type, range) =>
         {
             if (range.IsZero) return range;
             if (type == DamageType.Physical)
             {
                 int physHit = (int)Math.Clamp(Math.Round(range.Average), 0, int.MaxValue);
-                int armourPdr = defences.Armour > 0 && physHit > 0
-                    ? DamageModel.ArmourReduction(defences.Armour, physHit) : 0;
+                int inherited = ActorScale.Saturate((long)player.Pools.ArmourAt(player.Walk.Moving(now))
+                    * Math.Max(0, PlayerStat(player, Stat.TotemsGainPctOfPlayersArmour)) / 100);
+                int armour = ActorScale.Saturate((long)defences.Armour + inherited);
+                int armourPdr = armour > 0 && physHit > 0
+                    ? DamageModel.ArmourReduction(armour, physHit) : 0;
                 int pdr = Math.Clamp(totem.PhysicalDamageReductionPct + armourPdr, 0, MonsterModEffects.MaxTotalPhysicalReduction);
                 return range.Scale(1 - pdr / 100d);
             }
@@ -497,6 +502,9 @@ public static partial class Game
         }
         uint before = totem.Life;
         totem.Life = (uint)Math.Max(0, before - lifeDamage);
+        if (totem.Life > 0 && attacker.Hostile && !defences.ElementalAilmentImmune)
+            totem.Ailments.ChillFromHit(resisted.Scale(.2 * channelFactor), critical, totem.MaxLife, clock,
+                key => MonsterHitAilmentStat(attacker.Effects, key), _ => 0, area: 1, coldTakenFromChill: false);
         if (totem.DecoyRadius > 0 && totem.Life > 0 && damage > 0 && attacker.Hostile && !attack.Secondary
             && attacker.Effects[Stat.CannotStun] == 0
             && !(critical && resisted[DamageType.Cold].Min > 0 && !defences.ElementalAilmentImmune))

@@ -181,9 +181,9 @@ public static partial class Game
         double now = AreaTime(view);
         var framePlayers = view.Frames.Players();
         if (framePlayers.Length == 0) return;
-        Span<(int X, int Y)> positions = framePlayers.Length <= 16
-            ? stackalloc (int X, int Y)[framePlayers.Length]
-            : new (int X, int Y)[framePlayers.Length];
+        Span<(uint Id, int X, int Y)> positions = framePlayers.Length <= 16
+            ? stackalloc (uint, int, int)[framePlayers.Length]
+            : new (uint Id, int X, int Y)[framePlayers.Length];
         int count = 0;
         for (int i = 0; i < framePlayers.Length; i++)
         {
@@ -191,7 +191,7 @@ public static partial class Game
             if (!p.Closed && !p.LeavingArea && p.Connection.PlayerSent)
             {
                 var at = p.Walk.Position(now);
-                positions[count++] = at;
+                positions[count++] = (p.Id, at.X, at.Y);
                 StepGroundView(p, at);
             }
         }
@@ -199,10 +199,14 @@ public static partial class Game
         StepAreaWake(view, positions[..count], now);
     }
 
-    internal static void StepAreaWake(Player view, (int X, int Y)[] players, double now) =>
-        StepAreaWake(view, players.AsSpan(), now);
+    internal static void StepAreaWake(Player view, (int X, int Y)[] players, double now)
+    {
+        var withIds = new (uint Id, int X, int Y)[players.Length];
+        for (int i = 0; i < players.Length; i++) withIds[i] = (view.Id, players[i].X, players[i].Y);
+        StepAreaWake(view, withIds.AsSpan(), now);
+    }
 
-    static void StepAreaWake(Player view, ReadOnlySpan<(int X, int Y)> players, double now)
+    static void StepAreaWake(Player view, ReadOnlySpan<(uint Id, int X, int Y)> players, double now)
     {
         if (players.IsEmpty) return;
         var area = view.Area;
@@ -211,7 +215,7 @@ public static partial class Game
             foreach (var (id, m) in area.DormantMonsters) StepMonsterWake(view, area, id, m, players, now);
     }
 
-    static void StepMonsterWake(Player view, GameArea area, uint id, SpawnedMonster m, ReadOnlySpan<(int X, int Y)> players, double now)
+    static void StepMonsterWake(Player view, GameArea area, uint id, SpawnedMonster m, ReadOnlySpan<(uint Id, int X, int Y)> players, double now)
     {
         if (m.OwnerId is not null || m.WorldHidden || m.CorpseConsumed || m.Ailments.Shattered) return;
         // Corpses join the wake zone too: the official wakes and sleeps them like live monsters, but they get
@@ -221,10 +225,15 @@ public static partial class Game
         bool corpse = m.Dead || m.Life <= 0;
         var at = m.Walk.Position(now);
         int nearest = int.MaxValue;
+        uint orderKey = view.Id;
         for (int i = 0; i < players.Length; i++)
         {
-            int dist = TileDistance(at, players[i]);
-            if (dist < nearest) nearest = dist;
+            int dist = TileDistance(at, (players[i].X, players[i].Y));
+            if (dist < nearest)
+            {
+                nearest = dist;
+                orderKey = players[i].Id;
+            }
         }
         if (!m.Asleep && nearest > WakeZoneTileRadius)
         {
@@ -246,7 +255,9 @@ public static partial class Game
         {
             m.Asleep = false;
             MonsterBrains.Wake(m, now);
-            area.Delta.Add(id, InstanceProtocol.EnterWakeZone(id), $"0x01a9 monster 0x{id:x} enters the area's wake zone");
+            // The waking player owns the enter transition's order key (retail: local player id, checkpoint 0).
+            area.Delta.Add(id, InstanceProtocol.EnterWakeZone(id, orderKey),
+                $"0x01a9 monster 0x{id:x} enters the area's wake zone");
             if (!corpse)
             {
                 if (EquipmentStancesShown(view).Add(id)
@@ -376,7 +387,7 @@ public static partial class Game
         AddPath(SkillsFor(player).ClassFor(player.Character.ClassRow).ObjectType);
         foreach (var (_, transition) in player.Layout.AreaTransitions) AddPath(transition.Type);
         foreach (var (_, effect) in player.Layout.Effects) AddPath(effect.Type);
-        if (player.Layout.Waypoint is not null) AddPath(WaypointObject.MetadataPath);
+        if (player.Layout.Waypoint is { } waypoint) AddPath(waypoint.Type);
         bool town = InTown(player);
         bool hideout = HideoutCatalog.ByArea(player.Layout.Hash) is not null;
         if (!town) AddPath(MapPortalObject.MetadataPath);
@@ -451,7 +462,8 @@ public static partial class Game
         {
             if (player.Connection.WorldOutput.HasDirect(id) || area.Delta.HasCreateFor(id, player)) continue;
             bool corpse = (m.Dead || m.Life == 0) && m.CreatedAsCorpse && !m.CorpseConsumed;
-            if (!m.WorldHidden && ((!m.Dead && m.Life > 0) || corpse) && m.OwnerId != player.Id)
+            bool scriptedZeroLife = !m.Dead && m.Life == 0 && m.Scripted;
+            if (!m.WorldHidden && ((!m.Dead && m.Life > 0) || corpse || scriptedZeroLife) && m.OwnerId != player.Id)
                 AddMonsterCreate(player, id, m, now, only: player);
         }
         foreach (var peer in player.Instance.PlayersExcept(player.Id))
@@ -474,6 +486,8 @@ public static partial class Game
         area.Objects.Join(player);
         area.Buffs.Join(player);
         area.Stats.Join(player);
+        // A continuing Writ cast needs the actor and ArenaMiddle on the returning client first.
+        MavenArena.Of(player)?.ReplayCast(player);
     }
 
     // The instance's players whose area is not this one: an SSF town's solo worlds share the instance's presence (chat,
@@ -525,25 +539,27 @@ public static partial class Game
         if (o is null) return;
         bool dormant = area.DormantMonsters.ContainsKey(id);
         bool corpse = (m.Dead || m.Life == 0) && m.CreatedAsCorpse && !m.CorpseConsumed;
+        bool scriptedZeroLife = !m.Dead && m.Life == 0 && m.Scripted;
+        bool zeroLifeReplay = corpse || scriptedZeroLife;
         var at = m.Walk.Position(now);
         var shown = o.Object with
         {
             GridX = at.X,
             GridY = at.Y,
-            Life = corpse ? 1u : m.Life,
-            EnergyShield = corpse ? 0u : MonsterEnergyShieldOf(m) is { Max: > 0 } es ? es.Current : o.Object.EnergyShield,
-            Team = m.QuestAlly || m.TemporarilyAllied ? (ushort)0 : o.Object.Team,
+            Life = zeroLifeReplay ? 1u : m.Life,
+            EnergyShield = zeroLifeReplay ? 0u : MonsterEnergyShieldOf(m) is { Max: > 0 } es ? es.Current : o.Object.EnergyShield,
+            Team = m.TemporarilyAllied ? (ushort)0 : o.Object.Team,
             ObjectFlags = m.Asleep ? (byte)(o.Object.ObjectFlags & ~0x02) : (byte)(o.Object.ObjectFlags | 0x02),
         };
         // One that has risen meanwhile is created risen (targetable), not in the wait it was placed in.
-        if (!corpse && !dormant && m.Variety is { } v && Emerges.Kind(v, m.Rarity) != EmergeKind.None
+        if (!zeroLifeReplay && !dormant && m.Variety is { } v && Emerges.Kind(v, m.Rarity) != EmergeKind.None
             && !MonsterEmerge.Waiting(player, id) && shown.TransitionState != MonsterEmerge.RisenState(v)
             && v.ComponentsOrBase.Contains("Transitionable"))
             shown = shown with { TransitionState = MonsterEmerge.RisenState(v) };
         var create = InstanceEntities.CreateObject(id, o.Type, shown.Blob());
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(create.AsSpan(6), uint.MaxValue);
         area.Delta.Add(id, create, $"0x02bb monster 0x{id:x} where the area has it", AreaDelta.Kind.Create, only: only, except: except);
-        if (corpse) area.Delta.Add(id, InstanceProtocol.LifeUpdate(id, 0), null, only: only, except: except);
+        if (zeroLifeReplay) area.Delta.Add(id, InstanceProtocol.LifeUpdate(id, 0), null, only: only, except: except);
         else if (m.LifeReservedPct > 0 && !m.Dead)
             area.Delta.Add(id, InstanceProtocol.LifeUpdate(id, m.Life, 0, AreaLife.LifePool,
                 u2a: (ushort)(Math.Clamp(m.LifeReservedPct, 0, 100) * 100),
@@ -555,7 +571,7 @@ public static partial class Game
         SettleBleeding(m, now);
         var to = m.Walk.Destination;
         if (!dormant && to != at)
-            area.Delta.Add(id, InstanceProtocol.ActionStarted(id, at.X, at.Y, to.X, to.Y, 0x2909, 0xffff, player.MonsterOrderFlags), null, only: only, except: except);
+            area.Delta.Add(id, InstanceProtocol.ActionStarted(id, at.X, at.Y, to.X, to.Y, 0x2909, 0xffff, 0x0408), null, only: only, except: except);
     }
 
     /// <summary>A monster hidden from the world (SpawnedMonster.WorldHidden) leaves every client, and comes back to all of

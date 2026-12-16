@@ -865,8 +865,12 @@ public static partial class Game
                         accuracy.Chance(Monsters.BaseEvasion(player.Pools.Level) ?? 0, false, false));
                 else
                 {
+                    int finalChance = criticalChance;
+                    if (repeats > 0 && CriticalStrikePolicy.FinalRepeatIncrease(characterInputs, own) is long extra and not 0
+                        && !CriticalProhibitedBy(characterInputs, attack: false, own))
+                        finalChance = SupportedCriticalChanceFor(player, id, release: false, extraIncrease: extra);
                     var projection = CriticalStrikePolicy.SpellPanel(characterInputs, own, criticalChance, criticalMultiplier,
-                        luck, BifurcatesSpellCritical(characterInputs, own), repeats);
+                        luck, BifurcatesSpellCritical(characterInputs, own), repeats, finalChance);
                     damageFactor = projection.Factor;
                     criticalChance = projection.Chance;
                     stats[Stat.SpellEffectiveTotalChancePermyriadForHitToBeCritical] = projection.Effective;
@@ -1007,11 +1011,18 @@ public static partial class Game
             // Crafted trigger-wand spells carry spell_has_trigger_from_crafted_item_mod without
             // spell_uncastable_if_triggerable in GrantedEffectStatSets; publish both disable flags so the client greys
             // out manual slots and avoids playing bogus local cast animations for server-rejected triggers.
+            // A Pact needs its client action when a trigger casts it (the action holds its empowering charges).
+            // skill_disabled_by_stat clears the skill's usable flag (+0xb0, FUN_141eee810), which the triggered 0x1ce
+            // lookup (0x141ef22b0) refuses too; skill_unusable sets only the not-by-hand flag (+0xb1). A trigger that
+            // cannot cast it (Automation) or a weapon that disables it keeps skill_disabled_by_stat.
+            bool triggerablePact = IsPactSkill(player, effect) && TriggerPayloadExecutableForGem(player, id, supported)
+                && SupportWeaponDisabledReason(player, effect, supported) is null;
+            uint triggerOnly = triggerablePact ? Stat.SkillUnusable : OwnAuraRestriction.SkillDisabled;
             if (GolemStat(own, Stat.SpellHasTriggerFromCraftedItemMod) != 0
                 || supported.Supports.Any(s => s.Effect.Id == "SupportTriggerSpellOnSkillUse"))
             {
                 stats[Stat.SpellUncastableIfTriggerable] = 1;
-                stats[OwnAuraRestriction.SkillDisabled] = 1;
+                stats[triggerOnly] = 1;
             }
             // 带 player：本地的 TriggerOnlyReason 靠它区分攻击类（射手自己的弓技能不该被置灰，2026-11-10）。
             // These companion skills have a native instant action, which checks the disabled flag too.
@@ -1023,8 +1034,8 @@ public static partial class Game
                 && supported.WornGrant is not { EffectId: GoreShockwaveEffect or StormCascadeEffect or ConsecrateEffect }
                 && own.GetValueOrDefault(Stat.TriggeredByDivineCry) == 0
                 && own.GetValueOrDefault(Stat.TriggeredPrismaticBurst) == 0 && TriggerOnlyReason(player, supported) is not null
-                || SupportWeaponDisabledReason(player, effect, own) is not null)
-                stats[OwnAuraRestriction.SkillDisabled] = 1;
+                || SupportWeaponDisabledReason(player, effect, supported) is not null)
+                stats[triggerOnly] = 1;
             // These display aliases use the same raw snapshot as the character derivation. Apply them after
             // runtime radius calculations so an already-derived selected AoE alias cannot count its base twice.
             int RawPanel(uint key) => panelSources.Raw.GetValueOrDefault(key);
@@ -1044,6 +1055,13 @@ public static partial class Game
                 stats[Stat.ProjectileSpeedPlusPct] = OrbitingBallLightningSpeedPercent(playerStats.GetValueOrDefault, OwnPanel);
             else if (GatewayProjectileSkillProfiles.IsSelfThrownSpectralWeapon(skills.EffectId(effect)))
                 stats[Stat.ProjectileSpeedPlusPct] = SpectralThrowSpeedPercent(playerStats.GetValueOrDefault, OwnPanel);
+            // The next bow attack's arrows (The Gluttonous Tide, Spinehail): the client draws its volley from this record. A totem,
+            // a trap and a mine do not fire them, a triggered skill only those of a sacrificed minion.
+            if (own.GetValueOrDefault(Stat.SkillCanFireArrows) != 0
+                && own.GetValueOrDefault(Stat.IsTotem) == 0 && PlacedKind(supported) == default
+                && MinionArrowsFor(player, effect) + (BowArrowsFor(player, effect) is int waiting and > 0
+                    && TriggerOnlyReason(player, supported) is null ? waiting : 0) is int bowArrows and > 0)
+                stats[Stat.NumberOfAdditionalArrows] = ActorScale.Saturate((long)stats.GetValueOrDefault(Stat.NumberOfAdditionalArrows) + bowArrows);
             ApplyProjectilePanelStats(effect, stats, playerStats.GetValueOrDefault(Stat.MainHandWeaponType));
             // These native actions read the derived fall speed directly from the network skill record.
             var summon = SummonData.Find(effectId);
@@ -1073,7 +1091,7 @@ public static partial class Game
             if (Get(Stat.BaseManaCostPctPerMinute) is int costPct and > 0)
                 Publish(Stat.ManaCostPerMinute, BladefallVolleys.ManaPerMinute(costPct, paysLife ? player.Pools.Life : player.Pools.Mana));
             else if ((skills.HasType(effect, "Link") || IsLinkSkill(player, effect)) && Get(Stat.ManaCostPerMinute) is int linkCost and > 0)
-                Publish(Stat.ManaCostPerMinute, EffectiveLinkCostPerMinute(linkCost, playerStats.GetValueOrDefault, own.GetValueOrDefault));
+                Publish(Stat.ManaCostPerMinute, EffectiveLinkCostPerMinute(linkCost, playerStats.GetValueOrDefault, own.GetValueOrDefault, paysLife));
             // Network skill stats skip the client's cost-conversion calculators (0x141eedb80 reads mana_cost and
             // life_cost directly). Publish the final admitted Mana and Life costs on the wire so the client matches
             // server admission (Lifetap/Blood Magic, Deathmarked, Cannibalistic Rite), while leaving
@@ -1117,6 +1135,8 @@ public static partial class Game
                 && Get(Stat.SkillLifeCostPlusPctFinalWhileOnLowLife) is var lowLifeCost and not 0
                 && CriticalOnLowLife(player, stats))
                 Publish(Stat.LifeCost, LowLifeSkillCost(lifeCost, lowLifeCost));
+            if (Get(Stat.LifeCost) is int totalLife and > 0)
+                Publish(Stat.LifeCost, ManaRecoveryRules.AdjustTotalLifeCost(totalLife, Get, skills.IsChannelled(effect)));
             // Whispers of Infinity: the final Mana and Life costs go on the wire as one es_cost, matching admission
             // (SkillCostLocked), so the client checks and spends Energy Shield instead of Mana or Life.
             if (Get(Stat.BaseSkillsCostEsInsteadOfManaLife) != 0)
@@ -1218,6 +1238,14 @@ public static partial class Game
                     Publish(Stat.SecondarySkillEffectDuration, (int)Math.Round(1000 * BrandDetachedDurationSeconds(playerStats, own)));
             }
             Publish(Stat.SkillIsInstant, GolemStat(own, Stat.BaseSkillIsInstant) != 0 ? 1 : 0);
+            // A Pact's charges: when its cast ends the client empowers the pact with
+            // virtual_skill_empowers_next_x_spells_cast (0x141b47030 → slot +0x4f0, 0x141d205a0):
+            // skill_empowers_next_x_spells_cast, plus pact_empowers_next_x_spells_cast when is_pact (0x1428ca5a0), which
+            // network stat snapshots don't calculate. Without it the pact gets no charges and draws no empowered spell
+            // (live 2026-12-15). is_pact is the Pact skill type's flag, which skill stats don't carry.
+            if (Get(Stat.SkillEmpowersNextXSpellsCast) + (IsPactSkill(player, effect) ? Get(Stat.PactEmpowersNextXSpellsCast) : 0)
+                is int empowers and > 0)
+                Publish(Stat.VirtualSkillEmpowersNextXSpellsCast, empowers);
             if (CurseCatalog.Hex(SkillsFor(player).EffectId(effect) ?? ""))
             {
                 Publish(Stat.ActiveSkillBaseAreaOfEffectRadius, 22);
@@ -1797,15 +1825,19 @@ public static partial class Game
             return "Spellslinger requires a linked spell";
         if (SkillsFor(player).EffectId(effect) == ManaInfusedStaffEffect && player.Pools.Mana == 0)
             return "Mana-Infused Staff requires mana to reserve";
-        if ((SupportWeaponDisabledReason(player, effect, gem.Stats)
+        if ((SupportWeaponDisabledReason(player, effect, gem)
                 ?? ActorSkillInstanceDisabled(player, effect, skillId) ?? WeaponRestricted(player, effect)
                 ?? GemRequirementsUnmet(player, gem.SourceGem)) is { } disabled)
             return disabled;
         return SkillsFor(player).EffectId(effect) is { } effectId ? ProjectileDefinition(effectId)?.Unavailable?.Invoke(player) : null;
     }
 
-    static string? SupportWeaponDisabledReason(Player player, int effect, IReadOnlyDictionary<uint, int> own)
+    static string? SupportWeaponDisabledReason(Player player, int effect, SupportedGem gem)
     {
+        var own = gem.Stats;
+        for (int i = 0; i < gem.Supports.Count; i++)
+            if (gem.Supports[i].Effect.Weapons.Length > 0 && HandsFit(player, gem) is (false, false))
+                return "the equipped weapon cannot use this supported skill";
         if (own.GetValueOrDefault(Stat.DisableSkillIfMeleeAttack) != 0
             && SkillsFor(player).IsAttack(effect)
             && (SkillsFor(player).IsMelee(effect) || WeaponProfileFor(player, activeSet: true).Melee))

@@ -276,14 +276,7 @@ public static partial class Game
         var to = m.Walk.Position(now);
         double dx = from.X - to.X, dy = from.Y - to.Y;
         if (temporal && radius > 0 && dx * dx + dy * dy > (double)radius * radius) return true;
-        if (!cast || !CanShareMonsterAura(m)) return false;
-        foreach (var (id, shield) in shields!)
-        {
-            if (!MonsterCastShieldCurrent(player.Area, id, shield, now)) continue;
-            var centre = shield.Source.Walk.Position(now);
-            if (InsideMonsterCastShield(to, centre) && !InsideMonsterCastShield(from, centre)) return true;
-        }
-        return false;
+        return cast && CanShareMonsterAura(m) && CastShieldBlocksLocked(player.Area, from, to, now, friendly: false);
     }
 
     static bool UndyingTotemProtectsLocked(GameArea area, SpawnedMonster target)
@@ -311,7 +304,7 @@ public static partial class Game
     internal static void StepMonsterAurasForPlayersLocked(GameArea area, Player[] players,
         IReadOnlyList<(uint Id, SpawnedMonster Monster)> living, double seconds, double now)
     {
-        StepMonsterCastShieldsLocked(area, now);
+        StepMonsterCastShieldsLocked(area, players, now);
         // 1. Gather living aura carriers (fast pass; avoids allocations when no carriers exist).
         List<(uint Id, SpawnedMonster Monster, (int X, int Y) At, MonsterAuraFlags Flags)>? carriers = null;
         for (int i = 0; i < living.Count; i++)
@@ -393,7 +386,7 @@ public static partial class Game
                     foreach (var ground in grounds)
                     {
                         double dx = (double)at.X - ground.At.X, dy = (double)at.Y - ground.At.Y;
-                        if (dx * dx + dy * dy > ConsecratedGroundRadius * ConsecratedGroundRadius) continue;
+                        if (dx * dx + dy * dy > ground.Radius * ground.Radius) continue;
                         received |= MonsterAuraFlags.Consecrated;
                         break;
                     }
@@ -694,7 +687,7 @@ public static partial class Game
     const int ConsecratedGroundRegen = 120;
     static readonly IReadOnlyDictionary<uint, int> MonsterConsecratedGroundStats =
         new Dictionary<uint, int> { [Stat.LifeRegenerationRatePerMinutePct] = ConsecratedGroundRegen };
-    readonly record struct MonsterConsecration((int X, int Y) At, double Ends, uint Visual);
+    readonly record struct MonsterConsecration((int X, int Y) At, double Ends, uint Visual, double Radius);
     static readonly RuleTable<GameArea, List<MonsterConsecration>> MonsterConsecratedGrounds = new();
 
     static bool MonsterConsecratesLocked(SpawnedMonster source, double now)
@@ -712,21 +705,35 @@ public static partial class Game
         return true;
     }
 
-    static MonsterConsecration CreateMonsterConsecrationLocked(GameArea area, Player[] players, (int X, int Y) at, double now)
+    static MonsterConsecration CreateMonsterConsecrationLocked(GameArea area, Player[] players, (int X, int Y) at, double now,
+        double radius = ConsecratedGroundRadius, double seconds = ConsecratedGroundDuration)
     {
         uint visual = 0;
         if (area.Owned && players.FirstOrDefault(p => !p.Closed && !p.LeavingArea && p.Connection.PlayerSent) is { } viewer
             && GroundKindOf("Consecration") is { } kind)
         {
             visual = viewer.TakeObjectId();
-            float scale = kind.ArtRadius > 0 ? (float)(ConsecratedGroundRadius * WorldPerCell / kind.ArtRadius) : 1f;
-            var ground = new GroundEffectObject(at.X, at.Y, kind.ArtRow, kind.Art, (float)ConsecratedGroundDuration)
+            float scale = kind.ArtRadius > 0 ? (float)(radius * WorldPerCell / kind.ArtRadius) : 1f;
+            var ground = new GroundEffectObject(at.X, at.Y, kind.ArtRow, kind.Art, (float)seconds)
                 { Team = 1, Scale = scale };
             var create = InstanceEntities.CreateObject(visual, InstanceEntities.ObjectTypeHash(GroundEffectObject.TypePath), ground.Blob());
             area.Delta.Add(visual, create, kind: AreaDelta.Kind.Create);
             area.Delta.Add(visual, InstanceProtocol.EnterWakeZone(visual));
         }
-        return new(at, now + ConsecratedGroundDuration, visual);
+        return new(at, now + seconds, visual, radius);
+    }
+
+    internal static void SpawnMonsterConsecratedGroundLocked(GameArea area, Player? viewerHint, (int X, int Y) at,
+        double radius, double seconds, double now)
+    {
+        if (radius <= 0 || seconds <= 0 || !double.IsFinite(now)) return;
+        Player? viewer = viewerHint;
+        if (viewer is null)
+            foreach (var (liveArea, view) in AreaFrames.LiveAreas())
+                if (ReferenceEquals(liveArea, area)) { viewer = view; break; }
+        Player[] players = viewer is not null ? [.. RuleAreaPlayers(viewer)] : [];
+        MonsterConsecratedGrounds.GetValue(area, static _ => [])
+            .Add(CreateMonsterConsecrationLocked(area, players, at, now, radius, seconds));
     }
 
     const ushort RejuvenationBuff = 2015, VerdantSporesBuff = 2016;

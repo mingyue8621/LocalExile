@@ -100,8 +100,33 @@ public sealed partial class AccountStash
         // A Breach page (AccountStash.Breach): its grid is not in the client data; 12 × 8 fills the panel's frame (run
         // 20261208-142814: a 12 × 12 grid ran four rows past it), ESTIMATED.
         public (byte W, byte H) Grid => Saved is { Type: StashRules.Breach, UniqueCategory: not 0 } ? ((byte)12, (byte)8)
-            : Types.TryGetValue(Saved.Type, out var t) ? (t.Width, t.Height) : ((byte)12, (byte)12);
+            : GridOf(Saved.Type);
     }
+
+    /// <summary>A tab type's grid: its <see cref="Types"/> size, as <see cref="GameEvents.StashTabGrid"/>'s subscribers
+    /// change it (kept until a subscriber is added or removed: the grid is read for every cell a search tries).</summary>
+    public static (byte Width, byte Height) GridOf(byte type)
+    {
+        var grid = Types.TryGetValue(type, out var t) ? (t.Width, t.Height) : ((byte)12, (byte)12);
+        if (!GameEvents.StashTabGrid.Any) return grid;
+        long revision = GameEvents.StashTabGrid.Revision;
+        var cache = Volatile.Read(ref _grids);
+        while (cache.Revision < revision)
+        {
+            var next = new GridCache(revision, new());
+            var prior = Interlocked.CompareExchange(ref _grids, next, cache);
+            if (ReferenceEquals(prior, cache)) { cache = next; break; }
+            cache = prior;
+        }
+        if (cache.Revision == revision && cache.Sizes.TryGetValue(type, out var cached)) return cached;
+        var resolved = GameEvents.WithStashTabGrid(type, grid);
+        if (cache.Revision == revision && GameEvents.StashTabGrid.Revision == revision)
+            cache.Sizes.TryAdd(type, resolved);
+        return resolved;
+    }
+
+    sealed record GridCache(long Revision, ConcurrentDictionary<byte, (byte Width, byte Height)> Sizes);
+    static GridCache _grids = new(-1, new());
 
     static readonly ConcurrentDictionary<string, AccountStash> ByAccount = new(StringComparer.OrdinalIgnoreCase);
     static readonly JsonSerializerOptions Opts = CharacterSaves.Opts;
@@ -1486,7 +1511,13 @@ public sealed partial class AccountStash
 
     /// <summary>Takes <paramref name="amount"/> off a stack in a tab (a split: less than the whole stack). Returns the
     /// stack as it is now, or null (nothing changes).</summary>
-    public InventoryItem? Shrink(int tab, uint itemId, int amount)
+    public InventoryItem? Shrink(int tab, uint itemId, int amount) => Shrink(tab, itemId, amount, freshId: false);
+
+    /// <summary>Takes <paramref name="amount"/> off a stack in a tab (a split: less than the whole stack). When
+    /// <paramref name="freshId"/> is true, the remaining stack receives a fresh stash item id (as retail PoE emits for
+    /// continuously usable stacks so the client's <c>AutoRepeatApplyHandler</c> sees a new item id and continues firing
+    /// while held). Returns the stack as it is now, or null (nothing changes).</summary>
+    public InventoryItem? Shrink(int tab, uint itemId, int amount, bool freshId)
     {
         InventoryItem result;
         lock (_lock)
@@ -1495,7 +1526,9 @@ public sealed partial class AccountStash
             var items = _tabs[tab].Items;
             int at = items.FindIndex(i => i.Id == itemId);
             if (at < 0 || amount < 1 || amount >= items[at].Item.StackSize) return null;
-            result = items[at] = items[at] with { Item = items[at].Item with { StackSize = (ushort)(items[at].Item.StackSize - amount) } };
+            uint nextId = freshId ? _nextItemId++ : items[at].Id;
+            result = items[at] = items[at] with { Id = nextId, Item = items[at].Item with { StackSize = (ushort)(items[at].Item.StackSize - amount) } };
+            if (freshId && result.Item.Note is { Length: > 0 }) _itemNotesDirty = true;
         }
         Persist(tab);
         return result;

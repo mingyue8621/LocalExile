@@ -309,7 +309,9 @@ public static partial class Game
         if (guard.Effect == "QuickGuard")
         {
             guard.Percent = Math.Clamp(Own(Stat.QuickGuardDamageAbsorbedPct), 0, 100);
-            guard.Remaining = Math.Max(0, Own(Stat.QuickGuardDamageAbsorbLimit));
+            long limit = Math.Max(0, Own(Stat.QuickGuardDamageAbsorbLimit));
+            long scale = Math.Max(0, 100L + Own(Stat.SteelskinDamageLimitPlusPct));
+            guard.Remaining = ActorScale.Saturate(limit * scale / 100);
         }
         else if (guard.Effect == ArcaneCloakEffect)
         {
@@ -574,9 +576,16 @@ public static partial class Game
             if (name is var key) stats[key] = stats.GetValueOrDefault(key) + value;
         }
         Add(Stat.AffectedByGuardSkill, 1);
-        long selfEffect = Math.Max(0L, 100L + stats.GetValueOrDefault(Stat.BuffEffectOnSelfPlusPct));
+        // Use the casting skill's snapshot. An ally's Steelskin has no local gem on the recipient.
+        long selfEffect = Math.Max(0L, 100L + stats.GetValueOrDefault(Stat.BuffEffectOnSelfPlusPct)
+            + (guard.Gem?.Stats.GetValueOrDefault(Stat.SkillBuffEffectPlusPct) ?? 0));
         Add(Stat.BasePhysicalDamageReductionRating, ActorScale.Saturate(guard.Armour * selfEffect / 100));
-        if (guard.Effect == "QuickGuard") Add(Stat.ImmuneToBleeding, 1);
+        if (guard.Effect == "QuickGuard")
+        {
+            Add(Stat.ImmuneToBleeding, 1);
+            if (guard.Gem?.Stats.GetValueOrDefault(Stat.BaseAdditionalPhysicalDamageReductionPct) is int reduction and not 0)
+                Add(Stat.BaseAdditionalPhysicalDamageReductionPct, ActorScale.Saturate(reduction * selfEffect / 100));
+        }
         if (guard.LightningDamage > 0)
         {
             Add(Stat.GlobalMinimumAddedLightningDamage, guard.LightningDamage);
@@ -606,8 +615,19 @@ public static partial class Game
             && TriggeredGuardCurrent(player, guard)
             ? type == DamageType.Physical ? guard.PhysicalDamageWindow : guard.ElementalDamageWindow
             : default;
-        return window.WithAdditional(LunarisRebuffDamageWindow(player, type));
+        window = window.WithAdditional(LunarisRebuffDamageWindow(player, type));
+        return type == DamageType.Fire ? window.Without(player.LastStoppedTakingFireAt, player.NoBurningDamageUntil) : window;
     }
+
+    // Burning Damage is Fire Damage over time, from whatever gives it. Righteous Fire's own burn: StartResourceRecovery.
+    static bool TakesFireOverTime(Player player, double now, Func<uint, int> get) =>
+        player.Degens.Fire > 0 || now < player.TakingHazardFireUntil
+        || get(Stat.UnaffectedByIgnite) == 0 && get(Stat.VirtualUnaffectedByIgnite) == 0
+            && get(Stat.UnaffectedByDamagingAilments) == 0
+            && player.ElementalAilments.Magnitude(PlayerElementalAilments.Kind.Ignite, now) > 0
+        || HerEmbraces.TryGetValue(player, out var embrace) && embrace.PerSecond > 0 && now < embrace.Until
+        || FlameTouchedOf(player)?.Source is not null
+        || ChargeFireDegenerationActive(player, now);
 
     static (int Physical, int Other, int Chaos) AbsorbTriggeredGuardHit(Player player,
         int physical, int other, int chaos, double at)

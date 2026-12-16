@@ -22,14 +22,17 @@ public sealed class GolemState
         public double SummonedAt, NextMove, LastStep, ReviveAt = double.PositiveInfinity;
         public bool RestoredInArea;
         public double FreshMeatUntil;
+        public double RaisedAdrenalineUntil;
         public double OnslaughtUntil;
         public double UnholyMightUntil;
         public double Regeneration;
         public double RagingSpiritSelfDamageCarry;
+        public double DeathsOathFrom, DeathsOathUntil, DeathsOathDps, DeathsOathCarry;
         public Flasks.Effects? RecoveryFlasks;
         public UtilityFlasks.Effects? UtilityFlasks;
         public StolenMods? LinkedModifiers;
         public Dictionary<int, Queue<double>>? RecentSkillIgnites;
+        public Queue<double>? RecentShockedKills;
         public readonly EnergyShield ShieldPool = new();
         public uint Shield => ShieldPool.Current;
         public uint MaximumShield => ShieldPool.Maximum;
@@ -45,8 +48,12 @@ public sealed class GolemState
         public Dictionary<uint, int> Auras = [], Utility = [];
         public readonly Dictionary<ushort, ushort> UtilityBuffs = [];
         public ushort SpectreBuff;
+        public double ItemShockedGroundReadyAt;
+        public double LastShockedEnemyAt = double.NegativeInfinity;
         public double RecallUntil, RecallRate, BlockedAt = double.NegativeInfinity;
+        public double LastNonCriticalHitAt = double.NegativeInfinity;
         public Dictionary<byte, Item> Equipment = [];
+        public bool AnimatedLingeringBlade;
         public Dictionary<uint, int> Gear = [];
         public SkillCatalog.Unarmed? Weapon;
         public Item? SkeletonWeapon;
@@ -67,12 +74,15 @@ public sealed class GolemState
         IReadOnlyDictionary<uint, int> Stats, double Radius, double Cooldown, int Uses, double Contact,
         SkillCatalog.MonsterProjectileInfo? Projectile = null, int Crit = 0)
     {
+        public GameServer.Core.World.DamageType? RandomAddedElement { get; init; }
+        public int? WeaponRollSeed { get; init; }
         public int? RepeatCriticalRoll { get; init; }
         public int RepeatDoubleDamageChance { get; init; }
     }
     public sealed record Action(Ability Ability, uint Target, SpawnedMonster? Victim, (int X, int Y) Aim, double ContactAt, int Generation)
     {
         public bool Started;
+        public bool WarpArrival;
         public double At = ContactAt;
         public Ability? Original;
         public int RepeatIndex, RepeatsRemaining;

@@ -26,16 +26,23 @@ public sealed class MonsterCurses(Action? changed = null)
                 return (int)Math.Clamp(Quantities.OfDouble("curse_magnitude_scaled_stat", code, ScaledInputs, [p.Value, factor, More]), int.MinValue, int.MaxValue);
             });
         }
+        /// <summary>The effect as a percentage of the curse's base effect.</summary>
+        public double Percent(int received, bool amplified) =>
+            Math.Max(0, 1 + ((long)Increased + received + (amplified ? Amplify : 0)) / 100d) * More * 100;
     }
 
     public sealed record Curse(uint Caster, string Effect, ushort Skill, ushort Row, ushort Buff,
         double Applied, double Until, bool Aura, bool Mark, IReadOnlyDictionary<uint, int> Stats)
     {
+        public bool IsActiveAt(double now) => Applied <= now && now < Until;
         public bool RemainsOnDeath { get; init; }
         public int LifeRegenerationPct { get; init; }
         public int CursedDamageTaken { get; init; }
         /// <summary>The movement speed this curse reduces while it lasts (a hinder); 0: none.</summary>
         public int HinderPct { get; init; }
+        /// <summary>What this curse's hinder adds while it lasts: the life regeneration it takes away and the chaos damage taken, in percent.</summary>
+        public int HinderRegenerationReduction { get; init; }
+        public int HinderChaosTaken { get; init; }
         public int TransferChance { get; init; }
         public HexTransfer? Transfer { get; init; }
         public bool PreventsCriticalStrikes { get; init; }
@@ -50,6 +57,19 @@ public sealed class MonsterCurses(Action? changed = null)
         public ushort VisibleRow(double now) => Delayed is { } later && now >= later.StartsAt ? later.Row : Row;
         public double AmplifiesAt { get; init; } = double.PositiveInfinity;
         public double MaledictionAt { get; init; } = double.PositiveInfinity;
+        /// <summary>A hinder that starts late in the curse (The Felbog Fang: 25% of its duration expired) and when.</summary>
+        public int LateHinderPct { get; init; }
+        public double LateHinderAt { get; init; } = double.PositiveInfinity;
+        /// <summary>When this curse starts to hinder this recipient (infinity: never). A late hinder of a transferred curse can be older than the curse.</summary>
+        public double HindersFrom => HinderPct > 0 ? Applied : LateHinderPct > 0 ? Math.Max(Applied, LateHinderAt) : double.PositiveInfinity;
+        /// <summary>Damage taken added late in the curse (The Felbog Fang: 75% of its duration expired) and when.</summary>
+        public int LateDamageTaken { get; init; }
+        public double LateDamageTakenAt { get; init; } = double.PositiveInfinity;
+        /// <summary>Fated End: the increased effect gained so far, when the next 20% come (real seconds, not the curse's clock), and the
+        /// percentage of base effect that ends the hex (0: none).</summary>
+        public int Gained { get; init; }
+        public double GainsAt { get; init; } = double.PositiveInfinity;
+        public int EndsAtEffect { get; init; }
         public double SoulAt { get; init; } = double.PositiveInfinity;
         public IReadOnlyDictionary<uint, int>? AmplifiedStats { get; init; }
         public Magnitude? EffectMagnitude { get; init; }
@@ -76,13 +96,17 @@ public sealed class MonsterCurses(Action? changed = null)
     public bool HexTransferResolved { get; set; }
     public int ReceivedCurseEffect { get; private set; }
     Dictionary<(uint Caster, string Effect), Curse>? parallelHexes;
+    static readonly Dictionary<uint, int> EmptyStats = [];
     Dictionary<uint, int> stats = [];
-    bool hasRegenerationReduction;
+    double allAppliedAt = double.NegativeInfinity, firstExpiry = double.PositiveInfinity;
+    bool hasRegenerationReduction, hasHinderRegeneration, hasHinderChaosTaken;
     double nextSoulAt = double.PositiveInfinity;
     bool hasHinder, hasUnnerve, hasCursedDamageTaken, hasCriticalPrevention, hasDelayedBuff, hasMalediction;
     List<Curse>? endedTriggers;
     List<uint>? soulRecipients;
     List<(double From, double Until, int Percent)>? endedRegeneration;
+    List<(double From, double Until, int Percent)>? endedHinders;
+    List<(double From, double Until)>? endedRechargeBlocks;
     List<(uint Caster, double From, double Until)>? endedMarks;
 
     public IEnumerable<Curse> Applications => parallelHexes is { Count: > 0 } concurrent
@@ -120,9 +144,9 @@ public sealed class MonsterCurses(Action? changed = null)
         return false;
     }
 
-    bool ActiveCopy(Curse primary, double now) => primary.Until > now
+    bool ActiveCopy(Curse primary, double now) => primary.IsActiveAt(now)
         || parallelHexes is not null && parallelHexes.TryGetValue((primary.Caster, primary.Effect), out var other)
-            && other.Until > now;
+            && other.IsActiveAt(now);
 
     public int CountActive(double now) => CountActive(now, includeMarks: true);
 
@@ -150,7 +174,7 @@ public sealed class MonsterCurses(Action? changed = null)
     {
         if (!hasCriticalPrevention) return false;
         foreach (var curse in Applications)
-            if (curse.PreventsCriticalStrikes && curse.Until > now) return true;
+            if (curse.PreventsCriticalStrikes && curse.IsActiveAt(now)) return true;
         return false;
     }
     public int DelayedStat(uint stat, double now)
@@ -158,7 +182,7 @@ public sealed class MonsterCurses(Action? changed = null)
         if (!hasDelayedBuff) return 0;
         int value = 0;
         foreach (var curse in Applications)
-            if (curse.Delayed is { } later && now >= later.StartsAt && now < curse.Until)
+            if (curse.Delayed is { } later && now >= later.StartsAt && curse.IsActiveAt(now))
                 value = Math.Max(value, later.Stats.GetValueOrDefault(stat));
         return value;
     }
@@ -167,16 +191,38 @@ public sealed class MonsterCurses(Action? changed = null)
     public bool PreventsRegeneration(double now)
     {
         foreach (var curse in Applications)
-            if (curse.PreventsLifeRegeneration && curse.Until > now) return true;
+            if (curse.PreventsLifeRegeneration && curse.IsActiveAt(now)) return true;
         return false;
     }
     public int this[uint stat] => stats.GetValueOrDefault(stat);
     public IReadOnlyDictionary<uint, int> Stats => stats;
 
+    // Hits can precede the expiry sweep. Keep the cached aggregate on the common path and
+    // reselect whole applications only when the requested instant cuts across their lifetimes.
+    public IReadOnlyDictionary<uint, int> StatsAt(double now)
+    {
+        if (double.IsNaN(now)) return EmptyStats;
+        if (now >= allAppliedAt && now < firstExpiry) return stats;
+        return Aggregate(ActiveAt(now));
+    }
+
+    IEnumerable<Curse> ActiveAt(double now)
+    {
+        foreach (var curse in Applications)
+            if (curse.Applied <= now && now < curse.Until) yield return curse;
+    }
+
+    public bool HasMark(double now)
+    {
+        foreach (var mark in All.Values)
+            if (mark.Mark && ActiveCopy(mark, now)) return true;
+        return false;
+    }
+
     public bool HasMark(uint caster, double now)
     {
         foreach (var mark in All.Values)
-            if (mark.Mark && mark.Caster == caster && mark.Applied <= now && now < mark.Until) return true;
+            if (mark.Mark && mark.Caster == caster && ActiveCopy(mark, now)) return true;
         return false;
     }
 
@@ -197,7 +243,7 @@ public sealed class MonsterCurses(Action? changed = null)
     {
         if (!hasMalediction) return false;
         foreach (var curse in Applications)
-            if (curse.MaledictionAt <= now && curse.Until > now) return true;
+            if (curse.MaledictionAt <= now && curse.IsActiveAt(now)) return true;
         return false;
     }
 
@@ -208,12 +254,35 @@ public sealed class MonsterCurses(Action? changed = null)
         double until = double.NegativeInfinity;
         int pct = 0;
         foreach (var curse in Applications)
-            if (curse.HinderPct > 0 && curse.Until > now)
-            {
-                pct = Math.Max(pct, curse.HinderPct);
-                until = Math.Max(until, curse.Until);
-            }
+        {
+            int own = curse.LateHinderAt <= now ? Math.Max(curse.HinderPct, curse.LateHinderPct) : curse.HinderPct;
+            if (own <= 0 || !curse.IsActiveAt(now)) continue;
+            pct = Math.Max(pct, own);
+            until = Math.Max(until, curse.Until);
+        }
         return (until, pct);
+    }
+
+    /// <summary>The strongest chaos damage taken the running hinders of the curses add.</summary>
+    public int HinderChaosDamageTaken(double now)
+    {
+        if (!hasHinderChaosTaken) return 0;
+        int pct = 0;
+        foreach (var curse in Applications)
+            if (curse.HindersFrom <= now && curse.Until > now) pct = Math.Max(pct, curse.HinderChaosTaken);
+        return pct;
+    }
+
+    public bool HinderReducesRegeneration => hasHinderRegeneration || endedHinders is { Count: > 0 };
+
+    /// <summary>When the curses' hinders, running or ended, took life regeneration away, and how much.</summary>
+    public IEnumerable<(double From, double Until, int Percent)> HinderRegenerationPeriods()
+    {
+        if (endedHinders is not null)
+            foreach (var period in endedHinders) yield return period;
+        foreach (var curse in Applications)
+            if (curse.HinderRegenerationReduction > 0 && curse.HindersFrom < curse.Until)
+                yield return (curse.HindersFrom, curse.Until, curse.HinderRegenerationReduction);
     }
 
     /// <summary>The latest end among running curses that Unnerve the recipient (<see cref="double.NegativeInfinity"/> when none).</summary>
@@ -222,17 +291,21 @@ public sealed class MonsterCurses(Action? changed = null)
         if (!hasUnnerve) return double.NegativeInfinity;
         double until = double.NegativeInfinity;
         foreach (var curse in Applications)
-            if (curse.Unnerves && curse.Until > now) until = Math.Max(until, curse.Until);
+            if (curse.Unnerves && curse.IsActiveAt(now)) until = Math.Max(until, curse.Until);
         return until;
     }
 
     public int DamageTaken(double now)
     {
         if (!hasCursedDamageTaken) return 0;
-        int pct = 0;
+        int basePct = 0, latePct = 0;
         foreach (var curse in Applications)
-            if (curse.Until > now) pct = Math.Max(pct, curse.CursedDamageTaken);
-        return pct;
+            if (curse.IsActiveAt(now))
+            {
+                basePct = Math.Max(basePct, curse.CursedDamageTaken);
+                if (curse.LateDamageTakenAt <= now) latePct = Math.Max(latePct, curse.LateDamageTaken);
+            }
+        return (int)Math.Min(int.MaxValue, (long)basePct + latePct);
     }
 
     public double LifeRegenerationTime(double from, double until, int increased, Func<double, double, double> elapsed,
@@ -268,13 +341,38 @@ public sealed class MonsterCurses(Action? changed = null)
         return result;
     }
 
-    public void ForgetRegenerationThrough(double now) => endedRegeneration?.RemoveAll(period => period.Until <= now);
+    public void ForgetRegenerationThrough(double now)
+    {
+        endedRegeneration?.RemoveAll(period => period.Until <= now);
+        endedHinders?.RemoveAll(period => period.Until <= now);
+        endedRechargeBlocks?.RemoveAll(period => period.Until <= now);
+    }
+
+    public void ForgetRechargeBlocksThrough(double now) => endedRechargeBlocks?.RemoveAll(period => period.Until <= now);
+
+    public IEnumerable<(double From, double Until)> RechargeBlockedPeriods()
+    {
+        if (endedRechargeBlocks is not null)
+            foreach (var period in endedRechargeBlocks) yield return period;
+        foreach (var curse in Applications)
+            if (curse.PreventsEnergyShieldRecharge && curse.Until > curse.Applied)
+                yield return (curse.Applied, curse.Until);
+    }
 
     void EndRegeneration(Curse curse, double now)
     {
         double until = Math.Min(curse.Until, now);
         if ((curse.PreventsLifeRegeneration || curse.LifeRegenerationPct < 0) && until > curse.Applied)
             (endedRegeneration ??= []).Add((curse.Applied, until, curse.PreventsLifeRegeneration ? int.MinValue : curse.LifeRegenerationPct));
+        if (curse.HinderRegenerationReduction > 0 && until > curse.HindersFrom)
+            (endedHinders ??= []).Add((curse.HindersFrom, until, curse.HinderRegenerationReduction));
+    }
+
+    void EndRechargeBlock(Curse curse, double now)
+    {
+        double until = Math.Min(curse.Until, now);
+        if (curse.PreventsEnergyShieldRecharge && until > curse.Applied)
+            (endedRechargeBlocks ??= []).Add((curse.Applied, until));
     }
 
     void EndMark(Curse curse, double now)
@@ -284,10 +382,13 @@ public sealed class MonsterCurses(Action? changed = null)
             (endedMarks ??= []).Add((curse.Caster, curse.Applied, until));
     }
 
+    int EffectiveReceived(Curse curse) =>
+        (int)Math.Clamp((long)ReceivedCurseEffect + curse.Gained, int.MinValue, int.MaxValue);
+
     public Curse WithReceivedEffect(Curse curse) => curse.EffectMagnitude is not { } magnitude ? curse : curse with
     {
-        Stats = magnitude.Scale(ReceivedCurseEffect, curse.HasAmplified),
-        AmplifiedStats = magnitude.Amplify != 0 && !curse.HasAmplified ? magnitude.Scale(ReceivedCurseEffect, true) : null,
+        Stats = magnitude.Scale(EffectiveReceived(curse), curse.HasAmplified),
+        AmplifiedStats = magnitude.Amplify != 0 && !curse.HasAmplified ? magnitude.Scale(EffectiveReceived(curse), true) : null,
     };
 
     public void SetReceivedCurseEffect(int value)
@@ -308,6 +409,7 @@ public sealed class MonsterCurses(Action? changed = null)
         if (previous is not null)
         {
             EndRegeneration(previous, curse.Applied);
+            EndRechargeBlock(previous, curse.Applied);
             EndMark(previous, curse.Applied);
             if (previous.TriggerOnEnd is not null && previous.Until <= curse.Applied)
                 (endedTriggers ??= []).Add(previous);
@@ -472,6 +574,7 @@ public sealed class MonsterCurses(Action? changed = null)
             if (now is double at)
             {
                 EndRegeneration(curse, at);
+                EndRechargeBlock(curse, at);
                 EndMark(curse, at);
             }
             if (curse.TriggerOnEnd is not null) (endedTriggers ??= []).Add(curse);
@@ -491,6 +594,8 @@ public sealed class MonsterCurses(Action? changed = null)
         endedTriggers = null;
         soulRecipients = null;
         endedRegeneration = null;
+        endedHinders = null;
+        endedRechargeBlocks = null;
         endedMarks = null;
         HexTransferResolved = false;
         if (All.Count > 0) { All.Clear(); parallelHexes?.Clear(); Rebuild(); }
@@ -501,10 +606,20 @@ public sealed class MonsterCurses(Action? changed = null)
         if (!(now >= nextSoulAt) || !double.IsFinite(nextSoulAt)) return;
         foreach (var curse in Applications.Where(c => c.SoulAt <= now).ToArray())
         {
-            (soulRecipients ??= []).Add(curse.Caster);
+            if (!ReachedEndBefore(curse, curse.SoulAt))
+                (soulRecipients ??= []).Add(curse.Caster);
             Store(curse with { SoulAt = double.PositiveInfinity });
         }
         nextSoulAt = Applications.Min(c => c.SoulAt);
+    }
+
+    bool ReachedEndBefore(Curse curse, double at)
+    {
+        if (curse.EndsAtEffect <= 0 || curse.EffectMagnitude is not { } magnitude) return false;
+        long extra = curse.GainsAt <= at ? 20L * (1L + (long)Math.Floor(at - curse.GainsAt)) : 0;
+        int received = (int)Math.Clamp((long)ReceivedCurseEffect + curse.Gained + extra, int.MinValue, int.MaxValue);
+        bool amplified = curse.HasAmplified || curse.AmplifiesAt <= at;
+        return magnitude.Percent(received, amplified) >= curse.EndsAtEffect - 1e-6;
     }
 
     public List<uint>? DrainSoulRecipients()
@@ -514,20 +629,36 @@ public sealed class MonsterCurses(Action? changed = null)
         return recipients;
     }
 
+    bool ReachedEnd(Curse curse) => curse.EndsAtEffect > 0 && curse.EffectMagnitude is { } magnitude
+        && magnitude.Percent(EffectiveReceived(curse), curse.HasAmplified) >= curse.EndsAtEffect - 1e-6;
+
     public void Expire(double now) => Expire(now, rewardSouls: false);
 
     public void Expire(double now, bool rewardSouls)
     {
         if (rewardSouls) SettleSoulThresholds(now);
         bool changed = false;
-        foreach (var c in Applications.Where(c => c.Until <= now || c.AmplifiesAt <= now).ToArray())
+        foreach (var c in Applications.Where(c => c.Until <= now || c.AmplifiesAt <= now || c.GainsAt <= now || ReachedEnd(c)).ToArray())
         {
-            if (c.Until <= now) changed |= End(c, now: now);
-            else if (c.AmplifiedStats is { } amplified)
+            if (c.Until <= now)
             {
-                Store(c with { Stats = amplified, AmplifiesAt = double.PositiveInfinity, AmplifiedStats = null, HasAmplified = true });
-                changed = true;
+                changed |= End(c, now: now);
+                continue;
             }
+            var next = c;
+            if (c.AmplifiesAt <= now && c.AmplifiedStats is { } amplified)
+                next = c with { Stats = amplified, AmplifiesAt = double.PositiveInfinity, AmplifiedStats = null, HasAmplified = true };
+            if (next.GainsAt <= now)
+            {
+                long steps = 1L + (long)Math.Floor(now - next.GainsAt);
+                int gained = (int)Math.Clamp((long)next.Gained + 20L * steps, int.MinValue, int.MaxValue);
+                next = WithReceivedEffect(next with { Gained = gained, GainsAt = next.GainsAt + steps });
+            }
+            bool ended = ReachedEnd(next);
+            if (!ended && ReferenceEquals(next, c)) continue;
+            Store(next);
+            if (ended) End(next, now: now);
+            changed = true;
         }
         if (changed) Rebuild();
     }
@@ -556,35 +687,51 @@ public sealed class MonsterCurses(Action? changed = null)
                 Delayed = curse.Delayed is { } delayed ? delayed with
                 { StartsAt = RecipientEffectTime.RetimedDeadline(delayed.StartsAt, now, curse.Rate, rate) } : null,
                 MaledictionAt = RecipientEffectTime.RetimedDeadline(curse.MaledictionAt, now, curse.Rate, rate),
+                LateHinderAt = RecipientEffectTime.RetimedDeadline(curse.LateHinderAt, now, curse.Rate, rate),
+                LateDamageTakenAt = RecipientEffectTime.RetimedDeadline(curse.LateDamageTakenAt, now, curse.Rate, rate),
                 SoulAt = RecipientEffectTime.RetimedDeadline(curse.SoulAt, now, curse.Rate, rate),
             });
         }
+        firstExpiry = Applications.Min(c => c.Until);
         if (double.IsFinite(nextSoulAt)) nextSoulAt = Applications.Min(c => c.SoulAt);
     }
 
     void Rebuild()
     {
-        stats = [];
+        allAppliedAt = double.NegativeInfinity;
+        firstExpiry = double.PositiveInfinity;
         hasHinder = hasUnnerve = hasCursedDamageTaken = hasCriticalPrevention = hasDelayedBuff = hasMalediction = false;
-        hasRegenerationReduction = false;
+        hasRegenerationReduction = hasHinderRegeneration = hasHinderChaosTaken = false;
         nextSoulAt = double.PositiveInfinity;
         foreach (var curse in Applications)
         {
+            allAppliedAt = Math.Max(allAppliedAt, curse.Applied);
+            firstExpiry = Math.Min(firstExpiry, curse.Until);
             nextSoulAt = Math.Min(nextSoulAt, curse.SoulAt);
             hasRegenerationReduction |= curse.PreventsLifeRegeneration || curse.LifeRegenerationPct != 0;
-            hasHinder |= curse.HinderPct > 0;
+            hasHinder |= curse.HinderPct > 0 || curse.LateHinderPct > 0;
+            bool finiteHinder = double.IsFinite(curse.HindersFrom);
+            hasHinderRegeneration |= curse.HinderRegenerationReduction > 0 && finiteHinder;
+            hasHinderChaosTaken |= curse.HinderChaosTaken > 0 && finiteHinder;
             hasUnnerve |= curse.Unnerves;
-            hasCursedDamageTaken |= curse.CursedDamageTaken > 0;
+            hasCursedDamageTaken |= curse.CursedDamageTaken > 0 || curse.LateDamageTaken > 0;
             hasCriticalPrevention |= curse.PreventsCriticalStrikes;
             hasDelayedBuff |= curse.Delayed is not null;
             hasMalediction |= double.IsFinite(curse.MaledictionAt);
         }
-        // The same curse from several casters never stacks; take the strongest application as a whole.
-        foreach (var family in Applications.GroupBy(c => c.Effect))
-            foreach (var (key, value) in family.MaxBy(Strength)!.Stats)
-                stats[key] = stats.GetValueOrDefault(key) + value;
+        stats = Aggregate(Applications);
         Version++;
         changed?.Invoke();
+    }
+
+    static Dictionary<uint, int> Aggregate(IEnumerable<Curse> applications)
+    {
+        Dictionary<uint, int> result = [];
+        // The same curse from several casters never stacks; take the strongest application as a whole.
+        foreach (var family in applications.GroupBy(c => c.Effect))
+            foreach (var (key, value) in family.MaxBy(Strength)!.Stats)
+                result[key] = result.GetValueOrDefault(key) + value;
+        return result;
     }
 }
 

@@ -31,6 +31,7 @@ public static class MavenWitnessing
 
     /// <summary>Rulesets.dat row 112 (<c>MavenBossFightRules</c>): handles S→C 0x001e ring strings and 0x02c9 sub-ids 0,1,2.</summary>
     public const byte MavenBossRulesetRow = 112;
+    static readonly string[] PercentChanceClampedInputs = ["raw_pct"];
 
     /// <summary>S→C 0x001e ruleset string event opcode (<c>0x1421a44a0</c>).</summary>
     public const ushort RulesetEventId = 0x001e;
@@ -122,6 +123,8 @@ public static class MavenWitnessing
     /// <summary>Loads <c>MavenDialog</c>, <c>WorldAreas</c> boss mappings, and <c>Void1..6</c> witness hashes.</summary>
     public static void LoadData()
     {
+        var environment = ClientTables.TableOrEmpty("Environments").FirstOrDefault(r => r.Text("Id") == "MavenBossFight");
+        fightEnvironment = environment.Table is not null ? checked((ushort)environment.Index) : null;
         var dialogs = new Dictionary<string, int?[]>(StringComparer.OrdinalIgnoreCase);
         if (ClientTables.Has("MavenDialog"))
         {
@@ -306,11 +309,10 @@ public static class MavenWitnessing
             .ToArray();
     }
 
-    /// <summary>S→C 0x02c9 Ruleset 112 (<c>MavenBossFightRules</c>) sub-id 0: arena ring/memory-game visual state
-    /// (<c>u8 0, u8 state, f32 LE x, f32 LE y, f32 LE z, f32 LE w</c>).</summary>
-    public static byte[] MavenBossRingStatePacket(byte state, float x, float y, float z, float w)
+    // FUN_141731a60 / 1417318d0: the last four floats are coefficients and time, in radians and seconds.
+    public static byte[] MavenBossRingStatePacket(byte state, float angle, float speed, float acceleration, float elapsedSeconds)
     {
-        var payload = new BlobWriter().U8(0).U8(state).F32(x).F32(y).F32(z).F32(w).ToArray();
+        var payload = new BlobWriter().U8(0).U8(state).F32(angle).F32(speed).F32(acceleration).F32(elapsedSeconds).ToArray();
         return InstanceRulesets.Data(MavenBossRulesetRow, payload);
     }
 
@@ -545,6 +547,9 @@ public static class MavenWitnessing
             {
                 state.ExtraBossesSpawned = true;
                 int extraChance = global::Game.MapModsOf(p)?.Get(Stat.AtlasKeystoneMavenSpawnsExtraMapBossesWhileWitnessingChancePct) ?? 0;
+                if (Quantities.HasOverrides)
+                    extraChance = (int)Math.Clamp(Quantities.Of("wave13_percent_chance_clamped",
+                        Math.Clamp(extraChance, 0, 100), PercentChanceClampedInputs, [extraChance], LeagueFor(p)), 0, 100);
                 if (extraChance > 0 && (extraChance >= 100 || global::Game.AreaRng(p).Next(100) < extraChance))
                 {
                     var rng = global::Game.AreaRng(p);
@@ -1150,24 +1155,68 @@ public static class MavenWitnessing
 
     // ---- MavenBoss ("The Maven's Game", Ruleset 112) -----------------------------------------------------------------
 
+    static ushort? fightEnvironment;
+    static readonly RuleTable<InstanceState, RingMotion> Rings = new();
+
+    // Count stepped frames. The world's stopwatch can advance while nobody is in the instance.
+    sealed class RingMotion(long frame)
+    {
+        const double Rate = Math.PI / 16;
+        const double Ramp = 5;
+        long since = frame;
+        double angle, speed;
+        bool spinning;
+        double Elapsed(long current) => Math.Max(0, current - since) * (FrameMs / 1000d);
+
+        public bool Turn(long current, bool on)
+        {
+            if (spinning == on) return false;
+            (angle, speed) = At(Elapsed(current));
+            since = current;
+            spinning = on;
+            return true;
+        }
+
+        (double Angle, double Speed) At(double seconds)
+        {
+            double end = spinning ? Rate : 0;
+            double t = Math.Min(seconds, Ramp);
+            double v = speed + (end - speed) * t / Ramp;
+            return ((angle + (speed + v) * t / 2 + (seconds - t) * end) % Math.Tau, v);
+        }
+
+        public byte[] Snapshot(long current)
+        {
+            double elapsed = Elapsed(current);
+            double end = spinning ? Rate : 0;
+            if (speed == end)
+                return MavenBossRingStatePacket((byte)(spinning ? 1 : 0), (float)angle, (float)speed, 0, (float)elapsed);
+            if (elapsed >= Ramp)
+                return MavenBossRingStatePacket((byte)(spinning ? 1 : 0), (float)At(Ramp).Angle, (float)end, 0, (float)(elapsed - Ramp));
+
+            // A join in a five-second transition: solve the constant angular speed whose line hits both the
+            // exact unwrapped current angle at t=elapsed and final angle at t=Ramp (client switches at t=5, 141731710).
+            var (_, velocity) = At(elapsed);
+            double currentAngle = angle + (speed + velocity) * elapsed / 2;
+            double finalAngle = angle + (speed + end) * Ramp / 2;
+            double w = (finalAngle - currentAngle) / (Ramp - elapsed);
+            double theta0 = (currentAngle - w * elapsed) % Math.Tau;
+            return MavenBossRingStatePacket((byte)(spinning ? 2 : 3), (float)theta0, (float)w, 0, (float)elapsed);
+        }
+    }
+
+    static RingMotion Motion(Player player) => Rings.GetValue(player.Instance, _ => new(player.Area.Frame));
+
     static async Task EnterMavenBoss(Player player)
     {
         if (!ClientHasQuestFlag(player, "SeenMavenBoss"))
             await SetQuestFlags(player, ["SeenMavenBoss"]);
-        await Send(player, MavenBossRingStatePacket(0, player.Layout.SpawnX, player.Layout.SpawnY, 0f, 0f),
-            "0x02c9 MavenBossFightRules (112) sub-id 0 initial ring state");
-    }
-
-    /// <summary>The id of the <c>MavenBrainBoss</c> in the area — the entity whose <c>.ot</c> owns the ring functions — or 0.</summary>
-    internal static uint BrainEntityId(Player player) =>
-        RingSender(player.Area.Monsters.Select(m => (m.Key, m.Value.Variety?.Id)));
-
-    /// <summary>Picks the 0x001e sender: the brain instance, never entity 0 (which names no actor on the client).</summary>
-    internal static uint RingSender(IEnumerable<(uint Id, string? Variety)> monsters)
-    {
-        foreach (var (id, variety) in monsters)
-            if (string.Equals(variety, MavenBrainBossVariety, StringComparison.Ordinal)) return id;
-        return 0;
+        await Send(player, Motion(player).Snapshot(player.Area.Frame), "0x02c9 MavenBossFightRules ring motion");
+        if (fightEnvironment is ushort row)
+        {
+            AreaEnvironments.EnsureState(player, MavenBossAreaId, (row, 2f));
+            await AreaEnvironments.Sync(player, "0x00df MavenBossFight");
+        }
     }
 
     /// <summary>Handles kills inside <c>MavenHub</c>, <c>MavenBoss</c>, and off-Atlas <c>Void1..6</c> boss areas.</summary>
@@ -1181,35 +1230,23 @@ public static class MavenWitnessing
 
         if (player.Layout.Id == MavenBossAreaId)
         {
-            if (monster.VarietyId == MavenBossVariety)
+            if (monster.VarietyId == MavenBossVariety && Motion(player).Turn(player.Area.Frame, true))
             {
-                // 0x001e carries the event name plus the entity that raised it (reader 0x1421a44a0 hands both to every
-                // ruleset's slot 3). Both ring events are MavenBrainBoss.ot functions — its Functions block is
-                // "StartRings = { DispatchRulesetEvent( maven_boss_start_rings ); }", same for StopRings — and the client
-                // scripts address the brain through "globals.brain_boss", set on construction. So the sender must be
-                // the brain in the arena; with none, the 0x001e is not sent at all (0x02c9 still drives the visuals).
-                uint brain = BrainEntityId(player);
                 foreach (var peer in InstancePeers(player))
                 {
-                    if (brain != 0)
-                        await Send(peer, RulesetEventPacket(brain, "maven_boss_start_rings"),
-                            $"0x001e MavenBossFightRules maven_boss_start_rings (brain 0x{brain:x})");
-                    else
-                        Console.WriteLine($"[gateway] {peer.Connection.Remote} maven_boss_start_rings: no {MavenBrainBossVariety} in {MavenBossAreaId}, 0x001e skipped");
+                    await Send(peer, RulesetEventPacket(0, "maven_boss_start_rings"),
+                        "0x001e MavenBossFightRules maven_boss_start_rings");
                     await Send(peer, MavenBossStartRingsPacket(),
                         "0x02c9 MavenBossFightRules (112) sub-id 2 start rings");
                 }
             }
             else if (monster.VarietyId == MavenBrainBossVariety)
             {
-                // The brain raising its own StopRings: killed monsters keep their world id (MonsterInfo.ObjectId), which
-                // is what the client resolves the function on during the death frame.
-                uint brain = monster.ObjectId;
+                Motion(player).Turn(player.Area.Frame, false);
                 foreach (var peer in InstancePeers(player))
                 {
-                    if (brain != 0)
-                        await Send(peer, RulesetEventPacket(brain, "maven_boss_stop_rings"),
-                            $"0x001e MavenBossFightRules maven_boss_stop_rings (brain 0x{brain:x})");
+                    await Send(peer, RulesetEventPacket(0, "maven_boss_stop_rings"),
+                        "0x001e MavenBossFightRules maven_boss_stop_rings");
                     await Send(peer, MavenBossStopRingsPacket(),
                         "0x02c9 MavenBossFightRules (112) sub-id 1 stop rings");
                     if (!peer.Character.LeagueQuestFlags.Contains(LqfMavenVoidstoneUnlocked))

@@ -108,7 +108,8 @@ public static partial class Game
         {
             Loot = KillLootSupport.Read(get),
             AggravateOlderThanMs = aggravateOlderMs,
-            DoubleDamageChance = Math.Clamp(Local(Stat.LocalChanceForBleedingDamagePlus100PctFinalInflictedWithThisWeapon), 0, 100),
+            DoubleDamageChance = (int)Math.Clamp((long)Local(Stat.LocalChanceForBleedingDamagePlus100PctFinalInflictedWithThisWeapon)
+                + get(Stat.BleedingDamagePlus100PctFinalChance), 0, 100),
             RuptureTimePassedPercent = ruptureTimePassed,
         };
     }
@@ -174,6 +175,10 @@ public static partial class Game
         MonsterIgnites.Settings settings, bool critical, double now, bool reflect = false, bool physicalHit = true) =>
         BleedOnHitLocked(player, id, target, settings, critical, now, reflect, playerOwned: true, physicalHit: physicalHit);
 
+    static bool CannotGainBleeding(MonsterModEffects e) =>
+        e[Stat.ImmuneToBleeding] != 0 || e[Stat.VirtualImmuneToBleeding] != 0
+        || e[Stat.CannotGainBleeding] != 0 || e[Stat.BaseCannotGainBleeding] != 0;
+
     // A hit cannot satisfy its own "against Ignited Enemies" condition.
     static int IgnitedBleedChance(SpawnedMonster target, double now, IReadOnlyDictionary<uint, int>? local) =>
         local?.GetValueOrDefault(Stat.LocalChanceBleedOnHitPctVsIgnitedEnemies) is > 0 and var chance
@@ -215,22 +220,29 @@ public static partial class Game
                     + (skillStats?.GetValueOrDefault(Stat.AttacksChanceToBleed25PctVsCursedEnemies) ?? 0));
         }
         if (attackHit) extraChance += ignitedBleedChance;
+        if (attackHit && playerOwned)
+        {
+            const uint key = Stat.AttacksChanceToBleedOnHitPctVsTauntedEnemies;
+            long taunted = (long)(playerStats ?? StatSourceValues(player)).GetValueOrDefault(key)
+                + (skillStats?.GetValueOrDefault(key) ?? 0);
+            if (taunted != 0 && TauntedForHit(player, target, now)) extraChance += taunted;
+        }
         int chance = ActorScale.Saturate((long)(critical ? settings.CriticalChance : settings.Chance)
             + extraChance + target.Effects[Stat.ReceiveBleedingChancePctWhenHitByAttack]);
         if (!RandomRolls.Chance(chance, 100, player.IgniteRandom)) return null;
-        if (settings.DoubleDamageChance > 0 && RandomRolls.Chance(settings.DoubleDamageChance, 100, player.IgniteRandom))
-            settings = settings.ScaleDamage(2.0);
-        var e = target.Mods.Effects;
-        if (!target.Bleeds.TryApply(settings with { Chance = 100 }, critical, now, e[Stat.AvoidBleedPct] + e[Stat.BaseAvoidBleedPct],
-                e[Stat.ImmuneToBleeding] != 0 || e[Stat.CannotGainBleeding] != 0 || e[Stat.BaseCannotGainBleeding] != 0,
+        var e = target.Effects;
+        double duration = settings.Seconds * IncomingDamagingAilments.SelfDuration(key => e[key], bleed: true);
+        if (!target.Bleeds.TryApply(settings with { Chance = 100, Seconds = duration }, critical, now,
+                ActorScale.Saturate(CriticalAilmentAvoidance(e, critical) + e[Stat.AvoidBleedPct] + e[Stat.BaseAvoidBleedPct]), CannotGainBleeding(e),
                 player.IgniteRandom, out double perSecond)) return null;
-        target.Bleeds.Stacks = settings.Stacks;
         if (target.Hostile && !BleedAreas.TryGetValue(target, out _))
             BleedAreas.AddOrUpdate(target, new(player.Area, player.Instance, new(player)));
         player.Area.ActiveBleedMonsters.Add(id);
         if (playerOwned)
         {
-            InflictedLocked(player, target, AilmentType.Bleed, now + settings.Seconds / target.Bleeds.ExpiryRate);
+            bool notChilledBefore = PreHitNotChilledLocked(target, now);
+            InflictedLocked(player, target, AilmentType.Bleed, now + duration / target.Bleeds.ExpiryRate,
+                countAsInflicted: true, playerStats: playerStats, wasNotChilledBefore: notChilledBefore);
             if (target.Hostile)
                 player.RecentEvents.Record(StatConditions.BledEnemy, now);
             if (player.Pools.ChillsUnchilledEnemiesOnBleed
@@ -240,7 +252,7 @@ public static partial class Game
                 if (!MonsterElementalAilments.CannotInflict("chill", stats.GetValueOrDefault))
                     InflictedLocked(player, target, target.Ailments.WithoutDamage(MonsterElementalAilments.Kind.Chill, 2, now,
                         stats.GetValueOrDefault, stat => target.Effects[stat]),
-                        countAsInflicted: true, playerStats: stats, recoverOnNewChill: ownHit ?? playerOwned);
+                        countAsInflicted: true, playerStats: stats, recoverOnNewChill: ownHit ?? playerOwned, wasNotChilledBefore: true);
             }
         }
         if (impaleToken != 0 && target.Hostile)
@@ -309,12 +321,12 @@ public static partial class Game
 
     static double BleedTaken(SpawnedMonster m, double now, bool preventsMovingBonus) =>
         MonsterDotTaken(m, DamageType.Physical, now) * m.Ruptures.More(now)
-        * (!preventsMovingBonus && m.Bleeds.Stacks == 1 && BleedCountsAsMoving(m, now) ? MovingBleedMultiplier : 1);
+        * (!preventsMovingBonus && m.Bleeds.StackLimitAt(now) == 1 && BleedCountsAsMoving(m, now) ? MovingBleedMultiplier : 1);
 
     /// <summary>Extra damage factor for an aggravated bleed on a standing, non-ensnared monster (total 3x base,
     /// competing as a single strongest bleed); moving or ensnared already deals 3x and does not stack (wiki Bleeding, Aggravate).</summary>
     public static double AggravatedExtra(SpawnedMonster m, double now) =>
-        m.Bleeds.Stacks == 1 && !BleedCountsAsMoving(m, now)
+        m.Bleeds.StackLimitAt(now) == 1 && !BleedCountsAsMoving(m, now)
             ? MovingBleedMultiplier - 1 : 0;
 
     static bool HasAlternateElementalAilment(RuleAilments ailments, double now) =>
@@ -328,7 +340,6 @@ public static partial class Game
     static bool BleedCountsAsMoving(SpawnedMonster monster, double now)
     {
         if (monster.Walk.Moving(now)) return true;
-        if (!monster.Hostile || !BleedAreas.TryGetValue(monster, out var presence)) return false;
         var ailments = monster.Ailments;
         if (!monster.Ignites.IgnitedAt(now)
             && ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) <= 0
@@ -336,6 +347,8 @@ public static partial class Game
             && ailments.Magnitude(MonsterElementalAilments.Kind.Shock, now) <= 0
             && !HasAlternateElementalAilment(monster.RuleAilments, now)) return false;
 
+        if (monster.Effects[Stat.EnemiesInPresenceAndYouCountAsMovingWhenAffectedByElementalAilments] != 0) return true;
+        if (!monster.Hostile || !BleedAreas.TryGetValue(monster, out var presence)) return false;
         var at = monster.Walk.Position(now);
         if (presence.Origin.TryGetTarget(out var origin) && WearsBootsHere(origin)) return true;
         if (presence.Instance is { } instance)
@@ -351,7 +364,7 @@ public static partial class Game
 
     static void SettleBleedingBeforeIgniteExpiry(SpawnedMonster target, double now)
     {
-        if (target.Bleeds.Burning && target.Bleeds.Stacks == 1 && BleedAreas.TryGetValue(target, out _)
+        if (target.Bleeds.Burning && target.Bleeds.StackLimitAt(now) == 1 && BleedAreas.TryGetValue(target, out _)
             && target.Ignites.NextChangeAt(target.Bleeds.AccruedThrough) <= now)
             SettleBleeding(target, now);
     }
@@ -359,7 +372,8 @@ public static partial class Game
     // Rupture changes the target's running bleed clocks, including the bleed from the hit that applied it.
     // GGG's mechanics Q&A: https://www.pathofexile.com/forum/view-thread/3123794
     public static double BleedingExpiryRate(SpawnedMonster target, double now) =>
-        target.RecipientDebuffRate * target.Ruptures.TimePassedMultiplier(now);
+        target.RecipientDebuffRate * target.Ruptures.TimePassedMultiplier(now)
+        * (target.Walk.Moving(now) ? Math.Max(.25, 1 + target.Effects[Stat.BleedingOnSelfExpireSpeedPlusPctWhileMoving] / 100d) : 1);
 
     static void SetBleedingExpiryRate(SpawnedMonster target, double now)
     {
@@ -389,7 +403,8 @@ public static partial class Game
 
     static void SettleBleedingAcrossElementalAilments(SpawnedMonster target, double now)
     {
-        if (target.Bleeds.Stacks == 1 && BleedAreas.TryGetValue(target, out _))
+        if ((target.Bleeds.StackLimitAt(now) == 1 || target.Bleeds.StackLimitAt(target.Bleeds.AccruedThrough) == 1)
+            && BleedAreas.TryGetValue(target, out _))
         {
             for (double at = target.Bleeds.AccruedThrough; at < now;)
             {
@@ -408,19 +423,23 @@ public static partial class Game
         double maimEnd = target.MaimedPhysicalTakenUntil;
         while (true)
         {
+            double accrued = target.Bleeds.AccruedThrough;
             double ruptureEnd = target.Ruptures.NextExpiry;
-            double end = target.Bleeds.AccruedThrough < maimEnd ? Math.Min(ruptureEnd, maimEnd) : ruptureEnd;
-            if (end > now) break;
+            double end = accrued < maimEnd ? Math.Min(ruptureEnd, maimEnd) : ruptureEnd;
+            double limitChange = target.Bleeds.NextStackLimitChangeAt(accrued);
+            if (limitChange > accrued && limitChange < end) end = limitChange;
+            if (end > now || end <= accrued) break;
             Accrue(end);
             if (end == ruptureEnd) SetBleedingExpiryRate(target, end);
             if (end == maimEnd) maimEnd = double.PositiveInfinity;
+            if (target.Bleeds.AccruedThrough <= accrued) break;
         }
         Accrue(now);
 
         void Accrue(double end)
         {
             double before = Math.BitDecrement(end);
-            bool movementBonus = target.Bleeds.Stacks == 1;
+            bool movementBonus = target.Bleeds.StackLimitAt(before) == 1;
             bool moving = movementBonus && BleedCountsAsMoving(target, before);
             double taken = MonsterDotTaken(target, DamageType.Physical, before) * target.Ruptures.More(before);
             double movingMult = MovingBleedMultiplier;

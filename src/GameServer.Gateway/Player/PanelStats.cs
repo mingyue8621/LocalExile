@@ -142,6 +142,7 @@ public static class PanelStats
         new(Stat.CannotBeStunned, [Stat.BaseCannotBeStunned], Flag: true),
         new(Stat.ExtraDamageTakenFromCritPlusPct, [new(Stat.BaseSelfCriticalStrikeMultiplierMinusPct, Mul: -1)]),
         new(Stat.AvoidBleedPct, [Stat.BaseAvoidBleedPct]),
+        new(Stat.VirtualAvoidPhysicalDamagePct, [Stat.AvoidPhysicalDamagePct]),
         new(Stat.CannotGainBleeding, [Stat.BaseCannotGainBleeding], Flag: true),
         new(Stat.VirtualImmuneToBleeding, [Stat.ImmuneToBleeding], Flag: true),
         new(Stat.CombinedBleedingDurationOnSelfPlusPct, [Stat.SelfBleedDurationPlusPct]),
@@ -616,8 +617,9 @@ public static class PanelStats
             if (get(Stat.LifeRecoveryFromRegenerationIsNotApplied) == 0)
                 result.Add((Stat.LifeRecoveryPerMinute, RecoveryValue(life)));
         }
-        double mana = ManaPerMinute(get, maxMana);
+        double mana = ManaRegenerationBeforeSuppression(get, maxMana);
         result.Add((Stat.TotalManaRecoveryPerMinuteFromRegeneration, RecoveryValue(mana)));
+        if (get(Stat.ManaRecoveryFromRegenerationIsNotApplied) != 0) mana = 0;
         result.Add((Stat.ManaRecoveryPerMinute, RecoveryValue(mana - ManaLossPerMinute(get, maxMana))));
         return result;
     }
@@ -763,7 +765,8 @@ public static class PanelStats
     }
 
     public static double ManaLossPerMinute(Func<uint, int> get, uint maxMana) =>
-        maxMana * (double)Math.Max(0, get(Stat.ManaDegenerationPerMinutePct)) / 100;
+        Math.Max(0, get(Stat.ManaDegenerationPerMinute))
+        + maxMana * (double)Math.Max(0, get(Stat.ManaDegenerationPerMinutePct)) / 100;
 
     /// <summary>
     /// Character.ot's <see cref="BaseManaRegenPctPerMinute"/> plus <c>mana_regeneration_rate_per_minute_%</c> of maximum
@@ -771,6 +774,9 @@ public static class PanelStats
     /// None under <c>no_mana_recovery</c> (Soul Catcher's effect): the client steps its globe by this rate.
     /// </summary>
     public static double ManaPerMinute(Func<uint, int> get, uint maxMana) =>
+        get(Stat.ManaRecoveryFromRegenerationIsNotApplied) != 0 ? 0 : ManaRegenerationBeforeSuppression(get, maxMana);
+
+    static double ManaRegenerationBeforeSuppression(Func<uint, int> get, uint maxMana) =>
         get(Stat.MapPlayersNoRegenerationIncludingEs) != 0 || get(Stat.NoManaRegeneration) != 0
             || get(Stat.CannotLeechOrRegenerateMana) != 0 || get(Stat.NoManaRecovery) != 0
             ? 0 : GrossManaRegenerationPerMinute(get, maxMana);

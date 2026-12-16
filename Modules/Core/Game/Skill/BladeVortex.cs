@@ -24,9 +24,9 @@ public static partial class Game
             public readonly PriorityQueue<ushort, long> Blades = new();
             public long NextHit, Spacing;
             public long Wake = long.MaxValue;
-            public int Radius, HitRate, Damage, Critical, BaseInterval;
+            public int Radius, HitRate, Damage, Critical, CritMultiplier, BaseInterval;
             public Func<bool> Current = null!;
-            public Action<int, double, int> Hit = null!;
+            public Action<int, double, int, int> Hit = null!;
             // The buffs the client draws and counts (SyncBladeVortexBuffs).
             public uint Art;
             public ushort ActorSkill;
@@ -38,7 +38,7 @@ public static partial class Game
         ushort nextBladeVortexTag;
 
         readonly record struct BladeVortexPattern(int Cap, long Duration, int Radius, int HitRate,
-            int Damage, int Critical, int BaseInterval, int ExtraBladeChance, ushort Row);
+            int Damage, int Critical, int CritMultiplier, int BaseInterval, int ExtraBladeChance, ushort Row);
 
         BladeVortexPattern? CaptureBladeVortex(SupportedGem source, IReadOnlyDictionary<uint, int> caster)
         {
@@ -61,7 +61,9 @@ public static partial class Game
             int baseInterval = Own(Stat.BaseBladeVortexHitRateMs);
             return new(cap, ProjectileRuntime.Time(duration), radius,
                 Combined(Stat.BladeVortexHitRatePlusPctPerBlade), Combined(Stat.BladeVortexDamagePlusPctPerBladeFinal),
-                Combined(Stat.BladeVortexCriticalStrikeChancePlusPctPerBlade), baseInterval > 0 ? baseInterval : 600,
+                Combined(Stat.BladeVortexCriticalStrikeChancePlusPctPerBlade),
+                Combined(Stat.CriticalStrikeMultiplierPlusPerBlade),
+                baseInterval > 0 ? baseInterval : 600,
                 Combined(Stat.BladeVortexAdditionalBladeChancePct), row);
 
             int Combined(uint stat) => ActorScale.Saturate((long)Own(stat) + Caster(stat));
@@ -70,14 +72,49 @@ public static partial class Game
         int RollVortexBlades(BladeVortexPattern pattern) => RandomRolls.Chance(pattern.ExtraBladeChance, 100, AreaRng(Player)) ? 2 : 1;
 
         internal void ReleaseBladeVortex(uint actor, ushort skill, int artVariation, SupportedGem source,
-            IReadOnlyDictionary<uint, int> caster, Func<bool> current, Action<int, double, int> hit)
+            IReadOnlyDictionary<uint, int> caster, Func<bool> current, Action<int, double, int, int> hit)
         {
             if (CaptureBladeVortex(source, caster) is { } pattern)
                 ReleaseBladeVortex(actor, skill, artVariation, source, pattern, RollVortexBlades(pattern), current, hit);
         }
 
+        internal bool BladeVortexAtCap(uint actor, int cap) =>
+            cap > 0 && bladeVortices.TryGetValue(actor, out var run) && run.Blades.Count >= cap;
+
+        internal void ReleaseSpectreBladeVortex(GolemState.Golem fighter, GolemState.Ability ability, double now)
+        {
+            int Own(uint key) => ability.Stats.GetValueOrDefault(key);
+            var effects = fighter.Monster.Effects;
+            int cap = Math.Clamp(Own(Stat.MaximumNumberOfSpinningBlades), 0, 256);
+            ushort row = BuffRows.Find("new_new_blade_vortex");
+            double duration = SkillDurationModifiers.Seconds(Own(Stat.BaseSkillEffectDuration), key => effects[key], Own);
+            if (cap == 0 || row == 0 || duration <= 0) return;
+            int radius = (int)Math.Round(ability.Radius);
+            int interval = Own(Stat.BaseBladeVortexHitRateMs);
+            int gained = 1 + Math.Clamp(Own(Stat.SkillRepeatCount), 0, cap - 1);
+            var pattern = new BladeVortexPattern(cap, ProjectileRuntime.Time(duration), radius,
+                Own(Stat.BladeVortexHitRatePlusPctPerBlade), Own(Stat.BladeVortexDamagePlusPctPerBladeFinal),
+                0, 0, interval > 0 ? interval : 600, 0, row);
+            var source = SupportedSkill(Player, fighter.Source);
+            Runtime.Schedule(Math.Max(Runtime.Now, ProjectileRuntime.Time(now)), () =>
+            {
+                if (!SpectreStrikeCurrent(fighter)) return;
+                ReleaseBladeVortex(fighter.Id, ability.Skill, SkillsFor(Player).ArtVariation(ability.Effect), source, pattern,
+                    gained, () => SpectreStrikeCurrent(fighter), (hitRadius, scale, _, _) =>
+                    {
+                        double at = ProjectileWorldTime(Player);
+                        var centre = fighter.Monster.Walk.Position(at);
+                        bool hit = false;
+                        foreach (var (id, target) in Player.Area.MonstersNear(centre, hitRadius + BladeVortexSizeReach).ToArray())
+                            if (BladeVortexReaches(Player, centre, hitRadius, id, target.Walk.Position(at)))
+                                hit |= ResolveGolemHitLocked(Player, fighter, ability, id, target, at, scale, false);
+                        if (hit) Enqueue(() => PublishMinionOutcomes(Player));
+                    }, actorEffect: ability.Effect);
+            });
+        }
+
         long ReleaseBladeVortex(uint actor, ushort skill, int artVariation, SupportedGem source, BladeVortexPattern pattern,
-            int gained, Func<bool> current, Action<int, double, int> hit)
+            int gained, Func<bool> current, Action<int, double, int, int> hit, int? actorEffect = null)
         {
             ushort row = pattern.Row;
             if (!bladeVortices.TryGetValue(actor, out var run) || run.Skill != skill || !SameTriggerSource(run.Source, source))
@@ -90,6 +127,7 @@ public static partial class Game
             run.HitRate = pattern.HitRate;
             run.Damage = pattern.Damage;
             run.Critical = pattern.Critical;
+            run.CritMultiplier = pattern.CritMultiplier;
             run.BaseInterval = pattern.BaseInterval;
             run.Current = current;
             run.Hit = hit;
@@ -97,8 +135,8 @@ public static partial class Game
             RemoveExpiredBladeVortex(actor, run, row);
             bool startsEmpty = run.Blades.Count == 0;
             if (startsEmpty) run.Spacing = 0;
-            ushort actorSkill = actor == Player.Id ? skill : (ushort)0x4000;
-            (ushort Id, ushort Action)? active = SkillsFor(Player).ActionHash(source.Effect) is ushort action
+            ushort actorSkill = actor == Player.Id || actorEffect.HasValue ? skill : (ushort)0x4000;
+            (ushort Id, ushort Action)? active = SkillsFor(Player).ActionHash(actorEffect ?? source.Effect) is ushort action
                 ? (actorSkill, action) : null;
             long expiry = Runtime.Now + pattern.Duration;
             for (int i = 0; i < gained; i++)
@@ -141,9 +179,10 @@ public static partial class Game
                     HitInputs = WithSuspendedChaos(snapshot.HitInputs, sacrifice.CapturedAddedChaos),
                 };
                 long expiry = ReleaseBladeVortex(actor, gem.Id, art, spell, pattern, blades, Current,
-                    (radius, scale, _) => ReplayDelayedMirageHit(gem, saved, from, radius + BladeVortexSizeReach,
+                    (radius, scale, _, critMulti) => ReplayDelayedMirageHit(gem, saved, from, radius + BladeVortexSizeReach,
                         new SkillCriticalRoll(saved.CriticalExtraRolls), Current, 1, scale * suspension.More,
-                        targetFilter: (id, at) => BladeVortexReaches(Player, from, radius, id, at)));
+                        targetFilter: (id, at) => BladeVortexReaches(Player, from, radius, id, at),
+                        extraCriticalMultiplier: critMulti));
                 return Task.FromResult(expiry);
             });
         }
@@ -195,7 +234,8 @@ public static partial class Game
                     run.NextHit = Runtime.Now + run.Spacing;
                     if (!Player.Paused && run.Radius > 0)
                         run.Hit(run.Radius, Math.Max(0, 1 + (long)count * run.Damage / 100d),
-                            ActorScale.Saturate((long)count * run.Critical));
+                            ActorScale.Saturate((long)count * run.Critical),
+                            ActorScale.Saturate((long)count * run.CritMultiplier));
                 }
                 ScheduleBladeVortex(actor, run, row);
             });

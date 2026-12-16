@@ -46,6 +46,7 @@ public static partial class Game
             bool move = SkillsFor(player).ActionName(click.SkillId) == "Move";
             if (move && (click.Flags & InstanceTransfer.InitialPressFlag) == 0 && player.LockstepInteractionTarget is uint used
                 && LockstepInteractionActive(player, used)) return;
+            WalkOffNpcList(player);
             player.LockstepInteractionTarget = null;
             (int X, int Y) aim = (here.X + click.Dx, here.Y + click.Dy);
             player.LockstepUse = null;
@@ -112,6 +113,7 @@ public static partial class Game
             skill = InteractionSkill(player, target, skill);
             if (skill == 0x266 && (flags & InstanceTransfer.InitialPressFlag) == 0
                 && (player.LockstepUse?.TargetId == target || RepeatedInteraction(player, target))) return;
+            WalkOffNpcList(player);
             player.LockstepInteractionTarget = null;
             player.LockstepHold.Clear();
             player.LockstepSkill.Clear(finishChannel: true);
@@ -283,7 +285,8 @@ public static partial class Game
         // A totem placement's hold lets the client's own Move cut in once past its placement contact fraction,
         // while the skill's own hold stays strict. Any other busy extension (a pickup, a charge, a get-up) pushes
         // the busy time past the totem hold's own end.
-        if (forMove && at < player.LockstepTotemHoldUntil && player.LockstepBusyUntil <= player.LockstepTotemHoldUntil + 1e-9)
+        if (forMove && (MineThrowAllowsMove(player, at)
+            || at < player.LockstepTotemHoldUntil && player.LockstepBusyUntil <= player.LockstepTotemHoldUntil + 1e-9))
             return true;
         if (player.LockstepCastWindow is not { } cast) return false;
         if (player.LockstepHold.Active)
@@ -482,6 +485,7 @@ public static partial class Game
                 else if (moveFree && !pinned && LockstepMoveDue(player, frameStart) is { } due)
                 {
                     target = due;
+                    bool cancelsMineThrow = MineThrowAllowsMove(player, frameStart);
                     moveFromClient = StrikeRunning(player, frameStart);
                     EndShieldChargeIfInterrupted(player);
                     CancelMeleeRepeats(player, at);
@@ -506,7 +510,7 @@ public static partial class Game
                     // A Move taken inside a totem placement's hold does not end that hold: the next cast still
                     // waits for the client's own cadence, so the held key cannot repeat on the next frame and stop
                     // the walk again at once.
-                    if (free) player.LockstepBusyUntil = frameStart;
+                    if (free || cancelsMineThrow) player.LockstepBusyUntil = frameStart;
                     sequence = NextLockstepSequence(player);
                 }
             }
@@ -1211,8 +1215,11 @@ public static partial class Game
             if (placed.Trap || placed.Mine)
             {
                 var stats = CharacterPlayerStats(player);
+                int mineCount = placed.Mine ? PlacedSkillCount(player, supported, mine: true) : 0;
+                if (mineCount > 1)
+                    mineCount = ReservableMineCount(player, skill, supported, mineCount, PlacedSkillLimit(player, supported, mine: true));
                 return PlacedThrowActionSeconds(player, supported.Effect,
-                    n => GolemStat(supported.Stats, n) + GolemStat(stats, n), placed.Mine);
+                    n => GolemStat(supported.Stats, n) + GolemStat(stats, n), placed.Mine, mineCount);
             }
             if (IsTotemSkill(player, skill))
                 return Math.Max(TickSeconds, TotemPlacementSeconds(player, skill, gem.Effect));

@@ -49,6 +49,9 @@ public static partial class Game
     {
         if (player.PlayerLife == 0 || player.Closed || player.LeavingArea) return;
         int Get(uint key) => stats.GetValueOrDefault(key);
+        if (Get(Stat.RegeneratePctArmourAsLifeOver1SecondOnBlock) is int armourPct and > 0)
+            BeginOneSecondRegeneration(player.BlockRegenRecovery ??= new(), now,
+                player.Pools.Armour * (double)armourPct / 100, Get);
         var recovery = BlockRecovery(player, stats);
         var leech = LeechOf(player);
         bool lifeOk = !LifeRecovery.NonLeechBlocked(Get);
@@ -149,7 +152,7 @@ public static partial class Game
                     && attacker is { Hostile: true, Dead: false, Life: > 0, Invulnerable: false })
                 {
                     int stunDur = Get(Stat.EnemiesYouIntimidateHaveStunDurationOnSelfPlusPct);
-                    ApplyIntimidateLocked(attacker, now, now + d.Seconds, stunDur, Get);
+                    ApplyIntimidateLocked(attacker, now, now + d.Seconds / attacker.RecipientDebuffRate, stunDur, Get);
                 }
             }
         }
@@ -168,7 +171,7 @@ public static partial class Game
                 TryGainElusiveOnBlockLocked(player, stats, now, player.IncomingHitRandom);
             if (Get(Stat.IntimidateEnemiesFor4SecondsOnBlockWhileHoldingAShield) > 0 && Weapon().Shield
                 && attacker is { Hostile: true, Dead: false, Life: > 0, Invulnerable: false })
-                ApplyIntimidateLocked(attacker, now, now + HitDebuffSeconds,
+                ApplyIntimidateLocked(attacker, now, now + HitDebuffSeconds / attacker.RecipientDebuffRate,
                     Get(Stat.EnemiesYouIntimidateHaveStunDurationOnSelfPlusPct), Get);
         }
         TrimLeechLocked(player);

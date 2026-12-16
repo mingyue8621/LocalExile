@@ -150,7 +150,7 @@ public static partial class Game
     static double PlayerLifeFlaskOverTimeTakenFactor(Player player, Func<uint, int> stat)
     {
         int pct = stat(Stat.DamageTakenOverTimePlusPctFinalDuringLifeFlaskEffect);
-        return pct != 0 && player.FlaskEffects.AnyLife ? LifeFlaskOverTimeTakenFactor(pct) : 1;
+        return pct != 0 && player.FlaskEffects.CategoriesAt(AreaTime(player)).Life ? LifeFlaskOverTimeTakenFactor(pct) : 1;
     }
 
     internal static double PlayerFinalOverTimeTakenFactor(Player player, Func<uint, int> stat, bool lifeFlaskActive) =>
@@ -196,7 +196,7 @@ public static partial class Game
             if (player.PlayerMana < manaBefore)
                 player.Frames.Area?.Life.ChangedMana(player, InstanceProtocol.LifeReasonDegen);
             if (lifeLost > 0)
-                player.Frames.Area?.Life.ChangedLife(player, InstanceProtocol.LifeReasonDegen);
+                player.Frames.Area?.Life.LosingLife(player, InstanceProtocol.LifeReasonDegen);
             if (!protectsMana && lifeLost > 0) player.EnergyShield.Interrupt(now);
             return lifeLost;
         }
@@ -382,10 +382,12 @@ public static partial class Game
         }
         static int Bypassing(int damage, int percent) => (int)((long)damage * percent / 100);
         player.PlayerMana -= (uint)Math.Min(toMana, player.PlayerMana);
+        var hitOrder = HitOrder(player, attacker == 0 ? player.Id : attacker);
+        var order = new WorldOrder(hitOrder.Key, hitOrder.Life);
         if (player.EnergyShield.Current < shieldBefore)
-            player.Frames.Area?.Life.ChangedEnergyShield(player, InstanceProtocol.LifeReasonHit);
+            player.Frames.Area?.Life.ChangedEnergyShield(player, InstanceProtocol.LifeReasonHit, order);
         if (toMana > 0)
-            player.Frames.Area?.Life.ChangedMana(player, InstanceProtocol.LifeReasonHit);
+            player.Frames.Area?.Life.ChangedMana(player, InstanceProtocol.LifeReasonHit, order);
         if (ResourceEffectsCurrent(player, state))
         {
             int warcryRecoup = Get(Stat.WarcryDamageTakenGoesToManaPct);
@@ -416,11 +418,65 @@ public static partial class Game
             report.LifeLeech = actual * (hitLeech / 10_000d);
         }
         if (lifeDamage > 0)
-            player.Frames.Area?.Life.ChangedLife(player, InstanceProtocol.LifeReasonHit);
+            player.Frames.Area?.Life.LosingLife(player, InstanceProtocol.LifeReasonHit, order);
         RecordRechargeLifeDamage(player, lifeDamage, at, playerStats);
         if (shieldBefore > 0 && player.EnergyShield.Current == 0 && lifeDamage < lifeBefore)
             GameEvents.RunPlayerHitEnergyShieldDepleted(player, at);
+        // These modifiers require damage of the matching type, including damage absorbed by ES.
+        // Resolve them after allocating this hit so its own Exposure cannot change its mitigation.
+        if (lifeDamage < lifeBefore && (other > 0 || chaos > 0))
+            DebuffsFromDamageTaken(player, playerStats, types, other, chaos);
         return lifeDamage;
+    }
+
+    static readonly uint[] ExposureWhenHitStats =
+    [
+        Stat.InflictedWithFireExposureOnTakingDamageFromFireDamageHitChancePct,
+        Stat.InflictedWithColdExposureOnTakingDamageFromColdDamageHitChancePct,
+        Stat.InflictedWithLightningExposureOnTakingDamageFromLightningDamageHitChancePct,
+    ];
+
+    static void DebuffsFromDamageTaken(Player player, IReadOnlyDictionary<uint, int> stats, DamagePacket types,
+        int elemental, int chaos)
+    {
+        bool Roll(uint key) => stats.GetValueOrDefault(key) is > 0 and var chance
+            && RandomRolls.Chance(chance, 100, player.IncomingHitRandom);
+        var area = player.Area;
+        int epoch = player.ProjectileEpoch;
+        void QueueDebuff(ushort row, Dictionary<uint, int> debuffStats, double seconds)
+        {
+            if (player.Frames.Running)
+            {
+                _ = AreaFrames.Start(() => CurrentGameWork && !player.Closed && !player.LeavingArea
+                    && player.PlayerLife > 0 && ReferenceEquals(player.Area, area) && player.ProjectileEpoch == epoch
+                    ? AddPlayerDebuff(player, row, player.Id, debuffStats, seconds, endsOnDeath: true)
+                    : Task.CompletedTask);
+                return;
+            }
+            _ = AddPlayerDebuff(player, row, player.Id, debuffStats, seconds, endsOnDeath: true);
+        }
+
+        if (elemental > 0
+            && (types[DamageType.Fire].Min > 0 || types[DamageType.Cold].Min > 0 || types[DamageType.Lightning].Min > 0))
+        {
+            int random = Roll(Stat.InflictedWithRandomExposureOnTakingDamageFromElementalHitChancePct)
+                ? player.IncomingHitRandom.Next(ExposureTypes.Length) : -1;
+            for (int i = 0; i < ExposureTypes.Length; i++)
+            {
+                if (i != random && (types[ExposureTypes[i]].Min <= 0 || !Roll(ExposureWhenHitStats[i]))) continue;
+                uint resistance = i switch
+                {
+                    0 => Stat.BaseFireDamageResistancePct,
+                    1 => Stat.BaseColdDamageResistancePct,
+                    _ => Stat.BaseLightningDamageResistancePct,
+                };
+                QueueDebuff(ExposureBuffRows[i],
+                    new Dictionary<uint, int> { [resistance] = DefaultExposure }, ExposureSeconds);
+            }
+        }
+        if (chaos > 0 && Roll(Stat.InflictedWithWitherFor2SecondsOnTakingChaosDamageFromHitChancePct))
+            QueueDebuff(WitheredBuffRow,
+                new Dictionary<uint, int> { [Stat.ChaosDamageTakenPlusPct] = 6 }, 2);
     }
 
     static int ShareHitWithMarkedTargetLocked(Player player, int damage, double now)
@@ -477,7 +533,7 @@ public static partial class Game
         if (player.PlayerMana < manaBefore)
             player.Frames.Area?.Life.ChangedMana(player, InstanceProtocol.LifeReasonDegen);
         if (lifeLost > 0)
-            player.Frames.Area?.Life.ChangedLife(player, InstanceProtocol.LifeReasonDegen);
+            player.Frames.Area?.Life.LosingLife(player, InstanceProtocol.LifeReasonDegen);
         if (!protectsMana && lifeLost > 0) player.EnergyShield.Interrupt(at);
         return lifeLost;
     }

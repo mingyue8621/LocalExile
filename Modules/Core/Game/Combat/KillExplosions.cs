@@ -138,9 +138,11 @@ public static partial class Game
     internal static bool WasWarcryTaunted(SpawnedMonster monster, uint caster, double now) =>
         WarcryTauntedUntil.TryGetValue(monster, out var taunt) && taunt.Caster == caster && now < taunt.Until;
 
-    static void CaptureAttackKillExplosionLocked(SpawnedMonster victim, IReadOnlyDictionary<uint, int> stats, bool wand = false)
+    static void CaptureAttackKillEffectsLocked(SpawnedMonster victim, IReadOnlyDictionary<uint, int> stats, bool wand = false)
     {
         if (victim.Life != 0 || !victim.Hostile) return;
+        if (stats.GetValueOrDefault(Stat.ChanceToGainOnslaughtOnKillWithAttacksPct) is int chance and > 0)
+            AttackKillOnslaughts.AddOrUpdate(victim, new(chance));
         int physical = stats.GetValueOrDefault(Stat.EnemiesExplodeOnDeathByAttackFor10PctLifeAsPhysicalDamage);
         int chaos = wand ? stats.GetValueOrDefault(Stat.EnemiesExplodeOnDeathByWandHitFor25PctLifeAsChaosDamagePctChance) : 0;
         if (physical > 0 || chaos > 0)
@@ -243,12 +245,13 @@ public static partial class Game
             playerIgnite: playerOwned, ownIgnite: playerOwned, playerStats: playerStats, skillStats: skillStats);
     }
 
+    // Call it before the hit is applied.
     internal static StunHit SecondaryExplosionStun(Player player, int sourceEffect, SpawnedMonster target,
         int damage, DamagePacket mitigated, bool critical, IReadOnlyDictionary<uint, int> playerStats,
-        IReadOnlyDictionary<uint, int>? skillStats, uint lifeBefore, bool playerOwned)
+        IReadOnlyDictionary<uint, int>? skillStats, bool playerOwned)
     {
         var stun = OwnerStun(player, sourceEffect, target, damage, mitigated, melee: false, spell: false, critical,
-            playerStats, skillStats, lifeBefore, localStunReduction: 0, weaponClass: "");
+            playerStats, skillStats, localStunReduction: 0, weaponClass: "");
         return playerOwned ? stun : stun with { Owner = null };
     }
 
@@ -335,7 +338,7 @@ public static partial class Game
             {
                 int multiplier = CriticalHitMultiplier(DamageModel.BaseCriticalStrikeMultiplier
                     + (long)Get(Stat.BaseCriticalStrikeMultiplierPlus), ownerStats, source?.Skill);
-                criticalMultiplier = CriticalMultiplierOn(enemy, multiplier, now, ownerStats, source?.Skill);
+                criticalMultiplier = CriticalMultiplierOn(enemy, multiplier, now, ownerStats, source?.Skill, player);
                 damage = DamageModel.CriticalDamage(damage, criticalMultiplier);
             }
             var taken = new HitTakenRules(0, witheredElemental, false);
@@ -346,7 +349,12 @@ public static partial class Game
             void LeechFromHit() => LeechOnHitTargetLocked(player, enemy,
                 MonsterTakenComponents(enemy, resisted, spell: false, now, taken), damage, leech!, id, critical: critical);
             var targetCull = cull
-                ?? Cull.Of(hitOwned ? ownerStats : null, source?.Skill, critical, spell: false, weaponHit: false);
+                ?? Cull.Of(hitOwned ? ownerStats : null, source?.Skill, critical, spell: false, weaponHit: false)
+                    with { OnlyKillsFrozen = ownerStats.GetValueOrDefault(Stat.HitsCanOnlyKillFrozenEnemies) > 0 };
+            // Before the hit is applied: its stun can give it Culling Strike.
+            var stun = SecondaryExplosionStun(player, source?.Effect ?? -1, enemy, damage, resisted, critical,
+                ownerStats, source?.Skill, hitOwned);
+            if (hitOwned) targetCull = StunCullsLocked(ref stun, targetCull, enemy, ownerStats, source?.Skill, now, rng);
             if (ApplyTypedMonsterHitLocked(player, enemy, damage, chaosDamage,
                 allyAt: at, cull: targetCull, critical: critical, onAccepted: leech is null ? null : LeechFromHit,
                 playerStats: hitOwned ? ownerStats : null, breakdown: resisted) is not { } hit)
@@ -383,10 +391,8 @@ public static partial class Game
                     ApplySecondaryExplosionOnHitLocked(player, id, enemy, resisted, critical, criticalMultiplier,
                         ownerStats, source?.Skill, -1, hitOwned, at, now, rng, poison, blind,
                         playerHit: hitOwned, playerAilmentOwned: hitOwned);
-                    var stun = SecondaryExplosionStun(player, source?.Effect ?? -1, enemy, damage, resisted, critical,
-                        ownerStats, source?.Skill, lifeBefore, hitOwned);
-                    stunMs = RollActionHitRecoveryLocked(player, id, enemy, stun, now, rng);
                 }
+                stunMs = RollActionHitRecoveryLocked(player, id, enemy, stun, now, rng);
                 if (enemy.NativeKnockbackPending is not null || stunMs > 0 || hit.Life == 0)
                 {
                     var targetAt = enemy.Walk.Position(now);
@@ -640,7 +646,7 @@ public static partial class Game
         {
             if (pct <= 0) return;
             double raw = corpse.MaxLife * (double)pct / 100;
-            explosions.Add((SecondaryKillExplosionPacket(corpse.MaxLife, kind, pct, playerStats, conversion),
+            explosions.Add((ApplyRoilingTempest(SecondaryKillExplosionPacket(corpse.MaxLife, kind, pct, playerStats, conversion), Get),
                 DamagePacket.Of(kind, raw, raw), reach));
         }
         AddExplosion(DamageType.Physical, percent);
@@ -685,14 +691,17 @@ public static partial class Game
             {
                 var (packet, basis, reach) = explosions[i];
                 if (distance > reach) continue;
+                bool rollLightning = Get(Stat.KeystoneLightningPurist) != 0
+                    && packet[DamageType.Lightning].Min != packet[DamageType.Lightning].Max;
                 var added = PoachersAddedPhysical(m, now);
                 DamagePacket contact;
-                if (added.IsZero) contact = hitRolls.WithPerHitChances(packet, rng);
+                if (added.IsZero) contact = rollLightning ? hitRolls.RollBeforeDamageMultiplier(packet, rng)
+                    : hitRolls.WithPerHitChances(packet, rng);
                 else
                 {
                     var addedPacket = PlayerHitDamage.Resolve(DamagePacket.Of(DamageType.Physical, added), Get,
                         conversion, spell: false, area: true, secondary: true);
-                    contact = packet.PendingChaosGain.IsZero && addedPacket.PendingChaosGain.IsZero && hitRolls.MoreAreaDamageChance <= 0
+                    contact = !rollLightning && packet.PendingChaosGain.IsZero && addedPacket.PendingChaosGain.IsZero && hitRolls.MoreAreaDamageChance <= 0
                         ? packet.Add(addedPacket.Roll(rng))
                         : hitRolls.RollWithExtraRolls(packet.Add(addedPacket), rng, 0);
                 }
@@ -956,27 +965,32 @@ public static partial class Game
     static void ResolveZombieKillExplosionLocked(Player player, uint corpseId, SpawnedMonster corpse,
         GolemState.Golem zombie, double now)
     {
-        if (!corpse.Hostile || player.Closed || player.LeavingArea || player.PlayerLife == 0
-            || HardcoreProgressBlocked(player)) return;
-        var playerStats = CharacterPlayerStats(player);
-        int percent = playerStats.GetValueOrDefault(Stat.ZombieExplodeOnKillPctFireDamageToDeal);
-        if (percent <= 0) return;
-        if (corpse.CorpseConsumed || !ReferenceEquals(player.Area.Monsters.GetValueOrDefault(corpseId), corpse)) return;
+        int percent = CharacterPlayerStats(player).GetValueOrDefault(Stat.ZombieExplodeOnKillPctFireDamageToDeal);
+        ResolveOwnedKillExplosionLocked(player, corpseId, corpse, zombie, now, DamageType.Fire, percent,
+            KillExplosionAo, "zombie fire kill explosion", MinionFireRadius(zombie, 22));
+    }
+
+    static void ResolveOwnedKillExplosionLocked(Player player, uint corpseId, SpawnedMonster corpse,
+        GolemState.Golem fighter, double now, DamageType type, int percent, string art, string label, double radius)
+    {
+        if (percent <= 0 || !corpse.Hostile || player.Closed || player.LeavingArea || player.PlayerLife == 0
+            || HardcoreProgressBlocked(player) || corpse.CorpseConsumed
+            || !ReferenceEquals(player.Area.Monsters.GetValueOrDefault(corpseId), corpse)) return;
         var at = corpse.Walk.Position(now);
         corpse.CorpseConsumed = true;
         player.Area.Monsters.Remove(corpseId);
-        player.Minions.OutputQueue.Add(new([], "zombie kill explosion removes corpse", WorldId: corpseId, RemovesObject: true));
+        player.Minions.OutputQueue.Add(new([], $"{label} removes corpse", WorldId: corpseId, RemovesObject: true));
         if (player.Connection.Connected && TakeExplosionArt(player, now))
-            QueueExplosionEffect(player, at, KillExplosionAo, "zombie fire kill explosion");
-        double factor = MinionAreaDamageFactor(zombie.Monster, DamageType.Fire, zombie.Own)
-            * MinionNecromancerCorpseDamage(zombie.Monster.Effects)
-            * (1 + 0.04 * (zombie.CombatCharges?.Held(ChargeType.Frenzy) ?? 0));
+            QueueExplosionEffect(player, at, art, label);
+        var playerStats = CharacterPlayerStats(player);
+        double factor = MinionAreaDamageFactor(fighter.Monster, type, fighter.Own)
+            * MinionNecromancerCorpseDamage(fighter.Monster.Effects)
+            * (1 + 0.04 * MinionEffectiveCharges(fighter, playerStats, fighter.Monster.Effects.Stats, ChargeType.Frenzy));
         if (factor <= 0) return;
         double raw = corpse.MaxLife * (percent / 100d) * factor;
-        var packet = DamagePacket.Of(DamageType.Fire, raw, raw);
-        var penetration = Penetration.Of(zombie.Monster.Effects.Stats, Stats, attack: false, zombie.Own);
-        double radius = MinionFireRadius(zombie, 22);
-        int cannotPenetrate = zombie.Monster.Effects[Stat.CannotPenetrateOrIgnoreElementalResistances];
+        var packet = DamagePacket.Of(type, raw, raw);
+        var penetration = Penetration.Of(fighter.Monster.Effects.Stats, Stats, attack: false, fighter.Own);
+        int cannotPenetrate = fighter.Monster.Effects[Stat.CannotPenetrateOrIgnoreElementalResistances];
         foreach (var (targetId, target) in player.Area.MonstersNear(at, radius))
         {
             if (!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable
@@ -990,8 +1004,8 @@ public static partial class Game
                 CommitBossStage(player, targetId, target, now);
                 hit = hit with { StageStarts = false };
             }
-            CommitMinionHitLocked(player, targetId, target, hit, damage, now, "zombie fire kill explosion",
-                source: zombie.Monster, skill: zombie.Own, fighter: zombie, secondary: true);
+            CommitMinionHitLocked(player, targetId, target, hit, damage, now, label,
+                source: fighter.Monster, skill: fighter.Own, fighter: fighter, secondary: true);
         }
     }
 

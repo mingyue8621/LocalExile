@@ -151,7 +151,7 @@ public static class HitReaction
             }
             // Bleeding Mastery ("X% chance to Aggravate Bleeding on targets you Stun with Attack Hits"):
             // settle elapsed bleed damage before aggravating, and only aggravate bleeds that existed before this hit.
-            if (hit.AggravateBleedChance > 0 && !m.Dead && m.Life > 0 && m.Bleeds.Stacks == 1 && m.Bleeds.Burning)
+            if (hit.AggravateBleedChance > 0 && !m.Dead && m.Life > 0 && m.Bleeds.StackLimitAt(now) == 1 && m.Bleeds.Burning)
             {
                 Game.SettleBleeding(m, now);
                 if (m.Bleeds.HasActiveUpTo(hit.AggravateBleedsUpTo)
@@ -225,7 +225,7 @@ public static partial class Game
         IReadOnlyDictionary<uint, int>? own, double now, Random random)
     {
         if (playerStats.GetValueOrDefault(Stat.StunsHaveCullingStrike) + (own?.GetValueOrDefault(Stat.StunsHaveCullingStrike) ?? 0) <= 0
-            || stun.Damage <= 0 || stun.Failed || stun.Blocked || cull.CannotKill)
+            || stun.Damage <= 0 || stun.Failed || stun.Blocked || cull.PreventsKill(m, now))
             return cull;
         bool hasEnergyShield = (stun.HasEnergyShield ?? MonsterHasEnergyShieldForStunLocked(m, consumeDepleted: false, at: now))
             && m.Effects[Stat.KeystoneEldritchBattery] == 0;

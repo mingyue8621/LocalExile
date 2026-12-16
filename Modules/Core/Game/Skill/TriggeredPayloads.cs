@@ -65,6 +65,27 @@ public static partial class Game
             if (ctx.Current()) await StartBloodRage(ctx.Player, ctx.SkillId);
         });
 
+    // Pacts are Triggerable: a triggered one empowers and burdens as a cast one does, without its cast time. A Pact draws
+    // nothing of its own: the client gives it its charges when its action ends, so it needs the action (0x1ce) to
+    // empower the next spells it draws (Pact of Beidat's spiral). Triggered, so the client takes it although the skill is
+    // skill_unusable by hand (0x141ef22b0). A driver that announces its own action (linked triggers, Focus) binds the token.
+    static Action? PreparePactRoute(TriggerPayloadContext ctx) =>
+        ctx.AllowDead ? null : () =>
+        {
+            if (!ctx.Current()) return;
+            var player = ctx.Player;
+            if (ctx.Options.ActionToken is not { HasAction: true })
+            {
+                bool lockstep = player.Connection.LockstepClient;
+                ushort sequence = NextLockstepSequence(player);
+                if (!lockstep) sequence &= 0x7fff;
+                ctx.Session.World(player.Id, InstanceProtocol.InstantAction(player.Id, ctx.SkillId, ctx.Aim.X, ctx.Aim.Y,
+                    sequence: sequence, flags: lockstep ? (ushort)0x101 : (ushort)0, triggered: true),
+                    $"0x01ce trigger casts Pact 0x{ctx.SkillId:x4} at {ctx.Aim}");
+            }
+            StartPact(ctx.Session, ctx.SkillId, ctx.Gem, ctx.Aim);
+        };
+
     static Action? PrepareWintryBlastRoute(TriggerPayloadContext ctx)
     {
         if (ctx.AllowDead || CharacterPlayerStats(ctx.Player).GetValueOrDefault(Stat.YourMovementSkillsAreDisabled) != 0)
@@ -200,7 +221,8 @@ public static partial class Game
             var critical = ctx.Options.CriticalRollFactory is { } factory ? factory() : captured!;
             ReleaseArrowRain(ctx.Session, ctx.SkillId, ctx.Skill, ctx.Aim, critical, 0,
                 transform: ctx.Options.OffenseTransform,
-                podDamageFactor: ctx.Options.ArrowRainPodDamageFactor);
+                podDamageFactor: ctx.Options.ArrowRainPodDamageFactor,
+                additionalArrows: TakeMinionArrows(ctx.Player, MinionArrowsFor(ctx.Player, ctx.Gem.Effect)));
             ctx.Options.ReleaseCompleted?.Invoke(true);
         };
     }
@@ -209,6 +231,8 @@ public static partial class Game
     {
         if (ctx.AllowDead) return null;
         string effectId = SkillsFor(ctx.Player).EffectId(ctx.Gem.Effect)!;
+        if (effectId == PetrificationStatueEffect)
+            return () => _ = CastPetrificationStatue(ctx.Player, ctx.SkillId, ctx.Aim, ctx.Current);
         return () => CastZoneSpell(ctx.Player, effectId, ctx.SkillId, ctx.Aim, ctx.Current);
     }
 
@@ -383,23 +407,24 @@ public static partial class Game
         {
             var origin = ctx.BrandOrigin ?? player.Walk.Position(AreaTime(player));
             ctx.Session.ScheduleTimedAreaSpell(ctx.Skill, ctx.Aim, 0, 0, 0xffff, ctx.Current, critical,
-                sacrifice, 1, 0, origin, ctx.AllowDead);
+                sacrifice, 1, 0, origin, ctx.AllowDead, extraUnnerveOnHit: ctx.Options.UnnerveOnHit);
             foreach (var area in SpellCascadeAreas(player, ctx.Skill.Effect, ctx.Gem.Stats, origin, ctx.Aim))
                 ctx.Session.ScheduleTimedAreaSpell(ctx.Skill, area, 0, 0, 0xffff, ctx.Current, critical,
-                    sacrifice, 1, 0, origin, ctx.AllowDead);
+                    sacrifice, 1, 0, origin, ctx.AllowDead, extraUnnerveOnHit: ctx.Options.UnnerveOnHit);
         };
     }
 
     static Action? PreparePlacedArcRoute(TriggerPayloadContext ctx) =>
         () => ScheduleTriggeredArc(ctx.Player, ctx.Session, ctx.Skill, ctx.Aim, ctx.BrandOrigin, ctx.Current,
-            ctx.PreferredTarget, ctx.BrandedTarget);
+            ctx.PreferredTarget, ctx.BrandedTarget, extraUnnerveOnHit: ctx.Options.UnnerveOnHit);
 
     static Action? PrepareStormCallRoute(TriggerPayloadContext ctx)
     {
         var sacrifice = new SacrificeUse(ctx.Player, ctx.SkillId, ctx.Skill.Effect, ctx.Skill.Gem, triggered: true);
         var critical = CaptureSkillCriticalRoll(ctx.Player, ctx.SkillId);
         return () => ctx.Session.Enqueue(() => TriggerStormCall(ctx.Player, ctx.SkillId, ctx.Skill, ctx.Aim,
-            ctx.BrandOrigin, critical, sacrifice, ctx.Current, ctx.AllowDead, ctx.BrandedTarget));
+            ctx.BrandOrigin, critical, sacrifice, ctx.Current, ctx.AllowDead, ctx.BrandedTarget,
+            extraUnnerveOnHit: ctx.Options.UnnerveOnHit));
     }
 
     static Action? PrepareFallingStormRoute(TriggerPayloadContext ctx)
@@ -415,7 +440,8 @@ public static partial class Game
 
             void Schedule((int X, int Y) at) =>
                 ctx.Session.ScheduleFallingStorm(ctx.Skill, at, 0, ctx.Current, use, critical,
-                    brandedTarget: ctx.BrandedTarget, triggered: true, allowDead: ctx.AllowDead);
+                    brandedTarget: ctx.BrandedTarget, triggered: true, allowDead: ctx.AllowDead,
+                    extraUnnerveOnHit: ctx.Options.UnnerveOnHit);
         };
     }
 
@@ -429,14 +455,23 @@ public static partial class Game
         ProjectileUse? Build()
         {
             var critical = ctx.Options.CriticalRollFactory is { } factory ? factory() : captured!;
-            var use = CaptureGemProjectile(ctx.Player, ctx.Session, ctx.SkillId, ctx.Skill, ctx.Aim, critical,
-                from: ctx.BrandOrigin, sacrifice: sacrifice);
+            var use = CaptureGemProjectile(ctx.Player, ctx.Session, ctx.SkillId, ctx.Skill, ctx.Aim, critical, weaponHand: null,
+                from: ctx.BrandOrigin, sacrifice: sacrifice,
+                additionalArrows: TakeMinionArrows(ctx.Player, MinionArrowsFor(ctx.Player, ctx.Gem.Effect)));
             if (ctx.Options.ClientDrawnVolley)
                 use = ClientDrawnVolley(ctx.Player, ctx.Session, ctx.SkillId, ctx.Skill, use, 0, 0);
             if (ctx.AllowDead && use.CanEmit is not null)
                 use = use with { CanEmit = Valid };
             var offense = (ProjectileOffense)use.Payload!;
             if (ctx.Options.OffenseTransform is { } transform) offense = transform(offense);
+            if (ctx.Options.UnnerveOnHit)
+            {
+                var updated = new Dictionary<uint, int>(offense.SkillStats)
+                {
+                    [Stat.ChanceToUnnerveOnHitPct] = 100,
+                };
+                offense = offense with { SkillStats = updated };
+            }
             return use with
             {
                 Payload = offense with
@@ -471,7 +506,7 @@ public static partial class Game
         return () => ctx.Session.ScheduleSpatialSpell(ctx.Skill,
             ctx.BrandOrigin ?? ctx.Player.Walk.Position(AreaTime(ctx.Player)), ctx.Aim, 0,
             ctx.Current, sacrifice, critical, brandedTarget: ctx.BrandedTarget, targetId: ctx.PreferredTarget,
-            allowDead: ctx.AllowDead);
+            allowDead: ctx.AllowDead, extraUnnerveOnHit: ctx.Options.UnnerveOnHit);
     }
 
     static Action? PrepareDarkBargainRoute(TriggerPayloadContext ctx)
@@ -483,7 +518,7 @@ public static partial class Game
         {
             if (ctx.Current())
                 ctx.Session.Enqueue(() => DarkBargainTriggeredCast(ctx.Player, ctx.Session, ctx.SkillId, ctx.Skill,
-                    ctx.Aim, ctx.Current, sacrifice, critical, ctx.BrandOrigin));
+                    ctx.Aim, ctx.Current, sacrifice, critical, ctx.BrandOrigin, extraUnnerveOnHit: ctx.Options.UnnerveOnHit));
         };
     }
 
@@ -508,13 +543,14 @@ public static partial class Game
                 ? AreaSkillHitForUse(null, player, ctx.SkillId, ctx.Skill,
                     origin, ctx.Aim, immediate: true,
                     targetId: IsBloodTendrils(effect) ? ctx.PreferredTarget : 0,
-                    triggeredCurrent: ctx.Current, brandedTarget: ctx.BrandedTarget)
+                    triggeredCurrent: ctx.Current, brandedTarget: ctx.BrandedTarget,
+                    extraUnnerveOnHit: ctx.Options.UnnerveOnHit)
                 : Task.CompletedTask);
         return () => session.Enqueue(() => ctx.Current() && ctx.Skill.Name is not null
-            ? AreaSkillHit(player, ctx.SkillId, ctx.Skill,
+            ? AreaSkillHitForUse(null, player, ctx.SkillId, ctx.Skill,
                 player.Walk.Position(AreaTime(player)), ctx.Aim, immediate: true,
                 targetId: IsBloodTendrils(effect) ? ctx.PreferredTarget : 0,
-                triggeredCurrent: ctx.Current)
+                triggeredCurrent: ctx.Current, extraUnnerveOnHit: ctx.Options.UnnerveOnHit)
             : Task.CompletedTask);
     }
 

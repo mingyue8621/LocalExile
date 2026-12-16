@@ -35,17 +35,26 @@ public static partial class Game
 
     static readonly RuleTable<SkillCatalog, IReadOnlyDictionary<uint, int>> TemporalChainsOnHitStats = new();
 
+    // Untimed callers use positive infinity as the sentinel for the current aggregate.
+    static int HitCurseStat(SpawnedMonster monster, uint stat, double at) =>
+        monster.ExistingCurses is not { } curses || double.IsNaN(at) ? 0
+            : double.IsPositiveInfinity(at) ? curses[stat] : curses.StatsAt(at).GetValueOrDefault(stat);
+
     static int ProjectileCurseStat(SpawnedMonster target, uint stat, double now)
     {
-        if (!target.HasCurses || target.Curses[stat] == 0) return 0;
-        target.Curses.Expire(now, rewardSouls: target is { Hostile: true, Dead: false, Life: > 0 });
-        return target.Curses[stat];
+        if (target.ExistingCurses is not { } curses || double.IsNaN(now) || curses[stat] == 0) return 0;
+        if (double.IsFinite(now)) curses.Expire(now, rewardSouls: target is { Hostile: true, Dead: false, Life: > 0 });
+        return HitCurseStat(target, stat, now);
     }
 
     static DamageRange PoachersAddedPhysical(SpawnedMonster target, double now)
     {
-        int max = ProjectileCurseStat(target, Stat.MaximumAddedPhysicalDamageTaken, now);
-        return max <= 0 ? default : new(target.Curses[Stat.MinimumAddedPhysicalDamageTaken], max);
+        if (target.ExistingCurses is not { } curses || double.IsNaN(now)
+            || curses[Stat.MaximumAddedPhysicalDamageTaken] <= 0) return default;
+        if (double.IsFinite(now)) curses.Expire(now, rewardSouls: target is { Hostile: true, Dead: false, Life: > 0 });
+        var stats = double.IsPositiveInfinity(now) ? curses.Stats : curses.StatsAt(now);
+        int max = stats.GetValueOrDefault(Stat.MaximumAddedPhysicalDamageTaken);
+        return max <= 0 ? default : new(stats.GetValueOrDefault(Stat.MinimumAddedPhysicalDamageTaken), max);
     }
 
     static bool ExternalTemporalChains(Player player, string effect) => effect == "TemporalChains"
@@ -63,8 +72,8 @@ public static partial class Game
         if (target.CurseStatsAtDeath is not null || !target.HasCurses) return;
         target.Curses.Expire(now, rewardSouls: target.Hostile);
         // MonsterCurses replaces the composed stats when a curse transfers.
-        target.CurseStatsAtDeath = target.Curses.Stats;
-        target.MarkCastersAtDeath ??= target.Curses.All.Values.Where(c => c.Mark && c.Until > now)
+        target.CurseStatsAtDeath = target.Curses.StatsAt(now);
+        target.MarkCastersAtDeath ??= target.Curses.All.Values.Where(c => c.Mark && c.IsActiveAt(now))
             .Select(c => c.Caster).ToHashSet();
     }
 
@@ -82,7 +91,7 @@ public static partial class Game
             if (!target.HasCurses) return;
             target.Curses.Expire(now, rewardSouls: target is { Hostile: true, Dead: false, Life: > 0 });
             GrantHexSoulsLocked(player, target, now);
-            stats = target.Curses.Stats;
+            stats = target.Curses.StatsAt(now);
         }
         if (stats is not { Count: > 0 }) return;
         var random = AreaRng(player);
@@ -198,7 +207,10 @@ public static partial class Game
         int chillingAreaEffect = Get(Stat.ChillingAreasAlsoGrantCurseEffectPlusPct);
         if (chillingAreaEffect != 0 && !InOwnedChillingArea(player, monster, now)) chillingAreaEffect = 0;
         int casterIncreased = CasterCurseEffect(effect, definition.Mark, playerStats, curseStats) + addedEffect + chillingAreaEffect;
-        int increased = casterIncreased + recipientEffects[Stat.CurseEffectOnSelfPlusPct];
+        if (definition.Mark && ElusiveFactor(player) > 0)
+            casterIncreased += Get(Stat.MarkSkillsCurseEffectPlusPctWhileAffectedByElusive);
+        int increased = casterIncreased + recipientEffects[Stat.CurseEffectOnSelfPlusPct]
+            + (effect == "TemporalChains" ? recipientEffects[Stat.TemporalChainsEffecivenessPlusPct] : 0);
         // Doedre's Skin supplies this modifier globally or through its legacy socketed Hex support.
         double casterMore = CurseSupportEffect(curseStats)
             * Math.Max(0, 1 + Get(Stat.CursePillarCurseEffectPlusPctFinal) / 100d);
@@ -232,6 +244,8 @@ public static partial class Game
         int sourceEffect = transferred?.SkillEffect ?? (skillSource is { Active: true } ? skillSource.Effect : 0);
         int damageTaken = GolemStat(playerStats, Stat.EnemiesDamageTakenPlusPctWhileCursed);
         int hinder = Get(Stat.EnemiesYouCurseHave15PctHinder) != 0 ? 15 : 0;
+        int hinderRegeneration = Math.Clamp(-Get(Stat.EnemiesYouHinderHaveLifeRegenerationRatePlusPct), 0, 100);
+        int hinderChaosTaken = Math.Max(0, Get(Stat.HinderEnemyChaosDamageTakenPlusPct));
         bool unnerves = casterId is null && Get(Stat.EnemiesYouCurseAreUnnerved) != 0;
         bool preventsCritical = Get(definition.Mark ? Stat.MarkedEnemiesCannotDealCriticalStrikes : Stat.HexedEnemiesCannotDealCriticalStrikes) != 0;
         int limit = curseLimit ?? CurseLimit(player, playerStats);
@@ -243,12 +257,33 @@ public static partial class Game
         double amplifiesAt = amplify == 0 ? double.PositiveInfinity : now + (until - now) / 2;
         double maledictionAt = !hexUnaffected && !definition.Mark && double.IsFinite(until) && Get(Stat.WhileCurseIs33PctExpiredMalediction) != 0
             ? now + (until - now) / 3 : double.PositiveInfinity;
+        bool lateStages = !hexUnaffected && !definition.Mark && double.IsFinite(until) && until > now;
+        int lateHinder = lateStages ? Get(Stat.WhileCurseIs25PctExpiredHinderEnemyPct) : 0;
+        double lateHinderAt = lateHinder > 0 ? now + (until - now) / 4 : double.PositiveInfinity;
+        int lateDamageTaken = lateStages ? Get(Stat.WhileCurseIs75PctExpiredEnemyDamageTakenPlusPct) : 0;
+        double lateDamageTakenAt = lateDamageTaken > 0 ? now + (until - now) * .75 : double.PositiveInfinity;
+        bool ownHex = !aura && !definition.Mark && !hexUnaffected && more > 0;
+        double gainsAt = ownHex && Get(Stat.NonAuraHexesGain20PctEffectPerSecond) != 0 ? now + 1 : double.PositiveInfinity;
+        int gained = 0;
+        int endsAtEffect = ownHex && Get(Stat.HexesExpireOnReaching200PctEffect) != 0
+            ? Math.Max(1, 200 + Get(Stat.HexRemoveAtEffectVariance)) : 0;
         bool amplified = false;
         if (transferred is not null)
         {
             until = RecipientEffectTime.RetimedDeadline(transferred.Until, now, transferred.Rate, rate);
             amplifiesAt = RecipientEffectTime.RetimedDeadline(transferred.AmplifiesAt, now, transferred.Rate, rate);
             maledictionAt = RecipientEffectTime.RetimedDeadline(transferred.MaledictionAt, now, transferred.Rate, rate);
+            lateHinder = hexUnaffected ? 0 : transferred.LateHinderPct;
+            lateHinderAt = lateHinder > 0
+                ? RecipientEffectTime.RetimedDeadline(transferred.LateHinderAt, now, transferred.Rate, rate)
+                : double.PositiveInfinity;
+            lateDamageTaken = hexUnaffected ? 0 : transferred.LateDamageTaken;
+            lateDamageTakenAt = lateDamageTaken > 0
+                ? RecipientEffectTime.RetimedDeadline(transferred.LateDamageTakenAt, now, transferred.Rate, rate)
+                : double.PositiveInfinity;
+            gained = ownHex ? transferred.Gained : 0;
+            gainsAt = ownHex ? transferred.GainsAt : double.PositiveInfinity;
+            endsAtEffect = ownHex ? transferred.EndsAtEffect : 0;
             soulAt = transferred.SoulAt > now
                 ? RecipientEffectTime.RetimedDeadline(transferred.SoulAt, now, transferred.Rate, rate)
                 : double.PositiveInfinity;
@@ -261,11 +296,13 @@ public static partial class Game
         var magnitude = new MonsterCurses.Magnitude(baseStats, increased, more, amplify);
         int received = DyingBreathCurseEffect(monster);
         monster.Curses.SetReceivedCurseEffect(received);
-        if (received != 0) stats = magnitude.Scale(received, amplified);
+        int extraEffect = ActorScale.Saturate((long)received + gained);
+        if (extraEffect != 0) stats = magnitude.Scale(extraEffect, amplified);
         bool preventsRegeneration = definition.Mark && Get(Stat.MarkedEnemiesCannotRegenerateLife) != 0;
         if (aura && monster.Curses.FindApplication(caster, effect, ignoresLimit) is { Aura: true } existing
             && existing.Skill == skill && existing.ExpandedCapacity == expandedCapacity && existing.CursedDamageTaken == damageTaken
             && existing.HinderPct == hinder
+            && existing.HinderRegenerationReduction == hinderRegeneration && existing.HinderChaosTaken == hinderChaosTaken
             && existing.Unnerves == unnerves
             && existing.PreventsCriticalStrikes == preventsCritical && existing.IgnoresLimit == ignoresLimit
             && existing.PreventsEnergyShieldRecharge == preventsRecharge
@@ -302,6 +339,8 @@ public static partial class Game
             CursedDamageTaken = damageTaken,
             LifeRegenerationPct = Get(Stat.EnemiesCursedByYouHaveLifeRegenerationRatePlusPct),
             HinderPct = hinder,
+            HinderRegenerationReduction = hinderRegeneration,
+            HinderChaosTaken = hinderChaosTaken,
             Unnerves = unnerves,
             PreventsCriticalStrikes = preventsCritical,
             PreventsEnergyShieldRecharge = preventsRecharge,
@@ -317,10 +356,17 @@ public static partial class Game
             AmplifiesAt = amplified ? double.PositiveInfinity : amplifiesAt,
             EffectMagnitude = magnitude,
             HasAmplified = amplified,
-            AmplifiedStats = amplify == 0 || amplified ? null : magnitude.Scale(monster.Curses.ReceivedCurseEffect, true),
+            AmplifiedStats = amplify == 0 || amplified ? null : magnitude.Scale(extraEffect, true),
             SkillEffectSeconds = effect == PenanceMarkEffect
                 ? SkillDurationModifiers.Seconds(Own(Stat.BaseSkillEffectDuration), n => GolemStat(playerStats, n), Own) : 0,
             MaledictionAt = maledictionAt,
+            LateHinderPct = lateHinder,
+            LateHinderAt = lateHinderAt,
+            LateDamageTaken = lateDamageTaken,
+            LateDamageTakenAt = lateDamageTakenAt,
+            Gained = gained,
+            GainsAt = gainsAt,
+            EndsAtEffect = endsAtEffect,
             SoulAt = soulAt,
             AlchemistGround = effect == "AlchemistsMark" ? AlchemistGroundFor(player, curseStats, playerStats) : null,
             TriggerOnEnd = endTrigger,
@@ -345,18 +391,15 @@ public static partial class Game
             uint source = monster.ObjectId;
             int epoch = player.IncomingHitEpoch;
             var area = player.Area;
-            var recipient = PlayerStatValues(player);
             var reflectedStats = PlayerHexStats(effect, curseStats, 1);
             double effectiveMore = casterMore * effectMultiplier * (hexMaster ? .8 : 1)
                 * Math.Max(0, 1 + curseStats.GetValueOrDefault(Stat.CurseEffectPlusPctFinalVsPlayers) / 100d);
-            double reflectedDuration = Math.Max(0, 1 + recipient.GetValueOrDefault(Stat.SelfCurseDurationPlusPct) / 100d);
-            if (reflectedDuration > 0)
-                _ = AreaFrames.Start(() => ReferenceEquals(player.Area, area) && player.IncomingHitEpoch == epoch
-                    && area.Monsters.GetValueOrDefault(source) == monster
-                    ? ApplyPlayerDebuff(player, definition.Buff, source, reflectedStats,
-                        hexMaster ? double.PositiveInfinity : seconds * reflectedDuration,
-                        holder: null, casterIncreased: casterIncreased, casterMore: effectiveMore, canReflect: false)
-                    : Task.CompletedTask);
+            _ = AreaFrames.Start(() => ReferenceEquals(player.Area, area) && player.IncomingHitEpoch == epoch
+                && area.Monsters.GetValueOrDefault(source) == monster
+                ? ApplyPlayerDebuff(player, definition.Buff, source, reflectedStats,
+                    hexMaster ? double.PositiveInfinity : seconds,
+                    holder: null, casterIncreased: casterIncreased, casterMore: effectiveMore, canReflect: false)
+                : Task.CompletedTask);
         }
         if (curse.Mark)
         {
@@ -402,24 +445,36 @@ public static partial class Game
 
     static readonly ConcurrentDictionary<string, uint> CurseEffectStats = new();
 
+    // Item curses and scripted allies can apply raw curse stats without going through a supported gem.
+    // Read the named bonus here for both paths. Sniper's Mark retains its old Projectile Weakness input.
+    static uint NamedCurseEffect(string effect) => effect switch
+    {
+        "WarlordsMark" => Stat.WarlordsMarkCurseEffectPlusPct,
+        "AssassinsMark" => Stat.AssassinsMarkCurseEffectPlusPct,
+        "SnipersMark" => Stat.ProjectileWeaknessCurseEffectPlusPct,
+        "PoachersMark" => Stat.PoachersMarkCurseEffectPlusPct,
+        "AlchemistsMark" => Stat.AlchemistsMarkCurseEffectPlusPct,
+        _ => CurseEffectStats.GetOrAdd(effect, static key => Stat.Of(ReservationStatName(key) + "_curse_effect_+%")),
+    };
+
     static int CasterCurseEffect(string effect, bool mark, IReadOnlyDictionary<uint, int> caster,
         IReadOnlyDictionary<uint, int> curse)
     {
         int Get(uint stat) => caster.GetValueOrDefault(stat) + curse.GetValueOrDefault(stat);
-        uint effectStat = CurseEffectStats.GetOrAdd(effect, static key => Stat.Of(ReservationStatName(key) + "_curse_effect_+%"));
         return Get(Stat.CurseEffectPlusPct) + Get(Stat.Of(mark ? "mark_effect_+%" : "hex_effect_+%"))
             + (mark ? Get(Stat.MarkSkillsCurseEffectPlusPct) : 0)
-            + Get(effectStat);
+            + Get(NamedCurseEffect(effect));
     }
 
     static double CurseSupportEffect(IReadOnlyDictionary<uint, int> curse) =>
         Math.Max(0, 1 + curse.GetValueOrDefault(Stat.SupportBlasphemyCurseEffectPlusPctFinal) / 100d)
         * Math.Max(0, 1 + curse.GetValueOrDefault(Stat.SupportHextouchCurseEffectPlusPctFinal) / 100d);
 
-    static double PlayerHexMultiplier(IReadOnlyDictionary<uint, int> curse, IReadOnlyDictionary<uint, int> recipient,
+    static double PlayerHexMultiplier(string effect, IReadOnlyDictionary<uint, int> curse, IReadOnlyDictionary<uint, int> recipient,
         int casterIncreased, double casterMore) =>
         casterMore
-        * Math.Max(0, 1 + (casterIncreased + (long)recipient.GetValueOrDefault(Stat.CurseEffectOnSelfPlusPct)) / 100d)
+        * Math.Max(0, 1 + (casterIncreased + (long)recipient.GetValueOrDefault(Stat.CurseEffectOnSelfPlusPct)
+            + (effect == "TemporalChains" ? recipient.GetValueOrDefault(Stat.TemporalChainsEffecivenessPlusPct) : 0)) / 100d)
         * Math.Max(0, 1 + recipient.GetValueOrDefault(Stat.CurseEffectOnSelfPlusPctFinal) / 100d)
         * Math.Max(0, 1 + curse.GetValueOrDefault(Stat.CurseEffectPlusPctFinalVsPlayers) / 100d);
 
@@ -443,15 +498,12 @@ public static partial class Game
         if (times.TryGetValue(row, out var applied) && ReferenceEquals(applied.Area, area) && applied.At == now) return;
         times[row] = (area, now);
 
-        var recipient = PlayerStatValues(player);
         var stats = PlayerHexStats(effect, curseStats, 1);
         double effectiveMore = casterMore * Math.Max(0, 1 + curseStats.GetValueOrDefault(Stat.CurseEffectPlusPctFinalVsPlayers) / 100d);
-        double duration = Math.Max(0, 1 + recipient.GetValueOrDefault(Stat.SelfCurseDurationPlusPct) / 100d);
-        if (duration == 0) return;
 
         var lifetime = CombatLifetime;
         _ = player.Frames.Run(() => CurrentGameWork && ReferenceEquals(lifetime, CombatLifetime) && ReferenceEquals(area, player.Area)
-            ? AddPlayerDebuff(player, row, player.Id, stats, seconds * duration, endsOnDeath: true,
+            ? AddPlayerDebuff(player, row, player.Id, stats, seconds, endsOnDeath: true,
                 casterIncreased: casterIncreased, casterMore: effectiveMore)
             : Task.CompletedTask);
     }
@@ -533,11 +585,11 @@ public static partial class Game
 
     static void TransferMarksOnDeathLocked(Player player, SpawnedMonster dead, double now)
     {
-        dead.MarkCastersAtDeath ??= dead.Curses.All.Values.Where(c => c.Mark && c.Until > now)
+        dead.MarkCastersAtDeath ??= dead.Curses.All.Values.Where(c => c.Mark && c.IsActiveAt(now))
             .Select(c => c.Caster).ToHashSet();
         const int radius = 30;
         var at = dead.Walk.Position(now);
-        foreach (var mark in dead.Curses.All.Values.Where(c => c.Mark && c.TransferChance > 0 && c.Until > now).ToArray())
+        foreach (var mark in dead.Curses.All.Values.Where(c => c.Mark && c.TransferChance > 0 && c.IsActiveAt(now)).ToArray())
         {
             var owner = CurseOwnerInArea(player, mark.Caster);
             if (owner is null || !RandomRolls.Chance(mark.TransferChance, 100, AreaRng(owner))) continue;
@@ -1010,7 +1062,7 @@ public static partial class Game
             int increased = CasterCurseEffect(effect, false, stats, curse) + aura.PerAuraEffectPct;
             double more = CurseSupportEffect(curse)
                 * (stats.GetValueOrDefault(Stat.KeystoneHexMaster) + curse.GetValueOrDefault(Stat.KeystoneHexMaster) != 0 ? .8 : 1);
-            double factor = PlayerHexMultiplier(curse, stats, increased, more);
+            double factor = PlayerHexMultiplier(effect, curse, stats, increased, more);
             int oldIndex = -1;
             SelfCurseAura? held = null;
             for (int i = 0; i < set.Active.Count; i++)
@@ -1219,6 +1271,7 @@ public static partial class Game
                 m.Ignites.SetExpiryRate(now, rate); m.Poisons.SetExpiryRate(now, rate); m.Ailments.SetExpiryRate(now, rate);
                 m.RetimeSourceMarks(InflictedKeys[(int)AilmentType.Poison], now, oldRate, rate);
                 RetimeGlacialCageChills(m, now, oldRate, rate);
+                RetimePetrification(player.Area, id, m, now, oldRate, rate);
                 m.Decay.SetExpiryRate(now, rate);
                 RetimeSearingBondBurns(m, now, rate);
                 if (!m.Contagion.Idle) m.Contagion.SetExpiryRate(now, rate);
@@ -1228,6 +1281,8 @@ public static partial class Game
                 m.RuleAilments.SetExpiryRate(now, rate);
                 m.SpiderWebs.SetExpiryRate(now, rate);
                 m.TauntedUntil = RecipientEffectTime.RetimedDeadline(m.TauntedUntil, now, oldRate, rate);
+                m.IntimidatedUntil = RecipientEffectTime.RetimedDeadline(m.IntimidatedUntil, now, oldRate, rate);
+                RetimeContactDebuffs(player, id, m, now, oldRate, rate);
                 m.CoveredInFrostUntil = RecipientEffectTime.RetimedDeadline(m.CoveredInFrostUntil, now, oldRate, rate);
                 if (m.CoveredInAshUntil > now)
                 {

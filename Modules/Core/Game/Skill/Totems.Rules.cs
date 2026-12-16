@@ -375,28 +375,17 @@ public static partial class Game
         if (totem is null || !totem.Alive(now) || directDamage <= 0 || !target.Hostile || target.Invulnerable
             || target.Effects[Stat.MapMonstersCannotBeLeechedFrom] != 0)
             return;
-        long extraLife = 0, extraEs = 0;
+        var (extraLife, _, extraEs) = sources.TargetBonuses(target, now);
         if (sources.Attack && target.HasCurses)
-            extraLife = Math.Max(0, target.Curses[Stat.LifeLeechOnAnyDamageWhenHitByAttackPermyriad]);
-        if (sources.LifeLeechVsBleeding > 0 && target.Bleeds.IgnitedAt(now)) extraLife += sources.LifeLeechVsBleeding;
-        if (sources.LifeLeechVsShocked > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Shock, now) > 0)
-            extraLife += sources.LifeLeechVsShocked;
-        if (sources.LifeLeechVsChilled > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0)
-            extraLife += sources.LifeLeechVsChilled;
-        if (sources.LifeLeechVsMaimed > 0 && target.MaimedUntil > now) extraLife += sources.LifeLeechVsMaimed;
-        if (sources.LifeLeechVsCursed > 0 && target.HasCurses && target.Curses.HasActive(now))
-            extraLife += sources.LifeLeechVsCursed;
-        if (sources.EnergyShieldLeechVsFrozen > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0)
-            extraEs += sources.EnergyShieldLeechVsFrozen;
-        if (sources.Spell && sources.EnergyShieldLeechFromSpellPerCurse > 0 && target.HasCurses)
-            extraEs += (long)sources.EnergyShieldLeechFromSpellPerCurse * TargetStateSnapshot.CountActiveCurses(target, now);
-        var amounts = sources.Amounts(taken, directDamage, extraLife, 0, extraEs);
-        if (critical && sources.LifeLeechOnAttackCritical > 0 && taken.MinTotal > 0)
-            amounts.Life += directDamage * (sources.LifeLeechOnAttackCritical / 10000d);
+            extraLife += Math.Max(0, target.Curses.StatsAt(now).GetValueOrDefault(Stat.LifeLeechOnAnyDamageWhenHitByAttackPermyriad));
+        var amounts = sources.TargetAmounts(target, now, taken, directDamage, extraLife + sources.TotemLifeLeech, 0, extraEs);
+        if (critical && taken.MinTotal > 0)
+            amounts.Life += directDamage * (((long)sources.LifeLeechOnAttackCritical + sources.LifeLeechOnCritical) / 10000d);
         amounts.Life += sources.OverkillLife(directDamage, targetLifeBefore);
         if (critical && sources.NoLifeLeechOnCritical || target.Effects[Stat.CannotHaveLifeLeechedFrom] != 0)
             amounts.Life = 0;
         if (target.Effects[Stat.CannotHaveEnergyShieldLeechedFrom] != 0) amounts.EnergyShield = 0;
+        ScaleTargetLeech(target.Effects, false, ref amounts.Life, ref amounts.EnergyShield);
         if (amounts.Life <= 0 && amounts.EnergyShield <= 0) return;
 
         var vitality = TotemVitality.GetOrCreateValue(totem);
@@ -579,14 +568,15 @@ public static partial class Game
         TotemState.Aura? aura = null;
         if (SkillsFor(player).EffectId(effect) is { } id && TotemAuras.TryGetValue(id, out var source))
         {
-            var area = MergeSkillStats(AreaPlayerStats(player), own);
+            var area = SkillAreaStats(player, own, effect, CharacterPlayerStats(player));
             int Area(uint name) => (name == Stat.SkillAreaOfEffectPlusPct ? player.Pools.AuraAreaPct : 0)
                 + area.GetValueOrDefault(name);
             var buffStats = TotemBuffStats.GetValueOrDefault(source.Buff) ?? [];
             aura = new(source.Buff, SkillArea.Radius(source.Radius, Area, spell: true),
-                [.. buffStats.Where(own.ContainsKey).Select(s => (s, own[s])).Where(s => s.Item2 != 0)])
+                RejuvenationAuraStats(buffStats, own, Get(Stat.RejuvenationTotemPctLifeRegenerationAddedAsManaRegeneration)))
             {
                 HitRedirectPercent = own.GetValueOrDefault(Stat.VaalRejuvenationTotemPctDamageTakenAppliedToTotemInstead),
+                SkillAuraEffectPct = own.GetValueOrDefault(Stat.AuraEffectPlusPct),
             };
         }
         int bodySize = Math.Clamp(variety.ObjectSize - 1, -1, 127);
@@ -697,6 +687,8 @@ public static partial class Game
                 // projectile spells and the nova/meal/taunt totems are ticked by TickTotemUsesLocked.
                 Effect = spellTotem ? effect : -1, SourceGem = sourceGem,
                 PhysicalDamageReductionPct = Get(Stat.TotemAdditionalPhysicalDamageReductionPct),
+                SkillElementalResistancePct = TotemElementalResistanceBonus(own),
+                SkillFireBurstPct = own.GetValueOrDefault(Stat.TotemPctMaximumLifeInflictedAsAoeFireDamageWhenHit),
                 SourceHost = SupportedSkill(player, skillId).Host, SourceItem = SupportedSkill(player, skillId).SourceGem,
                 // Upstream's Decoy Totem keeps its own taunt radius on the placed totem, and every totem a body's size.
                 DecoyRadius = decoy && grantedId != 0 ? TotemTargetRange(player, skillId) : 0, BodySize = Math.Max(0, bodySize),
@@ -762,7 +754,8 @@ public static partial class Game
                 if (bonusArea != 0)
                     groundStats[SkillArea.Increase] = groundStats.GetValueOrDefault(SkillArea.Increase) + bonusArea;
                 int groundRadius = SkillArea.Radius(16, key => groundStats.GetValueOrDefault(key), spell: true);
-                var ground = CreateOwnConsecratedGroundLocked(player, place, groundRadius, now + seconds, playerStats);
+                var ground = CreateOwnConsecratedGroundLocked(player, place, groundRadius, now + seconds, playerStats,
+                    groundStats.GetValueOrDefault(Stat.FlameTotemConsecratedGroundEnemyDamageTakenPlusPct));
                 player.FlaskGrounds.Add(ground with
                 {
                     SourceAlive = placed.Alive,
@@ -940,7 +933,8 @@ public static partial class Game
                 if (enemy.Hostile && !enemy.Dead && enemy.Life > 0 && !enemy.Invulnerable
                     && Dist(enemy.Walk.Position(now), at) <= hinderRadius)
                     ApplyHinderLocked(enemy, now, fromTotem: true,
-                        regeneration: stats.GetValueOrDefault(Stat.EnemiesYouHinderHaveLifeRegenerationRatePlusPct));
+                        regeneration: stats.GetValueOrDefault(Stat.EnemiesYouHinderHaveLifeRegenerationRatePlusPct),
+                        chaosTaken: stats.GetValueOrDefault(Stat.HinderEnemyChaosDamageTakenPlusPct));
 
         return stats.GetValueOrDefault(Stat.HasOnslaughtIfTotemSummonedRecently) != 0
             && KillOnslaughtOf(player).Gain(now, RecentlySeconds) && Marked(player, PlayerStatStep.Onslaught);
@@ -1006,7 +1000,7 @@ public static partial class Game
         if (player.PlayerLife == 0) return;
         int hexLevel = stats.GetValueOrDefault(Stat.RandomlyCursedWhenTotemsDieCurseLevel);
         for (int i = 0; hexLevel > 0 && i < count; i++)
-            InflictTotemDeathHexLocked(player, hexLevel, stats);
+            InflictTotemDeathHexLocked(player, hexLevel);
         if (UniqueInPresenceLocked(player, now))
             TriggerSpiritChieftainLocked(player, TotemDeathInPresenceOfUniqueTrigger, stats);
     }
@@ -1046,7 +1040,7 @@ public static partial class Game
         if (source.Owner != player) StatsChangeIn(Math.Max(0, source.Totem.Until - AreaTime(source.Owner)));
         foreach (var (key, value) in aura.Stats)
             stats[key] = (int)Math.Clamp(stats.GetValueOrDefault(key)
-                + TotemAuraStat(source.Owner, value), int.MinValue, int.MaxValue);
+                + TotemAuraStat(source.Owner, aura, value), int.MinValue, int.MaxValue);
     }
 
     // The totems as the client should see them, from the totems' timer and after a placement: expired ones die, their Life
@@ -1054,6 +1048,41 @@ public static partial class Game
     // the totem, 0x1c2) with his stats.
     public static byte[]? TotemPresentation(Player player) => TotemRecords(player, new(player, null)) is { } batch
         ? [.. batch.Records.SelectMany(r => r.CopyBytes())] : null;
+
+    static readonly RuleTable<TotemState.Totem, MonsterPoisons> BallistaReflectedPoisons = new();
+
+    static void ReflectBallistaPoisonLocked(Player player, TotemState.Totem totem, double now,
+        double dps, double duration, int count)
+    {
+        if (count <= 0 || !totem.Alive(now) || PlayerStat(player, Stat.TotemChaosImmunity) != 0) return;
+        var poisons = BallistaReflectedPoisons.GetOrCreateValue(totem);
+        int remaining = Math.Min(count, 100 - poisons.Stacks(now));
+        for (int i = 0; i < remaining; i++) poisons.Add(now, dps, duration);
+        if (remaining > 0)
+            ShowDot(player, totem.Id, ref poisons.Buff, ref poisons.BuffSource, new(PoisonBuffRow, totem.Id,
+                Stacks: (ushort)poisons.Stacks(now), U68: Buff.Seconds(poisons.Until - now)));
+    }
+
+    static bool TickBallistaPoisonLocked(Player player, TotemState.Totem totem, double now)
+    {
+        if (!BallistaReflectedPoisons.TryGetValue(totem, out var poisons)) return false;
+        bool wasAlive = totem.Alive(now);
+        if (wasAlive)
+        {
+            int baseChaos = Monsters.Find(totem.VarietyId) is { } variety
+                ? Monsters.BaseResistance(variety, totem.Level, DamageType.Chaos) ?? 0 : 0;
+            int resistance = DamageModel.Capped(baseChaos + PlayerStat(player, Stat.TotemChaosResistancePct), 75);
+            double factor = PlayerStat(player, Stat.TotemChaosImmunity) == 0 ? 1 - resistance / 100d : 0;
+            totem.Life -= (uint)poisons.Advance(now, factor, totem.Life);
+            if (totem.Life == 0) totem.DiedAt = now;
+        }
+        if (totem.DiedAt is not null || poisons.Idle)
+        {
+            EndDot(player, totem.Id, ref poisons.Buff, poisons.BuffSource);
+            BallistaReflectedPoisons.Remove(totem);
+        }
+        return wasAlive && totem.Life == 0;
+    }
 
     static OutputBatch? TotemRecords(Player player, WorldRecordBuilder bytes)
     {
@@ -1068,8 +1097,10 @@ public static partial class Game
             TotemsDiedLocked(player, now, CharacterPlayerStats(player), expired.Count);
         }
         TickTotemRegenLocked(player, now);
+        int poisonDeaths = 0;
         foreach (var t in totems.All)
         {
+            if (TickBallistaPoisonLocked(player, t, now)) poisonDeaths++;
             if (t.DiedAt is not null)
             {
                 player.RemoveBlocker(t.Id);
@@ -1096,6 +1127,13 @@ public static partial class Game
                 player.Area.Life.Set(t.Id, AreaLife.EnergyShieldPool, t.DiedAt is null ? tv.Shield.Current : 0);
                 tv.ShieldPublished = t.DiedAt is null && tv.Shield.Maximum > 0;
             }
+        }
+        if (poisonDeaths > 0)
+        {
+            MarkPlayerStats(player, PlayerStatStep.TotemAura);
+            PresentNearby(player);
+            SyncRejuvenationAllyZones(player, now);
+            TotemsDiedLocked(player, now, CharacterPlayerStats(player), poisonDeaths);
         }
         foreach (var t in totems.Remove(now))
         {
@@ -1258,8 +1296,8 @@ public static partial class Game
     static bool TotemTargetable(SpawnedMonster m) =>
         m is { Hostile: true, Dead: false, Life: > 0, Invulnerable: false, OwnerId: null, Asleep: false } && MinionMayTarget(m);
 
-    // Devouring Totem: while the player is missing Life or Mana it eats the nearest corpse within its totem range once
-    // per cast (1.0 s base, over its cast speed), giving the gem's own life and mana. The corpse is the totem's, not the
+    // Devouring Totem eats the nearest corpse and can roll one extra meal on the same cast.
+    // Each meal gives the gem's own life and mana. The corpse is the totem's, not the
     // player's: as for a totem's summon (SpellTotems.cs, playerConsumesCorpse: false) it meets no "consumed a corpse"
     // condition of his. The corpse the client holds goes with 0x2bd, and the totem plays its action at it.
     static void TotemDevourLocked(Player player, TotemState.Totem totem, TotemState.Devour devour, double now,
@@ -1277,26 +1315,34 @@ public static partial class Game
         mana &= GolemStat(playerStats, Stat.Of("cannot_recover_mana")) == 0;
         if (!life && !mana) return;
         double range = TotemTargetRange(player, totem.SkillId);
-        uint corpseId = 0; SpawnedMonster? corpse = null; (int X, int Y) at = totem.At; double nearest = double.MaxValue;
-        foreach (var (id, m) in player.Area.Monsters)
+        int extra = GolemStat(playerStats, Stat.DevouringTotemPctChanceToConsumeAdditionalCorpse);
+        int recovery = GolemStat(playerStats, Stat.DevouringTotemLeechPerSecondPlusPct);
+        for (int meal = 0; meal < 2; meal++)
         {
-            if (!IsCorpse(m)) continue;
-            var cell = m.Walk.Position(now);
-            double distance = Dist(cell, totem.At);
-            if (distance > range || distance >= nearest) continue;
-            nearest = distance; corpseId = id; corpse = m; at = cell;
+            uint corpseId = 0; SpawnedMonster? corpse = null; (int X, int Y) at = totem.At; double nearest = double.MaxValue;
+            foreach (var (id, m) in player.Area.Monsters)
+            {
+                if (!IsCorpse(m)) continue;
+                var cell = m.Walk.Position(now);
+                double distance = Dist(cell, totem.At);
+                if (distance > range || distance >= nearest) continue;
+                nearest = distance; corpseId = id; corpse = m; at = cell;
+            }
+            if (corpse is null) break;
+            ConsumeSummonCorpseLocked(player, corpse, playerConsumesCorpse: false);
+            player.Area.Monsters.Remove(corpseId);
+            ApplyOwnedLeechLocked(player, leech, life ? devour.Life : 0, mana ? devour.Mana : 0,
+                ProjectileWorldTime(player), increasedPerSecond: recovery);
+            if (meal == 0 && totem.GrantedId != 0)
+                bytes.Presentation(totem.Id, InstanceProtocol.ActionStarted(totem.Id, totem.At.X, totem.At.Y, at.X, at.Y,
+                    totem.GrantedId, ++totem.Sequence, 0x0408));
+            if (!corpse.CreatedAsCorpse) bytes.Remove(corpseId);
+            Console.WriteLine($"[gateway] totem 0x{totem.Id:x} devours corpse 0x{corpseId:x} at ({at.X}, {at.Y}): "
+                + $"leech {(life ? devour.Life : 0)} life, {(mana ? devour.Mana : 0)} mana");
+            if (meal != 0) break;
+            devour.NextUse = now + (TotemCastSeconds(player, totem, now) ?? 1);
+            if (extra <= 0 || !RandomRolls.Chance(extra, 100, AreaRng(player))) break;
         }
-        if (corpse is null) return;
-        ConsumeSummonCorpseLocked(player, corpse, playerConsumesCorpse: false);
-        player.Area.Monsters.Remove(corpseId);
-        ApplyOwnedLeechLocked(player, leech, life ? devour.Life : 0, mana ? devour.Mana : 0, ProjectileWorldTime(player));
-        if (totem.GrantedId != 0)
-            bytes.Presentation(totem.Id, InstanceProtocol.ActionStarted(totem.Id, totem.At.X, totem.At.Y, at.X, at.Y,
-                totem.GrantedId, ++totem.Sequence, player.MonsterOrderFlags));
-        if (!corpse.CreatedAsCorpse) bytes.Remove(corpseId);
-        devour.NextUse = now + (TotemCastSeconds(player, totem, now) ?? 1);
-        Console.WriteLine($"[gateway] totem 0x{totem.Id:x} devours corpse 0x{corpseId:x} at ({at.X}, {at.Y}): "
-            + $"leech {(life ? devour.Life : 0)} life, {(mana ? devour.Mana : 0)} mana");
     }
 
     // A nova's contact, on the projectile runtime (under the XP gate and the area's frame): every targetable hostile
@@ -1315,7 +1361,8 @@ public static partial class Game
         Func<uint, (int X, int Y), bool>? targetFilter = null, Action<uint>? onHit = null, SkillCriticalRoll? sharedCritical = null,
         SupportedGem? capturedGem = null,
         uint hexblastTarget = 0, double? ailmentDamageMore = null,
-        IReadOnlyList<KeyValuePair<uint, SpawnedMonster>>? selected = null, IncinerateWave? incinerateWave = null, bool forceCritical = false)
+        IReadOnlyList<KeyValuePair<uint, SpawnedMonster>>? selected = null, IncinerateWave? incinerateWave = null, bool forceCritical = false,
+        int extraCriticalMultiplier = 0, long extraDamageIncreased = 0)
     {
         using var distillerScope = TotemDistillers.TryGetValue(totem, out var distiller) ? new MasterDistillerScope(distiller) : null;
         var skill = capturedGem ?? SupportedSkill(player, totem.SkillId);
@@ -1334,12 +1381,13 @@ public static partial class Game
         var caster = TotemCasterStats(ownerStats);
         bool attack = SkillsFor(player).IsAttack(skill.Effect);
         var damageContext = new SkillDamageContext(attack ? SkillHitKind.Attack : SkillHitKind.Spell, caster);
-        var hit = damageContext.Hit(SupportedHitFrom(inputs, suppress: false));
+        var hit = damageContext.Hit(SupportedHitFrom(inputs, suppress: false, additionalIncreased: extraDamageIncreased));
         if (damageMore != 1) hit = hit.Scale(damageMore);
         if (hit.IsZero) return;
         var accuracy = attack ? SupportedAccuracy(player, totem.SkillId) : default;
         var criticalRoll = sharedCritical ?? CaptureSkillCriticalRoll(player, totem.SkillId);
-        var penetration = Penetration.Of(caster, Stats, attack, skill.Stats);
+        var penetration = WithLowManaLightningPenetration(player, caster, skill.Stats,
+            Penetration.Of(caster, Stats, attack, skill.Stats));
         var weaponLocal = attack && !SkillsFor(player).RequiresShield(skill.Effect)
             ? HandWeapon(player, AttackHand.Main).LocalSources : null;
         var resistance = HitResistMods(caster, skill.Stats, weaponLocal);
@@ -1364,10 +1412,10 @@ public static partial class Game
         int flameSurgeBurningMore = effect == "FlameSurge" ? skill.Stats.GetValueOrDefault(Stat.FlameWhipDamagePlusPctFinalVsBurningEnemies) : 0;
         int flameSurgeExistingIgnite = effect == "FlameSurge" ? skill.Stats.GetValueOrDefault(Stat.FlameSurgeIgniteDamageAsBurningGroundDamagePct) : 0;
         int flameSurgeNewIgnite = effect == "FlameSurgeAltX" ? skill.Stats.GetValueOrDefault(Stat.FlameSurgeBurningGroundOnIgniteDamagePct) : 0;
-        var ignite = SupportedIgnite(player, totem.SkillId, spell: !attack, caster, capturedInputs: inputs);
-        var poison = SupportedPoison(player, totem.SkillId, spell: !attack, caster, capturedInputs: inputs);
+        var ignite = SupportedIgnite(player, totem.SkillId, spell: !attack, caster, additionalIncreased: extraDamageIncreased, capturedInputs: inputs);
+        var poison = SupportedPoison(player, totem.SkillId, spell: !attack, caster, additionalIncreased: extraDamageIncreased, capturedInputs: inputs);
         var bleed = attack
-            ? SupportedBleed(player, totem.SkillId, spell: false, caster, melee: inputs.Melee, capturedInputs: inputs)
+            ? SupportedBleed(player, totem.SkillId, spell: false, caster, melee: inputs.Melee, additionalIncreased: extraDamageIncreased, capturedInputs: inputs)
             : default;
         var totemLeech = HitLeechSources(caster, attack, skill.Stats, weaponLocal, melee: inputs.Melee);
         void Contact(uint id, SpawnedMonster m)
@@ -1402,7 +1450,7 @@ public static partial class Game
             var contactHit = hit;
             if (!addedPhysical.IsZero || !ReferenceEquals(hitInputs, inputs))
             {
-                contactHit = damageContext.Hit(SupportedHitFrom(hitInputs, suppress: false, addedPhysical: addedPhysical));
+                contactHit = damageContext.Hit(SupportedHitFrom(hitInputs, suppress: false, addedPhysical: addedPhysical, additionalIncreased: extraDamageIncreased));
                 if (damageMore != 1) contactHit = contactHit.Scale(damageMore);
             }
             var rolled = WithConditionalSupportDamageLocked(player, skill.Stats, attack, m,
@@ -1427,15 +1475,22 @@ public static partial class Game
             rolled = HitRollModifiers.ApplyStrikeDamage(rolled, crit, caster);
             var (damage, _, mitigated, takenRules) = ResolveMonsterHit(m, rolled, crit, attack, now, resistance,
                 PenetrationAgainst(player, id, now, penetration),
-                hitRolls.InvertsResistance(AreaRng(player), inversionChance), AreaRng(player));
-            int sourceMultiplier = crit ? SupportedCriticalMultiplier(player, totem.SkillId) : 100;
-            int criticalMultiplier = crit ? CriticalMultiplierOn(m, sourceMultiplier, now, caster, skill.Stats) : 100;
+                hitRolls.InvertsResistance(AreaRng(player), inversionChance), AreaRng(player),
+                cannotSuppress: TargetStateModifiers.CannotSuppressSpell(m, now, player.Id, caster, skill.Stats));
+            int sourceMultiplier = crit ? ActorScale.Saturate((long)SupportedCriticalMultiplier(player, totem.SkillId) + extraCriticalMultiplier) : 100;
+            int criticalMultiplier = crit ? CriticalMultiplierOn(m, sourceMultiplier, now, caster, skill.Stats, player, weaponLocal) : 100;
             if (crit) damage = DamageModel.CriticalDamage(damage, BifurcatedCriticalMultiplier(criticalMultiplier, twiceCritical));
             int chaosDamage = MonsterHitChaosDamage(m, mitigated, spell: !attack, now, damage, takenRules);
+            bool shockwave = SkillsFor(player).EffectId(skill.Effect) is "ShockwaveTotem" or "ShockwaveTotemAltX";
+            bool cannotKill = skill.Stats.GetValueOrDefault(Stat.HitsCannotKillEnemies) != 0;
+            bool onlyKillsFrozen = caster.GetValueOrDefault(Stat.HitsCanOnlyKillFrozenEnemies) > 0;
+            var cull = shockwave
+                ? Cull.Of(null, skill.Stats, crit, spell: true) with { RecoverLifePct = 0, CannotKill = cannotKill, OnlyKillsFrozen = onlyKillsFrozen }
+                : new Cull(0, 0, CannotKill: cannotKill) { OnlyKillsFrozen = onlyKillsFrozen };
             if (blockedPct > 0)
             {
                 ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, allyAt: totem.At,
-                    cannotKill: skill.Stats.GetValueOrDefault(Stat.HitsCannotKillEnemies) != 0, byMinion: true, byTotem: true, skillStats: skill.Stats);
+                    cannotKill: cull.PreventsKill(m, now), byMinion: true, byTotem: true, skillStats: skill.Stats);
                 return;
             }
             int directDamage = damage;
@@ -1448,13 +1503,8 @@ public static partial class Game
             {
                 var settings = WithRingImpaleDuration(ImpaleStats.From(caster, Stats, attack: false, skill.Stats, critical: crit), caster);
                 damage = WithImpaleHitLocked(player, m, damage, rolled, crit,
-                    BifurcatedCriticalMultiplier(sourceMultiplier + LifeCriticalMultiplier(m, caster, skill.Stats), twiceCritical), settings).Damage;
+                    BifurcatedCriticalMultiplier(sourceMultiplier + ImpaleCriticalBonus(m, caster, skill.Stats, now, player), twiceCritical), settings).Damage;
             }
-            bool shockwave = SkillsFor(player).EffectId(skill.Effect) is "ShockwaveTotem" or "ShockwaveTotemAltX";
-            bool cannotKill = skill.Stats.GetValueOrDefault(Stat.HitsCannotKillEnemies) != 0;
-            var cull = shockwave
-                ? Cull.Of(null, skill.Stats, crit, spell: true) with { RecoverLifePct = 0, CannotKill = cannotKill }
-                : new Cull(0, 0, CannotKill: cannotKill);
             double flameSurgeGroundDps = flameSurgeExistingIgnite > 0 ? m.Ignites.PerSecond(now) * flameSurgeExistingIgnite / 100d : 0;
             if (ApplyTypedMonsterHitLocked(player, m, damage, chaosDamage, allyAt: totem.At, cull: cull,
                 critical: crit, breakdown: mitigated, impaleBonus: damage - directDamage) is not { } accepted) return;
@@ -1522,7 +1572,7 @@ public static partial class Game
             StunHit? stun = shockwave ? OwnerStun(player, skill.Effect, m, directDamage, mitigated, melee: false,
                 spell: true, crit, caster, skill.Stats, lifeBefore) with { Owner = null } : null;
             CommitAcceptedHitLocked(player, id, m, accepted, damage, now, "totem", playerKill: false,
-                stun: stun, skill: skill.Stats);
+                stun: stun, skill: skill.Stats, killerId: totem.Id);
             if (accepted.Life == 0)
             {
                 TotemDevourOnKillLocked(m, skill.Stats);

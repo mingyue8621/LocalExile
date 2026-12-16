@@ -388,6 +388,7 @@
 - Mercenaries & Luminary: Act 3+ campaign and map encounters (`0xa1`/`0xa2`, `0x7b` `0x60`/`0x61`, `0x010c`),
   Take Item/Rucksack, Rematch Warrants, temporary recruits, persistent 3-slot permanent roster (`Mercenary1..3`),
   full `CanMercenaryEquipItem` validation, companion owned-skills/weapon-scaled AI/auras/taunt/recoup/death/revive,
+  in-place duel body, rolled `0x8080+` skills with inline supports, owner links and full stats (offline only),
   and all Scion Luminary ascendancy passives (`Noble Blood`, `Oath of Fealty`, `Golden Glory`, `Loyal Bodyguard`,
   `Bestowed Knighthood`, `Legendary Arms` + unique-slot nodes).
   Supports roll 3.29 endgame counts from area level 68 with one tier per support by level.
@@ -431,8 +432,9 @@
 - Ritual: maps and Act 2 campaign altars, waves, Tribute, Favour window, Vessels, Scarabs, Atlas, and Omens.
   Empty arenas and stranded survivors no longer hold the next altar locked (offline checks, live retest pending).
   Ritual excludes managed Harbinger actors from capture and revival.
+  Waves, daemons and their summons hold drops until the ritual ends, then drop them stacked.
   Docs: [league encounters](../docs/game/league-encounters.md).
-- Forbidden Sanctum: Foyer (Relic Altar and Locker, slot unlocks by league flag), 4 floors with airlocks and the
+- Forbidden Sanctum: Foyer (Relic Altar Ctrl+click, Locker, slot unlocks), 4 floors with airlocks/hub handoff and the
   Sanctum Map, Lycia (two halves, transformation) and Beyond, the final reward room (Gilded Font), Resolve/Inspiration/
   Aegis, fountains, Merchant, Offer (now/floor/Sanctum)/Pact windows, every Boon/Affliction/Pact
   (`SanctumPersistentEffects`), and room hazards (server-run approximations of the `.arm` hazards). Unique Relic rules
@@ -469,6 +471,7 @@
   Corridor walls, meteor mazes, rotating beams and clone volleys run on the area clock.
   Storm radii, projection timing and AI weights remain provisional.
   See [Sirus](../docs/game/sirus.md) and [client actions](../docs/game/sirus-client.md).
+- Maven arena re-entry, Al-Hezmin's Citadel and Colosseum Daresso's model swaps verified live in 3.29.3d.
 - Act 11 pinnacle bosses (arenas and spawns verified live in 3.29.3d; full AI/combat tuning pending): The Maven (with
   Nucleus and Ruleset 112 memory game), The Infinite Hunger (drown swamp), The Black Star (astral polarity), The Eater
   of Worlds (energising orbs), The Searing Exarch (ball phase), and the Zana Memory Incarnations of Neglect, Fear, and
@@ -506,6 +509,7 @@
   damage, cast time and reach its own row gives it.
   A skill with a cooldown takes the turn the moment it is ready and in reach; between those, the skill used longest ago
   does, and kit fallbacks chase with a zero-cooldown melee attack rather than re-casting an on-cooldown ranged special.
+  A kit skill that only continues another (a hired Heist rogue's job skill) is never chosen as an attack.
   Lockstep arrived swings consume kit cooldowns without switching skills mid-walk-up, dual-wielding monsters read
   off-hand weapon stats, Avarius/Innocence start in `Transitionable` state 1, Amarissa/Ambrosia start targetable in
   state 2, Fairgraves throws Spectral Throw and summons ghostflame Raging Spirits, Merveil casts Ice Spear and summons

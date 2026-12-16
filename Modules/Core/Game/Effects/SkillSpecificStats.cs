@@ -5,8 +5,8 @@ public static partial class Game
     // Skill-specific stats (fx_skill_stats): a character stat that acts as a general stat for one skill ("40% increased
     // Fireball Damage"). Where a skill's own stats are assembled (GemSupports.Rules and PassiveGrantedSkills.Rules) the
     // character's value is added to the skill's own stat so any downstream consumer reads it uniformly.
-    sealed record SkillStatTable(object Rows, object ClientKey, Dictionary<int, (uint Stat, uint Gives, double Scale)[]> ByEffect);
-    static readonly SkillStatTable EmptySkillStats = new(new object(), new object(), []);
+    sealed record SkillStatTable(object Rows, object ClientKey, StatCatalog? Stats, Dictionary<int, (uint Stat, uint Gives, double Scale)[]> ByEffect);
+    static readonly SkillStatTable EmptySkillStats = new(new object(), new object(), null, []);
     static SkillStatTable _skillStats = EmptySkillStats;
     static readonly RuleTable<LeagueRuntime, SkillStatTable> _leagueSkillStats = new();
 
@@ -19,12 +19,14 @@ public static partial class Game
     static Dictionary<int, (uint Stat, uint Gives, double Scale)[]> BuildSkillStats(LeagueRuntime? league, bool logSummary)
     {
         var rows = GameData.FxSkillStatsFor(league);
-        if (rows.Count == 0 || !ClientTables.Has("GrantedEffects") || !ClientTables.Has("ActiveSkills"))
+        var stats = Program.Stats;
+        if (rows.Count == 0 || stats is null || stats.Names.Count == 0 || !ClientTables.Has("GrantedEffects") || !ClientTables.Has("ActiveSkills"))
             return EmptySkillStats.ByEffect;
         var clientKey = ClientTables.CacheKey;
         bool perLeague = GameData.HasFxOverlays && league is not null;
         var cached = perLeague && _leagueSkillStats.TryGetValue(league!, out var lCached) ? lCached : Volatile.Read(ref _skillStats);
-        if (ReferenceEquals(cached.Rows, rows) && ReferenceEquals(cached.ClientKey, clientKey)) return cached.ByEffect;
+        if (ReferenceEquals(cached.Rows, rows) && ReferenceEquals(cached.ClientKey, clientKey) && ReferenceEquals(cached.Stats, stats))
+            return cached.ByEffect;
 
         var active = ClientTables.Table("ActiveSkills");
         var granted = ClientTables.Table("GrantedEffects");
@@ -72,20 +74,26 @@ public static partial class Game
 
         foreach (var row in rows)
         {
-            if (!double.IsFinite(row.Scale) || Stats.Key(row.Stat) is not uint stat || Stats.Key(row.Gives) is not uint gives)
+            if (!double.IsFinite(row.Scale) || stats.Key(row.Stat) is not uint stat || stats.Key(row.Gives) is not uint gives)
             {
                 unknown++;
                 continue;
             }
 
             matchedEffects.Clear();
+            bool nativeFamily = false;
             if (hasBelongs && stat is >= 1 and <= int.MaxValue && statsTable!.Row((int)(stat - 1)) is { } statRow)
             {
                 foreach (string activeId in statRow.Texts("BelongsActiveSkillsKey"))
                     if (byActiveId.TryGetValue(activeId, out var belongsEffects))
+                    {
+                        nativeFamily |= activeId.Equals(row.Skill, StringComparison.OrdinalIgnoreCase);
                         foreach (int e in belongsEffects) matchedEffects.Add(e);
+                    }
             }
-            if (byName.TryGetValue(row.Skill, out var namedEffects))
+            // The client lists eligible variants individually. A shared name alone would also grant
+            // Fire Trap and Glacial Hammer modifiers to Vaal skills that omit those inputs.
+            if (!nativeFamily && byName.TryGetValue(row.Skill, out var namedEffects))
                 foreach (int e in namedEffects) matchedEffects.Add(e);
 
             if (matchedEffects.Count == 0)
@@ -94,7 +102,7 @@ public static partial class Game
                 continue;
             }
 
-            if (byRegular.Count > 0)
+            if (!nativeFamily && byRegular.Count > 0)
             {
                 int[] seeds = [.. matchedEffects];
                 foreach (int seed in seeds)
@@ -105,6 +113,13 @@ public static partial class Game
             valid++;
             foreach (int effect in matchedEffects)
             {
+                // CasterCurseEffect already adds the caster's named modifier on application, including for
+                // curses without a gem. Folding it into the gem's generic curse effect would count it twice.
+                if (gives == Stat.CurseEffectPlusPct && row.Scale == 1 && granted.Row(effect)?.Text("Id") is { } id)
+                {
+                    string family = ItemEffectRules.MarkFamily(id) ?? CurseCatalog.Family(id);
+                    if (CurseCatalog.All.ContainsKey(family) && stat == NamedCurseEffect(family)) continue;
+                }
                 if (!byEffect.TryGetValue(effect, out var list)) byEffect[effect] = list = [];
                 list.Add((stat, gives, row.Scale));
             }
@@ -114,7 +129,7 @@ public static partial class Game
             Console.WriteLine($"[rules] {valid} skill-specific stat(s) for {byEffect.Count} skill(s) from the fx tables"
                 + (unknown > 0 ? $"; {unknown} left out (unknown stat or skill)" : ""));
 
-        var worked = new SkillStatTable(rows, clientKey, byEffect.ToDictionary(p => p.Key, p => p.Value.ToArray()));
+        var worked = new SkillStatTable(rows, clientKey, stats, byEffect.ToDictionary(p => p.Key, p => p.Value.ToArray()));
         if (perLeague) _leagueSkillStats.AddOrUpdate(league!, worked);
         else Volatile.Write(ref _skillStats, worked);
         return worked.ByEffect;

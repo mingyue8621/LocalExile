@@ -68,9 +68,15 @@ public static class Penetration
     /// <summary>The penetration of one hit: the general stats on every hit, the attack-only ones added for an attack.
     /// The player's and skill's contributions to the same raw penetration stat add, without overwriting either source.</summary>
     public static PerType Of(IReadOnlyDictionary<uint, int> stats, StatCatalog catalog, bool attack,
-        IReadOnlyDictionary<uint, int>? skill = null, IReadOnlyDictionary<uint, int>? weaponLocal = null)
+        IReadOnlyDictionary<uint, int>? skill = null, IReadOnlyDictionary<uint, int>? weaponLocal = null) =>
+        FromSources(stats, attack, skill, weaponLocal, null);
+
+    /// <summary>Resolve the same hit with additional stat sources without copying their dictionaries.</summary>
+    public static PerType FromSources(IReadOnlyDictionary<uint, int> stats, bool attack,
+        IReadOnlyDictionary<uint, int>? skill, IReadOnlyDictionary<uint, int>? weaponLocal, Func<uint, long>? additional)
     {
-        long Get(uint key) => (long)stats.GetValueOrDefault(key) + (skill?.GetValueOrDefault(key) ?? 0);
+        long Get(uint key) => (long)stats.GetValueOrDefault(key) + (skill?.GetValueOrDefault(key) ?? 0)
+            + (additional?.Invoke(key) ?? 0);
         long Local(uint name) => attack ? weaponLocal?.GetValueOrDefault(name) ?? 0 : 0;
         // Every equipped weapon has its local sources (Equipment.WeaponIn); an unarmed attack has none.
         bool withWeapon = attack && weaponLocal is not null;
@@ -78,7 +84,8 @@ public static class Penetration
         // "your hits cannot penetrate or ignore elemental resistances" (a flag stat): the whole elemental branch is
         // off, general and attack-only (PoB CalcOffence's CannotElePenIgnore); chaos is not elemental.
         bool elementalBlocked = stats.GetValueOrDefault(ElementalProhibition) != 0
-            || (skill?.GetValueOrDefault(ElementalProhibition) ?? 0) != 0;
+            || (skill?.GetValueOrDefault(ElementalProhibition) ?? 0) != 0
+            || (additional?.Invoke(ElementalProhibition) ?? 0) != 0;
         long General(int element) => Get(ElementStats[element].General)
             + Get(Stat.BasePenetrateElementalResistancesPct) + Get(Stat.ReduceEnemyElementalResistancePct);
         long AttackOnly(int element) => !attack ? 0
@@ -91,8 +98,11 @@ public static class Penetration
             return !Quantities.HasOverrides ? code
                 : (int)Math.Clamp(Quantities.Of("penetration_target_total", code, TargetTotalInputs, [blockedFlag, general, attackOnly, withWep, localPen, extra]), int.MinValue, int.MaxValue);
         }
+        long firePerDex = Get(Stat.PenetratePctFireResistancePer100Dexterity);
+        long fireBonus = firePerDex == 0 ? 0 : Math.Max(0, stats.GetValueOrDefault(Stat.Dexterity)) / 100 * firePerDex;
         int Element(int element) => ResolveTarget(elementalBlocked ? 1 : 0, General(element), AttackOnly(element),
-            WithWeapon(element), Local(ElementStats[element].Local), Local(Stat.LocalElementalPenetrationPct));
+            WithWeapon(element), Local(ElementStats[element].Local),
+            Local(Stat.LocalElementalPenetrationPct) + (element == 0 ? fireBonus : 0));
         int blocked = elementalBlocked ? 1 : 0;
         return new PerType(
             Element(0), Element(1), Element(2),

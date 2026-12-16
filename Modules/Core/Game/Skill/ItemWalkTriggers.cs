@@ -29,6 +29,7 @@ public static partial class Game
         public (double Moving, int Teleports) Observed = player.Walk.ObserveTravel(now);
         public double Accrued;
         public double NextUnseenAt;
+        public ushort UnseenSequence;
 
         public bool Matches(Player owner) => ReferenceEquals(owner.Walk, Walk) && owner.ProjectileEpoch == Epoch;
     }
@@ -99,7 +100,8 @@ public static partial class Game
         if (hasUnseen && now >= state.NextUnseenAt)
         {
             state.NextUnseenAt = now + 0.5;
-            TriggerUnseenStrikeWhilePhasingLocked(player, now);
+            if (TriggerUnseenStrikeWhilePhasingLocked(player, now, state.UnseenSequence) > 0)
+                state.UnseenSequence++;
         }
     }
 
@@ -139,6 +141,25 @@ public static partial class Game
     {
         var playerStats = CharacterPlayerStats(player);
         int radius = SkillRadius(player, 24, gem.Stats, spell: true, gem.Effect, playerStats);
+        var (bestId, bestCorpse) = DeathWalkCorpse(player, origin, radius, now);
+        if (bestCorpse is null) return false;
+
+        int fireFlat = DeathWalkCorpseFire(bestCorpse, gem.Stats.GetValueOrDefault(Stat.CorpseExplosionMonsterLifePct, 5));
+        var corpseAt = bestCorpse.Walk.Position(now);
+        using (ProjectileMutation(player, advance: false))
+        {
+            var session = ProjectilesFor(player);
+            if (!session.Active) return false;
+            if (!ExecuteItemSpellBurstLocked(player, skillId, gem, DeathWalkEffect, corpseAt, now,
+                    extraFireFlat: fireFlat, baseRadius: 22))
+                return false;
+            session.ConsumeSpellCorpse(bestId, bestCorpse, now);
+            return true;
+        }
+    }
+
+    static (uint Id, SpawnedMonster? Corpse) DeathWalkCorpse(Player player, (int X, int Y) origin, int radius, double now)
+    {
         uint bestId = 0;
         SpawnedMonster? bestCorpse = null;
         double bestDist = double.MaxValue;
@@ -153,25 +174,63 @@ public static partial class Game
                 bestCorpse = monster;
             }
         }
-        if (bestCorpse is null) return false;
+        return (bestId, bestCorpse);
+    }
 
-        int lifePct = Math.Max(1, gem.Stats.GetValueOrDefault(Stat.CorpseExplosionMonsterLifePct, 5));
-        int fireFlat = (int)Math.Clamp((long)bestCorpse.MaxLife * lifePct / 100L, 1L, int.MaxValue);
-        var corpseAt = bestCorpse.Walk.Position(now);
-        using (ProjectileMutation(player, advance: false))
+    static int DeathWalkCorpseFire(SpawnedMonster corpse, int lifePct) =>
+        (int)Math.Clamp((long)corpse.MaxLife * Math.Max(1, lifePct) / 100L, 1L, int.MaxValue);
+
+    sealed class CompanionDeathWalk((double Moving, int Teleports) observed)
+    {
+        public (double Moving, int Teleports) Observed = observed;
+        public double Accrued;
+    }
+
+    static readonly RuleTable<ActiveCompanion, CompanionDeathWalk> CompanionDeathWalkSteps = new();
+
+    public static void TickCompanionDeathWalkLocked(Player player, ActiveCompanion companion, double now)
+    {
+        var source = companion.Monster;
+        int level = source.Effects[Stat.LocalDisplayTriggerDeathWalkOnEquipLevel];
+        if (level <= 0 || player.Paused || player.PendingTransfer is not null || InTown(player))
         {
-            var session = ProjectilesFor(player);
-            if (!session.Active) return false;
-            if (!ExecuteItemSpellBurstLocked(player, skillId, gem, DeathWalkEffect, corpseAt, now,
-                    extraFireFlat: fireFlat, baseRadius: 22))
-                return false;
-            session.ConsumeSpellCorpse(bestId, bestCorpse, now);
-            return true;
+            CompanionDeathWalkSteps.Remove(companion);
+            return;
         }
+        var observed = source.Walk.ObserveTravel(now);
+        var state = CompanionDeathWalkSteps.GetValue(companion, _ => new(observed));
+        state.Accrued = state.Observed.Teleports != observed.Teleports ? 0
+            : state.Accrued + Math.Max(0, observed.Moving - state.Observed.Moving);
+        state.Observed = observed;
+        if (state.Accrued < .45) return;
+        state.Accrued %= .45;
+
+        var skills = SkillsFor(player);
+        int effect = skills.EffectRow(DeathWalkEffect);
+        if (effect < 0) return;
+        var (id, corpse) = DeathWalkCorpse(player, source.Walk.Position(now), 24, now);
+        if (corpse is null) return;
+        var stats = skills.EffectStats(effect, level).ToDictionary(pair => pair.Item1, pair => pair.Item2);
+        int fire = DeathWalkCorpseFire(corpse, stats.GetValueOrDefault(Stat.CorpseExplosionMonsterLifePct, 5));
+        var at = corpse.Walk.Position(now);
+        using var mutation = ProjectileMutation(player, advance: false);
+        var session = ProjectilesFor(player);
+        if (!session.Active) return;
+        session.ConsumeSpellCorpse(id, corpse, now, playerConsumes: false);
+
+        const int radius = 22;
+        var attack = new MonsterAttack(0, 0, radius, DamagePacket.Of(DamageType.Fire, fire, fire))
+        {
+            Spell = true, Secondary = true, Effect = effect,
+        };
+        foreach (var (targetId, target) in player.Area.MonstersNear(at, radius).ToArray())
+            if (Dist(at, target.Walk.Position(now)) <= radius)
+                ScriptedAllyHitLocked(player, companion.EntityId, source, targetId, target, attack, now, AreaRng(player),
+                    projectile: false, baseCritPermyriad: 0, penetration: default, out _, cannotCrit: true);
     }
 
     // S-433: UnseenStrike (The Hidden Blade) — fires a weapon attack nova every 0.5 s while Phasing.
-    internal static int TriggerUnseenStrikeWhilePhasingLocked(Player player, double now)
+    internal static int TriggerUnseenStrikeWhilePhasingLocked(Player player, double now, ushort handSequence = 0)
     {
         if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PendingTransfer is not null
             || player.Paused || player.PlayerLife == 0 || InTown(player))
@@ -212,7 +271,8 @@ public static partial class Game
 
             ushort sequence = player.Connection.LockstepClient ? NextLockstepSequence(player) : (ushort)0xffff;
             var use = CaptureGemProjectile(player, session, source.Id, source, aim,
-                CaptureSkillCriticalRoll(player, source.Id), sequence, from: origin, capturedSkill: gem);
+                CaptureSkillCriticalRoll(player, source.Id), SelectAttackHand(player, source.Id, handSequence),
+                sequence, from: origin, capturedSkill: gem);
             var action = InstanceProtocol.InstantAction(player.Id, source.Id, aim.X, aim.Y, sequence: sequence,
                 flags: player.Connection.LockstepClient ? (ushort)0x101 : (ushort)0, triggered: true);
             session.Enqueue(() => SendWorldRecord(player, player.Id, action, "0x01ce UnseenStrike triggered"));

@@ -1473,10 +1473,17 @@ Live 2026-10-18 with the Witch's Fireball. Code: `SkillCatalog.EffectStats`, `Ge
   guarantees, and that 0x0400 asks the client to stun the target itself, with its own avoidance roll, through the
   same interruption routine as 0x1d1; the player's recovery is already the authoritative 0x1d1 below.
   GGG's server does it differently (live capture 2026-10-29, §17).
-  A bow's arrow hits, both the default attack's and the attack gem's, carry the main-hand bit `0x0200` and skill
-  index 2, and the header after the attacker's id is a per-hit u32 and u16 1, not zeros. The arrow's packet carries
-  the main-hand bit since 2026-10-30; index 2 and the header stay zero until their meaning is known (the decode says
-  index 0 searches the current action).
+  Sequenced bow shots use the main-hand bit `0x0200` and derived index 2 for the first arrow.
+  Delayed rain landings and timed Kinetic Blast centres can queue kind 2 before admission.
+  Each viewer matches the attacker and all eight key bytes (sequence, action byte, derived index and target).
+  An admitted impact confirms once. A miss, replacement, hide, death or transfer discards the pending package.
+  The preview does no damage. Ordinary melee and the first immediate cluster impact still use kind 3.
+  Secondary hit flags include the damage type, e.g. `0x5001` for Impale and `0x5004` for a fire burst.
+
+  Life updates use self or causal order. A pool retains up to 16 transitions per frame, keeping the first 15 and
+  the final value on overflow. Recovery cannot sort ahead of the damage it follows.
+  Kill credit (`0x0261` header object) may differ from the slayer (body). A finisher (`0x0230`) shares all ten
+  header bytes. Legion flag 1 presents a breakout without touching the real death or fading a live actor.
   A Sand Spitter's hit on the player (live 2026-10-30) is kind 3, flags 0x4201 (0x4221 on a crit), code 0, skill
   index 2, with the sequence of the monster's own action (0x80c0…, from its 0x1ab), not 0xffff.
 
@@ -2056,7 +2063,9 @@ at a time over the remaining duration (`base_skill_effect_duration` 1600 ms grow
 30 through `SkillDurationModifiers`: 5.44 s for 8 stages at level 1); re-channelling keeps the orb and its stages, and
 death, area change and reload retire it. The buff plays the client's channelling art, which draws the orb, so the
 server sends no orb object. Each shot is a `FrostFuryMortar` object glided to its cell at the row's 1500 units/s
-(`ProjectileSpeed`); the area hit and MiscAnimated `FrostFuryExplode` (250 ms) land on arrival.
+(`ProjectileSpeed`); the area hit and MiscAnimated `FrostFuryExplode` (250 ms) land on arrival. Terrain blocks the
+flight: a mortar stops at the first wall cell between the caster (or totem) and its landing cell, and the impact's
+area hit does not reach enemies behind terrain.
 The 0x1c1 trailing u32 list must not be empty for this buff: its visual starts the channelling art
 (`0x1415d17d0` → `0x1417b6030`), which reads list entries 1 and 2 (buff +0x80) without a length check, so an empty
 list faulted (`0xc0000005` at offset `0x17b6067`). Three entries (first form, not a totem) are enough.
@@ -3304,6 +3313,12 @@ Missing matching events take the existing failure path.
 Original-instruction offline controls cover successful decoding/transfer and separate event comparisons;
 failed I/O, allocation limits, actual official values and every skill's successful emission remain unverified.
 
+The Hellscape screech uses clip 13 and key 39821 with each contact's own rig time and point (0.4–1.5 seconds).
+A present empty configuration still writes a zero mask.
+For Kirmes's CorpseErruption, `0x01d0` can clone a detached action and feeds slot `+0x2a0`
+(`0x141310a80`) the 21-byte little-endian cast state ending in the corpse cell.
+An existing geyser stops on a separate `0x02c8` with an empty payload (slot `+0x300`, `0x141310c30`).
+
 ## 11. The skill bar
 
 - **C→S 0x4e** (5 bytes, class `0x1435ca670`): `u8 slot, u16 skill id` (big-endian). Slot 2 is the right mouse button.
@@ -3392,6 +3407,12 @@ BuffDefinitions row 1873 is `trauma`, with a countdown and stack count. The nati
   both without releasing reservation, and `/auras off <name|effectId|all>` turns them off. Blood and Sand changes melee
   area damage and area; Flesh and Stone uses the gem's distance-dependent more physical hit damage and less incoming hit
   damage.
+  Each skill has its own buff rows: Blood and Sand `blood_stance`/`sand_stance` (1308/1309), Flesh and Stone
+  `blood_armour`/`sand_armour` (1325/1326, Flesh/Stone). With one row for both, the client drew the two skills as one
+  Blood Stance with 2 stacks. The `BloodSandArmour` backend reads its `Buff+0x80` list unchecked and crashes the client
+  without one: the ring's MiscAnimated row (3078/3079), its radius in grid units, and 0 to draw it
+  (`BuffRows.BloodSandArmourList`). Flesh and Stone's source buff sends the aura's radius, which includes
+  `flesh_and_stone_area_of_effect_+%`; the client scales the 200-unit ring by radius / (200 × 0.092).
 - **Hexes and marks** (`MonsterCurses`) have their limits and combat effects; curse reflection and special payloads
   are partial.
 - **Soul Eater** (`SoulEater.cs`): `gain_soul_eater_during_flask_effect` with any flask effect (a utility flask's
@@ -3836,9 +3857,10 @@ evidence and limits: [Paladin](../game/paladin.md#link-skills).
   `ManaReservationPercent` (permyriad: `5000` = 50%); `SkillCatalog.Reservation` reads them. Standard
   auras reserve 50%, Purity of Fire/Ice/Lightning and Discipline 35%, Heralds 25%; Clarity, Vitality and
   Precision reserve flat amounts at level 1 (34, 28 and 22). No separate table is needed.
-- **The server computes the reserved amount.** The client does not derive it: `PlayerObject` carries it in
-  the Life component's mana pool (`current, reserved`), and every S→C 0x1b1 mana update must send it too,
-  or the client clears it. The amount is PoB's `CalcPerform`: flat and percent reservations are divided by
+- **Reservation on the wire.** Both the initial Life component and every S→C 0x1b1 carry flat points and
+  basis points separately for Life and Mana. The client adds `ceil(max × bp / 10000)` to the flat field
+  (`0x1401f2340`). Sending the total in that field counts the percentage twice.
+  In PoB's `CalcPerform`, flat and percent reservations are divided by
   `1 + mana reservation efficiency / 100`, the percent is rounded to two decimals per skill, and the total
   is `ceil(maximum mana × total percent / 100) + flat`. The maximum mana is unchanged; current mana is
   capped at `maximum - reserved`.
@@ -4135,7 +4157,7 @@ and recompute final display aliases, rather than feeding final aliases back into
 critical-only spell chance presentation and the remaining conditional sources are still open; see §3a of the
 damage module for the actual hit implementation and evidence.
 
-`PanelStatDefaults` adds six exact native `Character.ot` values to the original actor sources before derivation:
+`PanelStatDefaults` adds eight exact native `Character.ot` values to the original actor sources before derivation:
 
 | Native stat | Inherent value |
 |---|---|
@@ -4145,6 +4167,8 @@ damage module for the actual hit implementation and evidence.
 | `ailment_damage_+%_final_per_affliction_charge` | 8 |
 | `non_damaging_ailment_effect_+%_final_per_affliction_charge` | 8 |
 | `elemental_damage_taken_goes_to_energy_shield_over_4_seconds_%_per_absorption_charge` | 12 |
+| `physical_damage_%_to_add_as_cold_per_brine_charge` | 4 |
+| `physical_damage_%_to_add_as_lightning_per_brine_charge` | 4 |
 
 Item/passive additions enter once, repeated snapshots start from the original sources, and explicit developer
 replacements, including zero, keep precedence. Native AdditionalBrand +1 and Brand Equity graph 64355 +2 give actor
@@ -4401,6 +4425,17 @@ buffs), `Modules/Core/Game/Combat/Resources/Charges.cs` (the Gateway glue) and `
   `Current_StatsKey` is `current_*_charges` itself) and swaps the buff when the flag changes. Live 2026-10-29 with the
   flags set by `/set_stat` (rows, buff swap and the swap back). Not modelled: the non-damaging ailment effect per
   Affliction Charge and the Absorption recoup (no consumer); no conversion unique is defined yet (#60).
+- **Brine Charges** (Tidebreaker; `BrineCharges`, `ChargeSession.Brine.cs`). Each Endurance Charge gain rolls
+  `chance_%_to_gain_brine_charge_instead_of_endurance_charge` once for the whole gain (multi-charge gains such as
+  Enduring Cry grant either all Brine Charges or all Endurance Charges, never a mix; "up to maximum" gains such as
+  Replica Farrul's Fur or Unflinching grant the missing Endurance Charges, at least one). Held charges live in
+  `Charges.State.Brine` beside Endurance Charges, with the same maximum and duration and no minimum. A Brine Charge gain
+  is not an Endurance Charge gain ("recently", sharing, "on reaching maximum"). Each charge held adds the two
+  `PanelStatDefaults` coefficients to `physical_damage_%_to_add_as_cold` and `physical_damage_%_to_add_as_lightning`.
+  None are gained while Endurance Charges are Brutal Charges. Stats: `current_brine_charges` and
+  `virtual_maximum_brine_charges` (BuffDefinitions 30 `Current_StatsKey` / `Maximum_StatsKey`; 3.29
+  `CharacterPanelStats` has no Brine Charge rows); HUD: BuffDefinitions 30 `brine_charge`. Rules: ReminderText 445 and
+  the poewiki pages Brine Charge and Tidebreaker.
 - **Blood Charges** (Reap; `Modules/Core/Game/Combat/Resources/BloodCharges.cs`). A player cast, including a triggered
   cast, gains one charge when it hits enemies and all of them survive. A marked enemy's death takes a charge from its
   caster. Lethal Reap hits settle once in `AreaSkillHit`. The maximum is Character.ot's

@@ -9,6 +9,9 @@
 自身光环限制有原生成对增益、加成、保留、重登与死亡对照。
 请验证原生灰图标预测与更广的城镇/战斗/换角色往返。
 挂起/恢复生命周期是明确的 LocalExile 策略；见 protocol/11-skills.md 第 10c 与 13 节。
+- Verify hybrid flask queues, tincture cooldowns and charge-triggered uses in a party through pauses, belt changes
+  and area transitions.
+
 - **Aura round trips:** validate the own-aura restriction's native grey-icon prediction and broader
   town/combat/character-switch round trips.
   The suspend/restore lifecycle is LocalExile policy ([11](../docs/protocol/11-skills.md) §10c and §13).
@@ -47,6 +50,31 @@
   完成标准：带 Spell Echo 画出的每一圈 Ice Nova 都恰好造成一次伤害。
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
 - Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
+- In a party, compare guardian recovery at each mask threshold with full and depleted energy shield.
+  Check companion and bow clone hits as the target starts bleeding and recovers.
+
+- Verify hired mercenary bonuses as a boss enters and leaves range while the owner stays outside.
+  Swap attribute gear and compare the follower's life and energy shield before and after an area transfer.
+- Compare hired mercenary attack and spell damage after weapon swaps and changes to conversion supports in game.
+
+- Check guardian hits and life recovery as charges reach their cap and expire in a party.
+  Compare a hired mercenary with the same charge bonuses before and after changing equipment.
+
+- Compare guardian gear effects across area changes and simultaneous kills by different minions.
+
+- Move a guardian and a Mirror Arrow clone across a boss's presence boundary with the owner outside range.
+  Compare a hireling's reflected ring bonuses after swapping hands and changing areas.
+
+- Check Rampage and Fortification across party area transfers. Compare each player's private quest objects
+  when another party member disconnects and rejoins during a timed buff.
+
+- Compare parallel volley firing points and extra Rain of Arrows waves in a rendered client. Check Devouring Totem
+  with two corpses when only one resource is missing.
+
+- Check life-paid links and reserved mana after gear swaps, then compare live minion bonuses before and after
+  resummoning.
+- Check minion path retries in crowds, shifted ground damage against shields and hits near mark expiry in party play.
+- Verify shared cooldown recovery after gear swaps and compare ailment damage and leech before and after a freeze ends.
 - Check Bladefall of Trarthus prop breaks and co-op cleanup when the last volley spends the remaining mana.
   Predictive rain can outlast mana exhaustion.
 
@@ -56,6 +84,8 @@
   temporary-aura party propagation; add dedicated Vaal projectile special-shape proxy wrappers (Vaal Fireball,
   Spark, Lightning Arrow, Power Siphon), Withering Step spell-totem Elusive/Phasing proxy state, Earthbreaker Vaal
   slam recipes, and checks for proxy corpse/Cremation/Dark Bargain behavior; record Infernal Cry wave-delay policy.
+- Compare shield skill timings and life costs after gear swaps, then verify debuff expiry on a second client
+  while the recipient changes effect duration.
 - **Execution-context audit:** keep `scripts/re/execution_context_audit.py` at zero unexplained gaps when new skills,
   supports, Vaal/movement proxies or refusal policies land; live-verify the new proxy/trigger packet recipes.
 - **Trigger cleanup:** route trap hexes, Lioneye's Paws and Triggered Starfall through the registry and deduplicate
@@ -71,6 +101,7 @@
 - **Fortification extensions:** other conditional sources, permanent grants and monster ailment thresholds.
   See [Fortification](../docs/game/fortification.md).
 - **Aura caster art:** confirm the received buff's top-left icon live; radius-scaled aura rings need their radius.
+- Compare Hydra side arrows with the original encounter near walls and on uneven ground.
 - **Raise Spectre:** compare which corpse the client selects when two itemised bodies of different sizes overlap.
 - **Fallen spectres:** verify the original orb placement and cosmetic variants while several spectres await recovery.
 - **Spark start cell:** the server flies each spark on the client's wander but from the server's walk position, so a
@@ -508,7 +539,7 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
     Executing the secondary hits
     beyond Bear Trap's hit (Herald of Ice, Bear Trap's immobilise and decaying debuff).
     The charge gains, triggers, per-charge targets and charge types [11](../docs/protocol/11-skills.md) §15 lists as
-    not modelled (Divine, Brine, Crab and Celestial Charges, and stealing).
+    not modelled (Divine, Crab and Celestial Charges, and stealing).
   - Deferred (owner's decision, 2026-10-29): Spirit and Siphoning Charges. Their only 3.29 player sources are unique
     mods (`maximum_spirit_charges_per_abyss_jewel_equipped`,
     `maximum_siphoning_charges_per_elder_or_shaper_item_equipped`), so they need unique definitions beyond
@@ -520,12 +551,15 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
     duration/application and stacking. Left/right ring operators are slot-local: do not sum them globally.
   - Defences: official fractional/group arithmetic, the remaining prohibitions and conversions, all-source immediate
     Life publication, other Shaper's Touch effects, Ward and the conditional/more pool operators.
+  - Compare hired mercenary attacks with a socketed Abyss jewel before and after a weapon swap. Follow a
+    projectile that hits a different enemy and compare mark ownership, damage and suppression in party play.
+  - Check mercenary hit mitigation and regeneration through shield swaps, linked defences and area changes.
   - Attributes: signed equipment cycles, attribute conversions, conditional/more operators and mercenary gates.
   - Remaining on-kill and flask parity checks include recovery prohibitions, block-animation timing, conditional flask
     sources and queued timer/predictor presentation.
   - Leech ([20](../docs/protocol/20-damage.md) §5b): other conversions, conditional and weapon-family sources,
-    skill-specific recovery speeds and the speed/defence/ailment/DoT leech-state consumers; other Life-retention
-    sources. Do not add overlapping displayed scopes, substitute regeneration for leech, broaden the attack-only item
+    skill-specific recovery speeds and the speed/defence/ailment/DoT leech-state consumers.
+    Check full-Life ES transfers during gear swaps and minion kill recovery in party play. Do not add overlapping displayed scopes, substitute regeneration for leech, broaden the attack-only item
     scope, infer Vaal Pact from legacy raw flag names, or multiply one boolean doubling per item copy.
   - Damage: endpoint-only modifiers and official rounding (14 Harvest alt-quality weapon/armour stats are wired).
     Hits still multiply a target's physical damage taken and Maim separately; DoT adds them ([20](../docs/protocol/20-damage.md)).
@@ -869,6 +903,9 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
 - **完成标准：** 伤害数字与角色面板和怪物等级一致。
 
 ### 元素异常状态扩展
+- Compare damage ticks across flask cleanses and summon replacement in a party, including overlapping shocks.
+- Check minion ailment durations in the client as overlapping timed grants expire or their owners leave the area.
+
 - Check the sent `virtual_action_speed_+%` and the frozen pose with the real client.
   Open items include unique/boss thresholds, each monster variety's immunities and the proliferation radius's area
   scaling
@@ -1002,6 +1039,8 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
 - **Known:** the [framework](../docs/game/projectile-framework.md) owns production routing and the only simulator;
   [registered skills](../docs/game/projectile-skills.md) add special behaviour.
 - **Open:**
+  - Verify Kinetic Rain and Kinetic Blast with two moving viewers and across transfers after solo placement checks.
+    Check Kirmes geyser replacement and the Hellscape screech event in both networking modes.
   - Profile catch-up and simultaneous releases with the original character and mods if available (#2134).
     Sweeps can skip repeat checks outside the shared Flame Wall bounds.
     In double-Legion Dunes with Flame Wall and AI off, holding down Tornado Shot with Returning Projectiles

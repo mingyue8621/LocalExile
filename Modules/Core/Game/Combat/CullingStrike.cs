@@ -16,8 +16,12 @@ public static partial class Game
         internal bool CriticalStrike { get; init; }
         internal bool ShatterFrozen { get; init; }
         internal bool Proxy { get; init; }
+        internal bool OnlyKillsFrozen { get; init; }
         internal bool GrantPowerChargeOnCull { get; init; }
         internal GolemState.Golem? MinionRecipient { get; init; }
+
+        internal bool PreventsKill(SpawnedMonster target, double now) =>
+            CannotKill || OnlyKillsFrozen && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) <= 0;
 
         internal Cull WithAllyCull(Cull ally) => this with { Threshold = Math.Max(Threshold, ally.Threshold), Proxy = true };
 
@@ -58,11 +62,14 @@ public static partial class Game
             // "Kill Normal or Magic Enemies that have X% Life or lower when Hit by Supported Skills" (Cull the Weak).
             int normalMagic = Math.Clamp(Get(Stat.KillNormalOrMagicEnemyOnHitIfUnderXPctLife), 0, 100);
             bool cannotKill = Get(Stat.HitsCannotKillEnemies) != 0;
-            return threshold == 0 && normalMagic == 0 && !cannotKill && !critical ? default
+            // Southbound: "Your Hits can only Kill Frozen Enemies". The target's state is read when the hit lands.
+            bool onlyKillsFrozen = Get(Stat.HitsCanOnlyKillFrozenEnemies) > 0;
+            return threshold == 0 && normalMagic == 0 && !cannotKill && !onlyKillsFrozen && !critical ? default
                 : new Cull(threshold, Get(Stat.RecoverPctMaximumLifeOnCull), normalMagic, cannotKill)
                 {
                     CriticalStrike = critical && weaponHit,
                     GrantPowerChargeOnCull = skill?.GetValueOrDefault(Stat.PowerSiphonFireAtAllTargets) > 0,
+                    OnlyKillsFrozen = onlyKillsFrozen,
                 };
         }
     }
@@ -80,6 +87,8 @@ public static partial class Game
             && m.Effects[Stat.BaseCannotBeDamaged] == 0)
             ContagionSpreadOnHitLocked(player, m, ProjectileWorldTime(player));
         m.LastHitBy = player;
+        if (cull.PreventsKill(m, ProjectileWorldTime(player)))
+            cull = cull with { CannotKill = true };
         // The culling context is the attack's cached offensive snapshot and is passed for every victim of an area
         // skill. `player` is Rampage's freshness-scoped source: only the first target gets a rebuilt snapshot, so it
         // must stay separate from the stats the cull reads.
@@ -90,17 +99,27 @@ public static partial class Game
             threshold = Math.Max(10, threshold);
         // Conditional culling sources that depend on the target's state grant the standard 10% cull.
         // Pacifism (CannotKill) still governs the hit.
-        if (threshold == 0 && !cull.CannotKill && cullStats is not null)
+        if (threshold < 10 && !cull.CannotKill && cullStats is not null)
         {
             int Get(uint k) => cullStats.GetValueOrDefault(k);
             bool applies = false;
-            if (Get(Stat.CullingStrikeOnBurningEnemies) != 0 && BurningTarget(player, m)) applies = true;
+            double now = ProjectileWorldTime(player);
+            if (Get(Stat.CullingStrikeOnBurningEnemies) != 0 && BurningTarget(player, m, now)) applies = true;
             if (Get(Stat.CullingStrikeOnFrozenEnemies) != 0
-                && m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, AreaTime(player)) > 0) applies = true;
-            if (Get(Stat.CullingStrikeVsCursedEnemies) != 0 && m.HasCurses && m.Curses.HasActive(ProjectileWorldTime(player))) applies = true;
-            if (Get(Stat.CullingStrikeVsMarkedEnemy) != 0 && m.Curses.All.Values.Any(c => c.Mark)) applies = true;
-            if (Get(Stat.CullingStrikeOnEnemiesAffectedByPoachersMark) != 0
-                && m.Curses.All.Values.Any(c => c.Effect == "PoachersMark")) applies = true;
+                && m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0) applies = true;
+            if (Get(Stat.CullingStrikeVsCursedEnemies) != 0 && m.HasCurses && m.Curses.HasActive(now)) applies = true;
+            if (m.HasCurses)
+            {
+                bool marked = Get(Stat.CullingStrikeVsMarkedEnemy) != 0;
+                bool poacher = Get(Stat.CullingStrikeOnEnemiesAffectedByPoachersMark) != 0;
+                if (marked || poacher)
+                    foreach (var curse in m.Curses.All.Values)
+                        if (curse.Mark && curse.IsActiveAt(now) && (marked || curse.Effect == "PoachersMark"))
+                        {
+                            applies = true;
+                            break;
+                        }
+            }
             if (Get(Stat.CulledIfHitWhileUnder10PctLife) != 0 && m.Life * 100L <= m.MaxLife * 10L) applies = true;
             if (applies) threshold = 10;
         }
@@ -111,6 +130,8 @@ public static partial class Game
             threshold = 0;
         }
         uint beforeHit = m.Life;
+        var hitOrder = HitOrder(player, player.Id);
+        var lifeOrder = new WorldOrder(hitOrder.Key, hitOrder.Life);
         bool shatter = cull.ShatterFrozen && !cull.CannotKill && m.Rarity != MonsterRarity.Unique
             && beforeHit * 3L < m.MaxLife
             && m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, ProjectileWorldTime(player)) > 0;
@@ -121,6 +142,8 @@ public static partial class Game
         if (shatter && hit.Life > 0 && !hit.StageStarts && !m.StageRunning && !m.Invulnerable)
         {
             m.Overkill = 0;
+            if (hit.Life < m.Life && m.ObjectId != 0)
+                player.Frames.Area?.Life.LosingLife(m, InstanceProtocol.LifeReasonHit, lifeOrder);
             m.Life = hit.Life;
             hit = TakeOwnerDamageLocked(player, m, (int)Math.Min(int.MaxValue, hit.Life), rampageSource, playerStats, deferLifeLoss: true);
             return Complete(hit);
@@ -134,10 +157,11 @@ public static partial class Game
             cullLife = (long)Math.Clamp(Quantities.Of("culling_strike_life_threshold", cullLife,
                 CullingStrikeThresholdInputs, [m.MaxLife, threshold], LeagueFor(player)), 0, m.MaxLife);
         if (hit.Life > cullLife || m.Mods.Effects[Stat.ImmuneToCullingStrike] != 0) return Complete(hit);
+        if (hit.Life < m.Life && m.ObjectId != 0)
+            player.Frames.Area?.Life.LosingLife(m, InstanceProtocol.LifeReasonHit, lifeOrder);
         m.Life = hit.Life;
         hit = TakeOwnerDamageLocked(player, m, (int)Math.Min(int.MaxValue, hit.Life), rampageSource, playerStats, deferLifeLoss: true);
-        if (hit.Life == 0)
-            player.Frames.Area?.Life.Changed(m.ObjectId, InstanceProtocol.LifeReasonCull);
+
         if (hit.Life == 0 && m.Hostile)
         {
             if (cullStats is not null) player.RecentEvents.Record(StatConditions.Culled, AreaTime(player));
@@ -154,6 +178,10 @@ public static partial class Game
         }
         bool cannotRecoverLife = cullStats is not null && LifeRecovery.NonLeechBlocked(
             key => cullStats.GetValueOrDefault(key));
+        if (hit.Life == 0 && m.Hostile && cull.MinionRecipient is { } fighter
+            && fighter.Monster.Effects[Stat.OnslaughtBuffDurationOnCullingStrikeMs] is > 0 and var fighterOnslaughtMs)
+            GainMinionOnslaughtLocked(player, fighter, AreaTime(player), fighterOnslaughtMs / 1000d);
+
         if (hit.Life == 0 && cull.RecoverLifePct > 0 && cull.MinionRecipient is { } minion)
             RecoverMinionLifeLocked(player, minion, (long)minion.Monster.MaxLife * cull.RecoverLifePct / 100);
         else if (!cannotRecoverLife && hit.Life == 0 && cull.RecoverLifePct > 0 && player.PlayerLife > 0)
@@ -193,12 +221,15 @@ public static partial class Game
                 leech.InstantManaChanged |= before != player.PlayerMana;
             }
         }
-        return Complete(hit);
+        return Complete(hit, culled: hit.Life == 0);
 
-        (uint Life, bool StageStarts) Complete((uint Life, bool StageStarts) result)
+        (uint Life, bool StageStarts) Complete((uint Life, bool StageStarts) result, bool culled = false)
         {
             if (result.Life > 0 && result.Life < beforeHit)
                 GainFrenzyFromQuarterLifeLostLocked(player.Area, m, beforeHit, result.Life, ProjectileWorldTime(player));
+            if (result.Life < m.Life && m.ObjectId != 0)
+                player.Frames.Area?.Life.LosingLife(m, culled ? InstanceProtocol.LifeReasonCull : InstanceProtocol.LifeReasonHit,
+                    lifeOrder);
             return result;
         }
     }
@@ -206,11 +237,16 @@ public static partial class Game
     // Burning covers the supported non-ignite sources too. Righteous Fire only puts its aura on the monsters in range
     // and ticks their burn; the DoT itself never reaches this hit path, so it cannot cull on its own. `m.Burn` is only
     // the DoT's fractional carry and is never cleared, so it is not a burning signal.
-    static bool BurningTarget(Player player, SpawnedMonster m, double? at = null)
+    static bool BurningTarget(Player player, SpawnedMonster m, double? at = null) =>
+        BurningAt(m, at ?? ProjectileWorldTime(player), player);
+
+    static bool BurningAt(SpawnedMonster m, double now, Player? player)
     {
-        double now = at ?? ProjectileWorldTime(player);
-        if (m.Ignites.IgnitedAt(now) || m.HeraldBurns.IgnitedAt(now) || TrarthusBurning(m, now) || ConflagrationBurning(m, now)
-            || ProjectileSession.OnBurningDamageGround(player.Area, m, now)
+        if (m.Ignites.IgnitedAt(now) || m.HeraldBurns.IgnitedAt(now) || TrarthusBurning(m, now)
+            || ConflagrationBurning(m, now) || BloodSpellBurning(m, now) || RunningCinderflame(m, now) > 0)
+            return true;
+        if (player is null) return false;
+        if (ProjectileSession.OnBurningDamageGround(player.Area, m, now)
             || InfernalLegionFields.TryGetValue(player, out var field) && field.Burning.Contains(m)) return true;
         foreach (var other in player.Instance?.Presence.PlayersExcept(player.Id) ?? [])
             if (other.PlayerLife > 0 && other.Instance == player.Instance

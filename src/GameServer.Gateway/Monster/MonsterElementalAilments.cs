@@ -93,10 +93,11 @@ public sealed class MonsterElementalAilments
         rate = Math.Max(.25, rate);
         for (int i = 0; i < effects.Count; i++)
             if (!effects[i].FixedGroundExpiry)
-                effects[i] = effects[i] with { Until = RecipientEffectTime.RetimedDeadline(effects[i].Until, now, expiryRate, rate) };
+                effects[i] = effects[i] with { Until = RecipientEffectTime.RetimedDeadline(effects[i].Until, Math.Max(now, effects[i].From), expiryRate, rate) };
         expiryRate = rate;
     }
     // The strongest of each kind another enemy's proliferation puts on this one, set again on every AI tick.
+    Dictionary<Kind, double>? preventionUntil;
     readonly Dictionary<Kind, Effect> spread = [];
     Effect? coldTakenSpread;
     // What the client was last sent: each kind's magnitude, the action speed stat and the factor its walk speed carries.
@@ -124,6 +125,8 @@ public sealed class MonsterElementalAilments
     {
         if (ReferenceEquals(this, target)) return;
         target.effects.AddRange(effects);
+        target.preventionUntil = preventionUntil;
+        preventionUntil = null;
         target.spread.Clear();
         foreach (var (kind, effect) in spread) target.spread[kind] = effect;
         target.coldTakenSpread = coldTakenSpread;
@@ -390,14 +393,11 @@ public sealed class MonsterElementalAilments
 
     // Cache only the ids. Server-only names acquire an id on first use, so avoid
     // registering every possible damage/ailment pair when a monster is created.
-    sealed class AilmentStats(string name, string past)
+    sealed class AilmentStats(string name)
     {
         static Lazy<uint> Key(string id) => new(() => Stat.Of(id));
 
         public readonly string Name = name;
-        public readonly Lazy<uint> Immune = Key($"immune_to_{name}");
-        public readonly Lazy<uint> Cannot = Key($"cannot_be_{past}");
-        public readonly Lazy<uint> BaseCannot = Key($"base_cannot_be_{past}");
         public readonly Lazy<uint> Effect = Key($"virtual_{name}_effect_+%");
         public readonly Lazy<uint> Duration = Key($"virtual_{name}_duration_+%");
         public readonly Lazy<uint> SelfDuration = Key($"base_self_{name}_duration_-%");
@@ -409,19 +409,15 @@ public sealed class MonsterElementalAilments
         }).ToArray();
     }
 
-    static readonly AilmentStats[] Stats = [new("chill", "chilled"), new("freeze", "frozen"), new("shock", "shocked")];
+    static readonly AilmentStats[] Stats = [new("chill"), new("freeze"), new("shock")];
 
-    static bool Immune(Kind kind, Func<uint, int> get)
-    {
-        var stats = Stats[(int)kind];
-        uint baseImmunity = kind switch
+    static bool Immune(Kind kind, Func<uint, int> get) =>
+        PlayerElementalAilments.Immune(kind switch
         {
-            Kind.Chill => Stat.BaseImmuneToChill,
-            Kind.Freeze => Stat.BaseImmuneToFreeze,
-            _ => Stat.BaseImmuneToShock,
-        };
-        return get(baseImmunity) != 0 || get(stats.Immune.Value) != 0 || get(stats.Cannot.Value) != 0 || get(stats.BaseCannot.Value) != 0;
-    }
+            Kind.Chill => PlayerElementalAilments.Kind.Chill,
+            Kind.Freeze => PlayerElementalAilments.Kind.Freeze,
+            _ => PlayerElementalAilments.Kind.Shock,
+        }, get);
 
     /// <summary>
     /// One hit's ailments from the damage the monster took per type (<paramref name="damage"/>, critical multiplier
@@ -462,27 +458,29 @@ public sealed class MonsterElementalAilments
         // together stop hits inflicting any ailment (poewiki /wiki/Perfect_Agony).
         if (attacker(Stat.KeystoneElementalOverload) != 0) critical = false;
         if (attacker(Stat.KeystoneAilmentCrit) != 0 && !critical) return added;
+        int critAvoid = critical ? Math.Max(0, target(Stat.AvoidAilmentsPctFromCrit)) : 0;
+        // Condition both the attacker and recipient on the chill that existed before this hit.
+        bool wasChilled = Magnitude(Kind.Chill, now) > 0;
         void Add(Effect effect)
         {
             int avoidance = effect.Kind switch
             {
-                Kind.Chill => ActorScale.Saturate((long)target(Stat.BaseAvoidChillPct) + target(Stat.AvoidChillPct) + target(Stat.AvoidAllElementalStatusPct)),
-                Kind.Freeze => ActorScale.Saturate((long)target(Stat.BaseAvoidFreezePct) + target(Stat.AvoidFreezePct) + target(Stat.AvoidAllElementalStatusPct)),
-                Kind.Shock => ActorScale.Saturate((long)target(Stat.BaseAvoidShockPct) + target(Stat.AvoidShockPct) + target(Stat.AvoidAllElementalStatusPct)),
+                Kind.Chill => ActorScale.Saturate((long)critAvoid + target(Stat.BaseAvoidChillPct) + target(Stat.AvoidChillPct) + target(Stat.AvoidAllElementalStatusPct)),
+                Kind.Freeze => ActorScale.Saturate((long)critAvoid + target(Stat.BaseAvoidFreezePct) + target(Stat.AvoidFreezePct) + target(Stat.AvoidAllElementalStatusPct)),
+                Kind.Shock => ActorScale.Saturate((long)critAvoid + target(Stat.BaseAvoidShockPct) + target(Stat.AvoidShockPct)
+                    + target(Stat.AvoidAllElementalStatusPct) + (wasChilled ? target(Stat.AvoidShockPctWhileChilled) : 0)),
                 _ => 0,
             };
             if (effect.Magnitude <= 0 || RandomRolls.Chance(avoidance, 100, random)) return;
             if (Apply(effect, attacker, target, rules) is { } e) added.Add(e);
         }
-        bool guaranteedByCritical = critical && attacker(Stat.CriticalStrikesDoNotAlwaysApplyNonDamagingAilments) == 0;
+        bool guaranteedByCritical = critical && attacker(Stat.CriticalStrikesDoNotAlwaysApplyNonDamagingAilments) == 0
+            && target(Stat.CriticalStrikesOnYouDoNotAlwaysInflictElementalAilments) == 0;
         double freezing = Inflicting(Kind.Freeze, DamageType.Cold, damage, attacker, critical);
         double shocking = Inflicting(Kind.Shock, DamageType.Lightning, damage, attacker, critical);
         bool chillIncreasesColdTaken = coldTakenFromChill || attacker(Stat.SupportChillsAlsoGrantColdDamageTakenPlusPctEqualToSlowAmount) != 0;
-        // "X% chance to Freeze Enemies which are Chilled" (Hypothermia) counts the target's chill from earlier hits, not
-        // the one this hit is about to add.
-        bool wasChilled = Magnitude(Kind.Chill, now) > 0;
         // The chill of the hit itself is not rolled in Add, so its avoidance rolls here, before the chill is applied.
-        if (!RandomRolls.Chance(ActorScale.Saturate((long)target(Stat.BaseAvoidChillPct) + target(Stat.AvoidChillPct)
+        if (!RandomRolls.Chance(ActorScale.Saturate((long)critAvoid + target(Stat.BaseAvoidChillPct) + target(Stat.AvoidChillPct)
                 + target(Stat.AvoidAllElementalStatusPct)), 100, random)
             && ChillFromHit(damage, critical, threshold, now, attacker, target, area, chillIncreasesColdTaken,
                 includeAllDamage: false, source: 0, maceChillDamage) is { } chilled)
@@ -550,8 +548,10 @@ public sealed class MonsterElementalAilments
             if (combined <= chilling) return null; // The normal hit already evaluated the same cold share.
             chilling = combined;
         }
-        return Apply(new(Kind.Chill, now, now + ChillBaseSeconds, Effectiveness(chilling * AsThough(Kind.Chill, attacker), threshold,
-            EffectModifier(Kind.Chill, attacker, target), ChillCap(attacker), attacker(Stat.ChillMinimumSlowPct)))
+        double seconds = ChillBaseSeconds * Math.Max(0, 1 + attacker(Stat.ActiveSkillChillDurationPlusPctFinal) / 100d);
+        int minimum = Math.Max(attacker(Stat.ChillMinimumSlowPct), attacker(Stat.ChillMinimumSlowPctFromSkill));
+        return Apply(new(Kind.Chill, now, now + seconds, Effectiveness(chilling * AsThough(Kind.Chill, attacker), threshold,
+            EffectModifier(Kind.Chill, attacker, target), ChillCap(attacker), minimum))
         {
             MoreTaken = attacker(Stat.EnemiesChilledByHitsTakeDamageIncreasedByChillEffect) != 0,
             ColdTaken = coldTakenFromChill,
@@ -565,7 +565,7 @@ public sealed class MonsterElementalAilments
     /// "Your Elemental Damage can Shock". Each type counts once. "Your Cold Damage cannot Freeze" (Replica Tasalio's
     /// Sign) keeps a type out whatever lets it, as a cannot does. A critical strike also lets every type with "All Damage
     /// from Critical Strikes can Shock" (all_damage_from_critical_strikes_can_*: Stormblood during its effect).</summary>
-    static double Inflicting(Kind kind, DamageType own, DamagePacket damage, Func<uint, int> attacker,
+    internal static double Inflicting(Kind kind, DamageType own, DamagePacket damage, Func<uint, int> attacker,
         bool critical = false, DamagePacket? additionalEligible = null)
     {
         var stats = Stats[(int)kind];
@@ -711,13 +711,16 @@ public sealed class MonsterElementalAilments
         Func<uint, int> target, int? stated, bool coldTakenFromChill, uint owner) =>
         ApplyAuraEffect(kind, source, seconds, now, attacker, target, stated, coldTakenFromChill, owner, default);
 
+    bool Prevented(Kind kind, double now) =>
+        preventionUntil is not null && now < preventionUntil.GetValueOrDefault(kind, double.NegativeInfinity);
+
     Effect? ApplyAuraEffect(Kind kind, ulong source, double seconds, double now, Func<uint, int> attacker,
         Func<uint, int> target, int? stated, bool coldTakenFromChill, uint owner, ShockRules rules)
     {
         var effect = Apply(new(kind, now, now + seconds, BaseWithoutDamage(kind, attacker, target, stated, rules))
             { AuraSource = source, Source = owner, ColdTaken = kind == Kind.Chill && coldTakenFromChill },
             attacker, target, new(rules, default));
-        if (effect is null) RemoveAura(kind, source);
+        if (effect is null && (Grace || Immune(kind, target) || !Prevented(kind, now))) RemoveAura(kind, source);
         return effect;
     }
 
@@ -733,9 +736,9 @@ public sealed class MonsterElementalAilments
         {
             var effect = effects[i];
             if (effect.Kind != kind || effect.AuraSource != source) continue;
-            if (magnitude > 0 && effect.Magnitude == magnitude
+            if (magnitude > 0 && (Prevented(kind, now) || (effect.Magnitude == magnitude
                 && (kind != Kind.Shock || effect.PhysicalToLightning == attacker(Stat.EnemiesShockedByYouHavePhysicalDamagePctConvertedToLightning))
-                && double.IsPositiveInfinity(effect.Until)) return true;
+                && double.IsPositiveInfinity(effect.Until)))) return true;
             RemoveAura(kind, source);
             break;
         }
@@ -757,9 +760,9 @@ public sealed class MonsterElementalAilments
         {
             var effect = effects[i];
             if (effect.Kind != kind || effect.AuraSource != source) continue;
-            if (magnitude > 0 && effect.Magnitude == magnitude
+            if (magnitude > 0 && (Prevented(kind, now) || (effect.Magnitude == magnitude
                 && (kind != Kind.Shock || effect.PhysicalToLightning == attacker(Stat.EnemiesShockedByYouHavePhysicalDamagePctConvertedToLightning))
-                && effect.Until == until) return true;
+                && effect.Until == until))) return true;
             RemoveAura(kind, source);
             break;
         }
@@ -802,13 +805,14 @@ public sealed class MonsterElementalAilments
         [Kind.Chill] = [Stat.ActiveSkillChillAsThoughDamagePlusPctFinal, Stat.UniqueQuiverChillAsThoughDamagePlusPctFinal,
             Stat.NonDamagingAilmentsAsThoughDamagePlusPctFinal],
         [Kind.Freeze] = [Stat.FreezeAsThoughDealtDamagePlusPct, Stat.HelmetModFreezeAsThoughDamagePlusPctFinal,
-            Stat.IceNovaFreezeAsThoughDamagePlusPctFinal, Stat.NonDamagingAilmentsAsThoughDamagePlusPctFinal],
+            Stat.IceNovaFreezeAsThoughDamagePlusPctFinal, Stat.NonDamagingAilmentsAsThoughDamagePlusPctFinal,
+            Stat.LocalHitsWithThisWeaponFreezeAsThoughDamagePlusPctFinal],
         [Kind.Shock] = [Stat.SupportPureShockShockAsThoughDamagePlusPctFinal, Stat.ActiveSkillShockAsThoughDamagePlusPctFinal,
             Stat.HelmetModShockAsThoughDamagePlusPctFinal, Stat.NonDamagingAilmentsAsThoughDamagePlusPctFinal,
             Stat.LocalHitsWithThisWeaponShockAsThoughDamagePlusPctFinal],
     };
 
-    static double AsThough(Kind kind, Func<uint, int> attacker)
+    internal static double AsThough(Kind kind, Func<uint, int> attacker)
     {
         double more = 1;
         foreach (uint name in AsThoughStats[kind]) more *= Math.Max(0, 1 + attacker(name) / 100.0);
@@ -846,6 +850,7 @@ public sealed class MonsterElementalAilments
         long targetSelf = kind == Kind.Chill
             ? (long)target(Stat.ChillEffectivenessOnSelfPlusPct) + target(Stat.ColdAilmentEffectOnSelfPlusPct)
             : (long)target(Stat.ShockedEffectOnSelfPlusPct) + target(Stat.LightningAilmentEffectOnSelfPlusPct);
+        targetSelf += target(Stat.NonDamagingAilmentEffectPlusPctOnSelf);
         double code = Math.Max(0, 1 + attVirt / 100.0) * Math.Max(0, 1 + rangerMore / 100.0) * Math.Max(0, 1 + targetSelf / 100.0);
         return !Quantities.HasOverrides ? code : Quantities.OfDouble("ailment_effect_modifier", code, EffectModInputs, [attVirt, rangerMore, targetSelf]);
     }
@@ -864,17 +869,32 @@ public sealed class MonsterElementalAilments
 
     public bool Grace { get; set; }
 
-    Effect? Apply(Effect effect, Func<uint, int> attacker, Func<uint, int> target, HitRules rules = default)
+    // Monsters supply raw modifiers. Combine them with the same signs as the player duration stats.
+    internal static int DurationReduction(Func<uint, int> target, uint specific) =>
+        ActorScale.Saturate((long)target(specific) + target(Stat.SelfElementalStatusDurationMinusPct)
+            - target(Stat.BaseAllAilmentDurationOnSelfPlusPct));
+
+    // Bane and Contagion own this chill's duration. Both effects still follow the recipient's expiry rate.
+    public Effect? ChillFromDebuff(double seconds, double now, Func<uint, int> attacker, Func<uint, int> target) =>
+        CannotInflict("chill", attacker) ? null : Apply(
+            new(Kind.Chill, now, now + seconds, BaseWithoutDamage(Kind.Chill, attacker, target))
+            {
+                ColdTaken = attacker(Stat.SupportChillsAlsoGrantColdDamageTakenPlusPctEqualToSlowAmount) != 0,
+            }, attacker, target, scaleDuration: false);
+
+    Effect? Apply(Effect effect, Func<uint, int> attacker, Func<uint, int> target, HitRules rules = default,
+        bool scaleDuration = true)
     {
         if (Grace) return null;
         var (kind, now) = (effect.Kind, effect.From);
+        if (Prevented(kind, now)) return null;
         double seconds = effect.Until - now;
         int buildup = kind == Kind.Freeze && now < freezeBuildupUntil ? freezeBuildupStacks : 0;
-        if (!effect.FixedGroundExpiry && !double.IsPositiveInfinity(seconds))
+        if (scaleDuration && !effect.FixedGroundExpiry && !double.IsPositiveInfinity(seconds))
         {
             double baseSec = seconds;
             int attInc = attacker(Stats[(int)kind].Duration.Value);
-            int selfMinus = target(Stats[(int)kind].SelfDuration.Value);
+            int selfMinus = DurationReduction(target, Stats[(int)kind].SelfDuration.Value);
             seconds = baseSec * Math.Max(0, 1 + (attInc - (double)selfMinus + (double)freezeBuildupDurationIncrease * buildup) / 100);
             if (Quantities.HasOverrides)
                 seconds = Quantities.OfDouble("ailment_scaled_duration", seconds, ScaledDurationInputs, [baseSec, attInc, selfMinus, freezeBuildupDurationIncrease, buildup]);
@@ -900,7 +920,8 @@ public sealed class MonsterElementalAilments
             effect = effect with { FreezeDamageTakenPct = rules.Freeze.DamageTakenPct };
             if (rules.Freeze.ThawChillMagnitude > 0 && !CannotInflict("chill", attacker) && !Immune(Kind.Chill, target))
             {
-                int chillInc = attacker(Stat.VirtualChillDurationPlusPct), chillSelf = target(Stat.BaseSelfChillDurationMinusPct);
+                int chillInc = attacker(Stat.VirtualChillDurationPlusPct);
+                int chillSelf = DurationReduction(target, Stat.BaseSelfChillDurationMinusPct);
                 double thawSec = ChillBaseSeconds * Math.Max(0, 1 + (chillInc - (double)chillSelf) / 100);
                 if (Quantities.HasOverrides) thawSec = Quantities.OfDouble("ailment_thaw_chill_duration", thawSec, ThawChillInputs, [chillInc, chillSelf]);
                 effect = effect with
@@ -939,6 +960,13 @@ public sealed class MonsterElementalAilments
             && e.AuraSource == effect.AuraSource);
         if (effect.ShockStackLimit > 0) ReplaceOldestStackingShockAtCap(effect.ShockStackLimit);
         effects.Add(effect);
+        int preventionMs = target(kind switch
+        {
+            Kind.Chill => Stat.ChillPreventionMsWhenChilled,
+            Kind.Freeze => Stat.FreezePreventionMsWhenFrozen,
+            _ => Stat.ShockPreventionMsWhenShocked,
+        });
+        if (preventionMs > 0) (preventionUntil ??= [])[kind] = now + preventionMs / 1000d;
         Interlocked.Increment(ref anyAdded);
         if (effect.Spread > 0) Interlocked.Increment(ref spreadsAdded);
         return effect;

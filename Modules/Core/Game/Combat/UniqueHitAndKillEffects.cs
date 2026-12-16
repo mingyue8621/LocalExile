@@ -45,11 +45,10 @@ public static partial class Game
             ? (int)Math.Max(0, (long)rating - (long)perStack * state.Stacks) : rating;
 
     static void UniqueEffectsOnHit(Player player, SpawnedMonster target, IReadOnlyDictionary<uint, int> stats,
-        bool attack, bool critical, double now, Random random)
+        int corrosionChance, bool critical, double now, Random random)
     {
         if (!target.Hostile || target.Dead || target.Life == 0 || target.Invulnerable || target.EntranceGrace) return;
-        if (attack && stats.GetValueOrDefault(Stat.AttacksCorrosionOnHitPct) is > 0 and var chance
-            && RandomRolls.Chance(chance, 100, random))
+        if (corrosionChance > 0 && RandomRolls.Chance(corrosionChance, 100, random))
         {
             var state = Corroded.GetOrCreateValue(target);
             state.Stacks = Math.Min(int.MaxValue - 1, state.Stacks) + 1;
@@ -123,7 +122,7 @@ public static partial class Game
     }
 
     static bool ApplyUniqueFireIndirectDamageLocked(Player player, uint id, SpawnedMonster enemy, (int X, int Y) centre,
-        double rawFire, double now, string reason, DamageType? singleType = null, DamageType? dotType = null)
+        double rawFire, double now, string reason, DamageType? singleType = null, DamageType? dotType = null, uint killerId = 0)
     {
         if (rawFire <= 0 || enemy.Effects.IsImmuneTo(DamageType.Fire)) return false;
         var resisted = DamageModel.Mitigate(DamagePacket.Of(DamageType.Fire, rawFire, rawFire),
@@ -134,20 +133,29 @@ public static partial class Game
             breakdown: resisted, singleType: singleType, damageOverTimeType: dotType) is not { } hit)
             return false;
         var session = ProjectilesFor(player);
-        var order = HitOrder(player, player.Id);
+        uint actor = killerId == 0 ? player.Id : killerId;
+        var order = HitOrder(player, actor);
+        if (dotType is null)
+        {
+            var target = enemy.Walk.Position(now);
+            session.World(actor, SecondaryHitFeedback(actor, id, HitAngle(target.X - centre.X, target.Y - centre.Y),
+                hit.Life == 0, order.Key, order.Hit, HitCode(resisted)));
+        }
         if (hit.Life == 0) SetStats(player, id, [(Stat.HideMiniLifeBar, 1), (Stat.IsDead, 1)]);
         session.World(id, InstanceProtocol.LifeUpdate(id, hit.Life, orderKey: order.Key, checkpoint: order.Life),
             $"{reason} on monster 0x{id:x} for {damage}");
         long at = ProjectileRuntime.Time(now);
         if (hit.StageStarts) CommitProjectileBossStage(session, id, enemy, at);
-        if (hit.Life == 0) CommitProjectileKill(session, id, enemy, at, AreaRng(player), playerKill: dotType is not null);
+        if (hit.Life == 0) CommitProjectileKill(session, id, enemy, at, AreaRng(player), playerKill: dotType is not null,
+            skillStats: null, meleeKill: false, killerId: killerId);
         return true;
     }
 
     /// <summary>Torchoak Step: when a totem is hit, deal #% of totem's max life as AoE fire damage to nearby enemies.</summary>
     internal static void OnUniqueHitTotemHitLocked(Player player, TotemState.Totem totem, IReadOnlyDictionary<uint, int> stats, double now)
     {
-        int pct = stats.GetValueOrDefault(Stat.TotemPctMaximumLifeInflictedAsAoeFireDamageWhenHit);
+        int pct = ActorScale.Saturate((long)stats.GetValueOrDefault(Stat.TotemPctMaximumLifeInflictedAsAoeFireDamageWhenHit)
+            + totem.SkillFireBurstPct);
         if (pct <= 0 || totem.MaxLife == 0) return;
         double rawFire = Math.Max(1.0, (double)totem.MaxLife * pct / 100.0);
         List<(uint Id, SpawnedMonster Enemy)>? targets = null;
@@ -160,7 +168,7 @@ public static partial class Game
         if (targets is null) return;
         foreach (var (id, enemy) in targets)
             ApplyUniqueFireIndirectDamageLocked(player, id, enemy, totem.At, rawFire, now,
-                "totem hit fire burst", singleType: DamageType.Fire);
+                "totem hit fire burst", singleType: DamageType.Fire, killerId: totem.Id);
     }
 
     /// <summary>Arcane Retaliation: records when player is stunned while casting.</summary>

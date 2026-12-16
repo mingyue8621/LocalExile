@@ -13,23 +13,9 @@ public static class ArenaHazards
     {
         internal double Last = double.NaN;
         internal readonly double[] Carry = new double[5];
-        internal readonly Dictionary<uint, GroundCarry> MinionCarry = [];
         internal readonly Dictionary<uint, double[]> TypedMinionCarry = [];
         internal ushort Fear;
         internal int FearValue;
-    }
-    internal readonly record struct GroundCarry(double Damage, double Healing)
-    {
-        public GroundCarry Apply(SpawnedMonster monster, double total, double elemental, out int damage, out bool healed)
-        {
-            bool converts = monster.Effects[global::Stat.BaseElementalDamageHeals] != 0;
-            double health = converts ? Math.Max(0, elemental) + Healing : 0;
-            double harm = Math.Max(0, total - (converts ? elemental : 0)) + Damage;
-            long wholeHealing = (long)Math.Min(int.MaxValue, Math.Floor(health));
-            damage = (int)Math.Min(int.MaxValue, Math.Floor(harm));
-            healed = RecoverMinionElementalDamageAsLife(monster, wholeHealing);
-            return new(harm - damage, health - wholeHealing);
-        }
     }
 
     internal static int Stat(Player c, int effect, byte level, uint name)
@@ -113,7 +99,7 @@ public static class ArenaHazards
             if (!CurrentGameWork || !current() || p.Closed || p.LeavingArea || p.PendingTransfer is not null
                 || p.Paused || InGracePeriod(p)) return null;
             double now = Math.Max(AreaTime(p), ProjectileWorldTime(p));
-            if (affectsMinions) ObserveHazardContacts(p, source, attack, inside, now);
+            if (affectsMinions) ObserveHazardContacts(p, actorSource ? id : 0, source, attack, inside, now);
             var minion = attack with { Damage = attack.Damage.Scale(minionFactor) };
             foreach (var g in affectsMinions
                 ? p.Golems.All.Values.Concat(p.Reservations.Fighters.Values).Concat(p.Summons.Fighters.Values).ToArray() : [])
@@ -143,6 +129,9 @@ public static class ArenaHazards
             var raw = p.PlayerLife == 0 || p.Immune || Get(global::Stat.BaseCannotBeDamaged) != 0 ? DamagePacket.Empty
                 : PlayerDamageTaken.ShiftOverTime(rawAt(p.Walk.Position(now), false), Get);
             var immune = PlayerImmunities(p); uint before = p.PlayerLife; uint reservedBefore = p.PlayerReservedLife; double shield = p.EnergyShield.Current;
+            // Half a step longer than the step: the next one is never a frame too late to go on with it.
+            if (raw[DamageType.Fire].Min > 0 && !immune.Contains(DamageType.Fire))
+                p.TakingHazardFireUntil = Math.Max(p.TakingHazardFireUntil, now + seconds * 1.5);
             uint manaBefore = p.PlayerMana;
             int loss = 0;
             foreach (var type in DamageTypes.ConversionOrder)
@@ -155,8 +144,10 @@ public static class ArenaHazards
                 double factor = PlayerAilmentDamageTakenFactor(p, now, Get(global::Stat.BaseDamageTakenPlusPct)
                     + Get(global::Stat.DegenEffectPlusPct) + conditional
                     + Get(global::Stat.Of(type.ToString().ToLowerInvariant() + "_damage_taken_+%")))
-                    * PlayerFinalOverTimeTakenFactor(p, Get, p.FlaskEffects.AnyLife);
-                double amount = (immune.Contains(type) ? 0 : raw[type].Min * Math.Max(0, 1 - resistance / 100d) * seconds * factor) + e.Carry[slot];
+                    * PlayerFinalOverTimeTakenFactor(p, Get, p.FlaskEffects.CategoriesAt(now).Life);
+                double takenSeconds = type == DamageType.Fire
+                    ? default(DamageTakenWindow).Without(p.LastStoppedTakingFireAt, p.NoBurningDamageUntil).Seconds(now - seconds, now) : seconds;
+                double amount = (immune.Contains(type) ? 0 : raw[type].Min * Math.Max(0, 1 - resistance / 100d) * takenSeconds * factor) + e.Carry[slot];
                 int damage = (int)Math.Min(int.MaxValue, Math.Floor(amount)); e.Carry[slot] = amount - damage;
                 loss += type == DamageType.Chaos
                     ? DamagePlayerChaosOverTime(p, damage, now, stats)
@@ -174,33 +165,26 @@ public static class ArenaHazards
             {
                 if (g.Monster.Dead || GolemIgnoresDots(g)) continue;
                 var packet = rawAt(g.Monster.Walk.Position(now), true);
+                if (packet.IsZero) continue;
                 if (!e.TypedMinionCarry.TryGetValue(g.Id, out var carry)) e.TypedMinionCarry[g.Id] = carry = new double[5];
-                long lifeDamage = 0;
-                bool healed = false;
                 uint shieldBefore = g.ShieldPool.Current;
-                bool chaosBypasses = g.Monster.Effects[global::Stat.ChaosDamageDoesNotBypassEnergyShield] == 0
-                    && g.Monster.Effects[global::Stat.VirtualChaosDamageDoesNotBypassEnergyShield] == 0;
-                foreach (var type in DamageTypes.ConversionOrder)
-                {
-                    int slot = (int)type;
-                    double amount = packet[type].Min * MinionGroundDamageTaken(p, g, type, now) * seconds + carry[slot];
-                    int damage = (int)Math.Min(int.MaxValue, Math.Floor(amount)); carry[slot] = amount - damage;
-                    if (DamageTypes.IsElemental(type) && g.Monster.Effects[global::Stat.BaseElementalDamageHeals] != 0)
-                    { healed |= RecoverMinionElementalDamageAsLife(g.Monster, damage); continue; }
-                    lifeDamage += g.ShieldPool.Damage(damage, type == DamageType.Chaos && chaosBypasses, now);
-                }
+                var (lifeDamage, healed, _) = ApplyMinionGroundPacket(p, g, packet, seconds, now, carry);
                 bool minionShieldChanged = shieldBefore != g.ShieldPool.Current;
                 if (minionShieldChanged) PublishEnergyShieldLocked(p, g);
                 g.Monster.Life = (uint)Math.Max(0, (long)g.Monster.Life - lifeDamage);
                 if (lifeDamage > 0) MinionHeldAtOneLife(p, g, now);
                 if (minionShieldChanged || lifeDamage > 0 || healed) p.Minions.OutputQueue.Add(new([], "arena ground changes minion life", g.Id, g.Monster, PlayerMinions.OutputKind.Life,
                     DeathKind: DotDeathKind(g.Monster, g.Monster.Life)));
-                if (g.Monster.Life == 0) GolemDieLocked(p, g, now);
+                if (g.Monster.Life == 0)
+                {
+                    e.TypedMinionCarry.Remove(g.Id);
+                    GolemDieLocked(p, g, now);
+                }
             }
             if (affectsMinions && p.Companion is { } comp && CompanionAliveInArea(p, comp)
                 && !comp.Monster.Invulnerable && comp.Monster.Effects[global::Stat.BaseCannotBeDamaged] == 0)
             {
-                var packet = rawAt(comp.Monster.Walk.Position(now), true);
+                var packet = PlayerDamageTaken.ShiftMonsterDot(comp.Monster.Effects, rawAt(comp.Monster.Walk.Position(now), true));
                 if (!packet.IsZero)
                 {
                     if (!e.TypedMinionCarry.TryGetValue(comp.EntityId, out var carry))
@@ -238,8 +222,7 @@ public static class ArenaHazards
             }
             return before == p.PlayerLife && reservedBefore == p.PlayerReservedLife
                 ? null
-                : InstanceProtocol.LifeUpdate(p.Id, p.PlayerLife, p.PlayerReservedLife,
-                    u2c: p.PlayerLife == 0 ? InstanceProtocol.DeathKindDegen : InstanceProtocol.DeathKindNormal);
+                : PlayerLifeUpdate(p, InstanceProtocol.DeathKindDegen);
         });
         if (shieldChanged) await SendPlayerEnergyShield(p);
         if (manaChanged) await SendPlayerMana(p, "arena ground mana");

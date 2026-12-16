@@ -30,6 +30,7 @@ public static class HeistLocker
         var itemClasses = ClientTables.TableOrEmpty("ItemClasses");
         var areas = ClientTables.TableOrEmpty("HeistAreas");
         var regions = new Dictionary<uint, Region>();
+        var contractTabByArea = new Dictionary<int, Region>();
         Region? firstContract = null, firstBlueprint = null;
         foreach (var r in ClientTables.TableOrEmpty("HeistStorageLayout"))
         {
@@ -56,22 +57,37 @@ public static class HeistLocker
                 regions[InstanceEntities.ObjectTypeHash(baseId)] = region;
                 if (classId == "HeistContract" && firstContract is null) firstContract = region;
                 if (classId == "HeistBlueprint" && firstBlueprint is null) firstBlueprint = region;
+                if (classId == "HeistContract" && r.IntOrNull("HeistJobsKey") is int tabArea) contractTabByArea.TryAdd(tabArea, region);
             }
         }
-        // Include any remaining HeistContract / HeistBlueprint base types (such as Unique/Repeatable contracts) in the first tab.
-        foreach (var b in bases)
+        // Remaining HeistContract bases (the six unique repeatable finales) go to the tab of their own
+        // HeistContracts.HeistAreasKey. Estimated: inferred from HeistStorageLayout keying each contract tab by ItemClass
+        // + HeistAreas row (its HeistJobsKey column); the client's locker tab check has no RE address yet. A contract base
+        // with no HeistContracts row, and any remaining HeistBlueprint base, falls back to the first tab.
+        var contractsByBase = ClientTables.TableOrEmpty("HeistContracts").By("BaseItemTypesKey");
+        for (int row = 0; row < bases.Count; row++)
         {
+            var b = bases[row];
             if (b.Text("Id") is not { Length: > 0 } baseId) continue;
             if (b.IntOrNull("ItemClassesKey") is not int clsRow || clsRow < 0 || clsRow >= itemClasses.Count) continue;
             uint hash = InstanceEntities.ObjectTypeHash(baseId);
             if (regions.ContainsKey(hash)) continue;
             string? cls = itemClasses[clsRow].Text("Id");
-            if (cls == "HeistContract" && firstContract is { } cReg) regions[hash] = cReg;
+            if (cls == "HeistContract" && OwnAreaTab(row) is { } own) regions[hash] = own;
+            else if (cls == "HeistContract" && firstContract is { } cReg) regions[hash] = cReg;
             else if (cls == "HeistBlueprint" && firstBlueprint is { } bReg) regions[hash] = bReg;
         }
         DefaultContractRegion = firstContract;
         DefaultBlueprintRegion = firstBlueprint;
         Regions = regions;
+
+        Region? OwnAreaTab(int baseRow)
+        {
+            foreach (var contract in contractsByBase[baseRow])
+                if (contract.IntOrNull("HeistAreasKey") is int area && contractTabByArea.TryGetValue(area, out var tab))
+                    return tab;
+            return null;
+        }
     }
 
     public static Region? RegionOf(uint typeHash) =>
@@ -94,16 +110,54 @@ public static class HeistLocker
         return new(stored, cellX);
     }
 
-    /// <summary>GameEvents.InventoryPlace: refuses manual 0x002a drops into row 56 outside the item's HeistStorageLayout region.</summary>
+    static bool LockerOpen(Player player) =>
+        !player.Closed && !player.LeavingArea && player.PendingTransfer is null
+        && player.PlayerLife > 0 && player.ModuleWindow == LockerWindow;
+
+    /// <summary>GameEvents.InventoryPick: refuses manual 0x0028 picks from row 56 when the Heist Locker is not open.</summary>
+    public static bool RefusedPick(IModuleContext module, Player player, InstanceItems.PickUpItem pick)
+    {
+        if (pick.InventoryId != PlayerInventories.InventoryId(HeistTables.HeistLockerRow)) return false;
+        if (LockerOpen(player)) return false;
+        module.Log($"{PlayerOf(player).Character} <= 0x0028 pick from Heist Locker: refused (locker not open)");
+        return true;
+    }
+
+    /// <summary>GameEvents.InventoryPlace: refuses manual 0x002a drops into row 56 when closed or outside the item's HeistStorageLayout region.</summary>
     public static bool RefusedPlace(IModuleContext module, Player player, InstanceItems.PlaceItem place)
     {
         if (place.InventoryId != PlayerInventories.InventoryId(HeistTables.HeistLockerRow)) return false;
+        if (!LockerOpen(player))
+        {
+            module.Log($"{PlayerOf(player).Character} <= 0x002a place into Heist Locker: refused (locker not open)");
+            return true;
+        }
         if (ItemsOf(player).Items(PlayerInventories.Cursor).FirstOrDefault() is not { } held
             || RegionOf(held.Item.TypeHash) is not { } region) return false;
         var shape = ShapeOf(held.Item) ?? new(1, 1, "");
         if (place.X <= int.MaxValue && place.Y <= int.MaxValue
             && region.Holds((int)place.X, (int)place.Y, shape.Width, shape.Height)) return false;
         module.Log($"{PlayerOf(player).Character} <= 0x002a place item {held.Id} in the Heist Locker at ({place.X}, {place.Y}): refused (outside its tab region)");
+        return true;
+    }
+
+    /// <summary>GameEvents.InventoryItemAction: refuses 0x004a merges/swaps onto row 56 when closed or outside the held item's HeistStorageLayout region.</summary>
+    public static bool RefusedItemAction(IModuleContext module, Player player, InstanceItems.ItemAction action)
+    {
+        if (action.InventoryId != PlayerInventories.InventoryId(HeistTables.HeistLockerRow)) return false;
+        if (!LockerOpen(player))
+        {
+            module.Log($"{PlayerOf(player).Character} <= 0x004a action on Heist Locker: refused (locker not open)");
+            return true;
+        }
+        var items = ItemsOf(player);
+        if (items.Items(PlayerInventories.Cursor).FirstOrDefault() is not { } held
+            || RegionOf(held.Item.TypeHash) is not { } region
+            || items.Items(HeistTables.HeistLockerRow).FirstOrDefault(i => i.Id == action.ItemId) is not { } target)
+            return true;
+        var shape = ShapeOf(held.Item) ?? new(1, 1, "");
+        if (region.Holds(target.X, target.Y, shape.Width, shape.Height)) return false;
+        module.Log($"{PlayerOf(player).Character} <= 0x004a action item {held.Id} onto {target.Id} in Heist Locker: refused (outside its tab region)");
         return true;
     }
 
@@ -126,7 +180,7 @@ public static class HeistLocker
             : HeistTables.HeistLockerRow;
         string what = $"0x00fc Ctrl + click item {move.ItemId} {(move.Into ? "into" : "out of")} the Heist Locker";
         var it = items.Items(from).FirstOrDefault(i => i.Id == move.ItemId);
-        string? why = it is null ? $"not in row {from}" : player.ModuleWindow != LockerWindow ? "the locker is not open" : null;
+        string? why = it is null ? $"not in row {from}" : !LockerOpen(player) ? "the locker is not open" : null;
         if (why is null && move.Into && RegionOf(it!.Item.TypeHash) is null)
             why = "only Heist Contracts, Blueprints, and Rogue's Markers go into the Heist Locker";
         if (why is not null)

@@ -4,6 +4,7 @@ public static partial class Game
 {
     sealed record ItemLocalTable(
         object Rows,
+        StatCatalog? Stats,
         bool Any,
         Dictionary<uint, (uint Output, double Scale)[]> AnyByStat,
         Dictionary<uint, (uint Output, double Scale)[]> LeftRingByStat,
@@ -14,7 +15,7 @@ public static partial class Game
         public bool HasRightRing => RightRingByStat.Count > 0;
     }
 
-    static readonly ItemLocalTable EmptyItemLocal = new(new object(), false, [], [], []);
+    static readonly ItemLocalTable EmptyItemLocal = new(new object(), null, false, [], [], []);
     static ItemLocalTable _itemLocalTable = EmptyItemLocal;
     static readonly RuleTable<LeagueRuntime, ItemLocalTable> _leagueItemLocal = new();
 
@@ -28,10 +29,11 @@ public static partial class Game
     static ItemLocalTable ItemLocalFromTable(LeagueRuntime? league)
     {
         var rows = GameData.FxItemLocalFor(league);
-        if (rows.Count == 0 || Program.Stats is null || Program.Stats.Names.Count == 0) return EmptyItemLocal;
+        var stats = Program.Stats;
+        if (rows.Count == 0 || stats is null || stats.Names.Count == 0) return EmptyItemLocal;
         bool perLeague = GameData.HasFxOverlays && league is not null;
         var cached = perLeague && _leagueItemLocal.TryGetValue(league!, out var lCached) ? lCached : Volatile.Read(ref _itemLocalTable);
-        if (ReferenceEquals(cached.Rows, rows)) return cached;
+        if (ReferenceEquals(cached.Rows, rows) && ReferenceEquals(cached.Stats, stats)) return cached;
 
         var any = new Dictionary<uint, List<(uint Output, double Scale)>>();
         var left = new Dictionary<uint, List<(uint Output, double Scale)>>();
@@ -46,7 +48,7 @@ public static partial class Game
                 "right_ring" => (right, PlayerInventories.Ring2),
                 _ => ((Dictionary<uint, List<(uint Output, double Scale)>>?)null, (byte)0),
             };
-            if (bucket is not null && double.IsFinite(row.Scale) && Program.Stats.Key(row.Stat) is uint input && Program.Stats.Key(row.CountsAs) is uint output)
+            if (bucket is not null && double.IsFinite(row.Scale) && stats.Key(row.Stat) is uint input && stats.Key(row.CountsAs) is uint output)
             {
                 if (slotRow != 0 && IsHandledByRingSlotStats(slotRow, input)) continue;
                 if (!bucket.TryGetValue(input, out var list)) bucket[input] = list = [];
@@ -62,10 +64,44 @@ public static partial class Game
         static Dictionary<uint, (uint Output, double Scale)[]> Freeze(Dictionary<uint, List<(uint Output, double Scale)>> map) =>
             map.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray());
 
-        var built = new ItemLocalTable(rows, valid > 0, Freeze(any), Freeze(left), Freeze(right));
+        var built = new ItemLocalTable(rows, stats, valid > 0, Freeze(any), Freeze(left), Freeze(right));
         if (perLeague) _leagueItemLocal.AddOrUpdate(league!, built);
         else Volatile.Write(ref _itemLocalTable, built);
         return built;
+    }
+
+    public static void ApplyRingSlotStats(IReadOnlyList<(byte Row, InventoryItem Item)> equipment, ISet<uint> inactive,
+        IReadOnlyCollection<Item>? active, ItemCatalog catalog, StatConditions.Subject conditionSubject, Dictionary<uint, int> sources)
+    {
+        // Ring-slot stats apply only from the ring in their slot. Stats.dat marks some global (their unqualified sum
+        // reached the sources) and the others local (they never did): replace both with the valid slot's values.
+        bool globalRingSlotStats = false;
+        foreach (var (_, scoped, _) in ItemStatAliases.RingSlotStats) globalRingSlotStats |= sources.Remove(scoped);
+        foreach (var (row, equipped) in equipment)
+        {
+            if (row is not (PlayerInventories.Ring1 or PlayerInventories.Ring2)
+                || inactive.Contains(equipped.Id) || active is not null && !active.Contains(equipped.Item)) continue;
+            var source = equipped.Item;
+            if (ReflectsOtherRing(source, catalog.Mods))
+            {
+                // Kalandra's Touch: this slot's stats of the ring it reflects, as HitDebuffs.PolaricRingDebuffSeconds.
+                byte otherRow = row == PlayerInventories.Ring1 ? PlayerInventories.Ring2 : PlayerInventories.Ring1;
+                if (equipment.FirstOrDefault(e => e.Row == otherRow).Item is not { } other || inactive.Contains(other.Id)
+                    || active is not null && !active.Contains(other.Item) || ReflectsOtherRing(other.Item, catalog.Mods)) continue;
+                source = other.Item;
+            }
+            Dictionary<uint, long>? global = null;
+            if (globalRingSlotStats)
+            {
+                global = [];
+                foreach (var (id, value) in ItemModStats.Values(source, catalog.Mods, subject: conditionSubject, statExists: Stats.Has))
+                    global[id] = global.GetValueOrDefault(id) + value;
+            }
+            foreach (var (slot, scoped, output) in ItemStatAliases.RingSlotStats)
+                if (slot == row && ItemModStats.LocalValue(source, catalog.Mods, scoped)
+                        + (global?.GetValueOrDefault(scoped) ?? 0) is var value and not 0)
+                    sources[output] = ActorScale.Saturate((long)sources.GetValueOrDefault(output) + value);
+        }
     }
 
     /// <summary>Projects <c>fx_item_local</c> stats from active worn items in matching slots onto the character's source sum.</summary>

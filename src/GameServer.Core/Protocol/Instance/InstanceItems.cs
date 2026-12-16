@@ -297,6 +297,14 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
     /// u32 +0x1c, u32 +0x20, u32 the original unique's Words HASH32, u32 +0x24, u16 its ItemVisualIdentity HASH16.</summary>
     public const int CocoonedItemEmptySize = 20;
 
+    /// <summary><see cref="ContentData"/> key holding the SentinelDrone component's byte (hex), as the module or mod that
+    /// owns the Sentinel item wrote it; absent: 0.</summary>
+    public const string SentinelDroneContentKey = "SentinelDrone";
+
+    /// <summary>The SentinelDrone component (163, Sentinel items; vtable 0x143645350, read slot 5 0x1424ae640, write slot 4
+    /// 0x1424ae600): one u8, kept at +0x20, the charges spent (13-items.md).</summary>
+    public const int SentinelDroneEmptySize = 1;
+
     /// <summary><see cref="ContentData"/> key holding the NecropolisCorpse component's raw 4-byte wire payload (hex),
     /// used when structured <c>necropolis.*</c> keys are absent; absent or malformed: zero variety/mod with
     /// <see cref="ItemLevel"/>.</summary>
@@ -337,7 +345,7 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
     public static readonly HashSet<string> NoData = ["LocalStats", "AttributeRequirements", "Weapon", "Usable", "Flask", "Quest", "Shield", "RenderItem", "HeistEquipment"];
 
     /// <summary>Components <see cref="Payload"/> can write.</summary>
-    public static readonly HashSet<string> Supported = [.. NoData, "Base", "Mods", "Armour", "Quality", "Sockets", "Charges", "Tincture", "Stack", "SkillGem", "StoredExperience", "Map", "MapKey", "Transformed", "Imprint", "CapturedMonster", "HeistObjective", "HeistBlueprint", "DeepwaterChart", "ScryingOrb", "RitualEncounter", "IncursionTemple", "UltimatumTrial", "ExpeditionSaga", "MercenaryContract", "BrequelFruit", "SanctumKey", "CocoonedItem", NecropolisCorpseContentKey];
+    public static readonly HashSet<string> Supported = [.. NoData, "Base", "Mods", "Armour", "Quality", "Sockets", "Charges", "Tincture", "Stack", "SkillGem", "StoredExperience", "Map", "MapKey", "Transformed", "Imprint", "CapturedMonster", "HeistObjective", "HeistBlueprint", "DeepwaterChart", "ScryingOrb", "RitualEncounter", "IncursionTemple", "UltimatumTrial", "ExpeditionSaga", "MercenaryContract", "BrequelFruit", "SanctumKey", "CocoonedItem", SentinelDroneContentKey, NecropolisCorpseContentKey];
 
     /// <summary>The character level the item requires, sent in the Mods component (+0x2bc). The client keeps the byte
     /// it receives (it only recomputes it, 0x1421e6d40, when an item's mods change on its side) and shows it in the
@@ -631,6 +639,14 @@ public sealed record Item(uint TypeHash, IReadOnlyList<string> Components, ushor
                         w.Bytes(Convert.FromHexString(cocoonHex));
                     else
                         w.Bytes(new byte[CocoonedItemEmptySize]);
+                    break;
+                case SentinelDroneContentKey:
+                    // Saved data, as for SanctumKey: a malformed value is written as an empty component.
+                    if (ContentData?.GetValueOrDefault(SentinelDroneContentKey) is { Length: SentinelDroneEmptySize * 2 } droneHex
+                        && droneHex.All(char.IsAsciiHexDigit))
+                        w.Bytes(Convert.FromHexString(droneHex));
+                    else
+                        w.Bytes(new byte[SentinelDroneEmptySize]);
                     break;
                 case NecropolisCorpseContentKey:
                     WriteNecropolisCorpse(w);
@@ -1335,16 +1351,39 @@ public static class InstanceItems
     /// <summary>
     /// C→S 0x72 (23 bytes, live 2026-10-21): the held currency used again with Shift (the client keeps it on the cursor
     /// while the inventory has more). It names the currency by its BaseItemTypes HASH32, not by item: u32 type, then u32
-    /// inventory id and u32 item id of the target, all big-endian; then u8 0, u32 BE inventory and u16 BE x, y of the
-    /// stack the client picked up (in a stash tab, its tab and sub index, as in 0x29f). Fusing capture:
-    /// 00 00000001 0006 0000; Chromatic: 00 00000001 0007 0002; Alteration (live 2026-12-11): 00 00000001 0009 0002.
+    /// inventory id and u32 item id of the target, all big-endian; then u8 0, u32 BE source inventory and u16 BE cell x, y
+    /// of the stack the client picked up (3.30 capture: 39/39 uses joined to S→C 0x263 by type, inventory and item).
+    /// Fusing capture: 00 00000001 0006 0000; Chromatic: 00 00000001 0007 0002; Alteration (live 2026-12-11):
+    /// 00 00000001 0009 0002.
     /// </summary>
-    public sealed record UseItemTypeOn(uint TypeHash, uint TargetInventoryId, uint TargetId);
+    public sealed record UseItemTypeOn(uint TypeHash, uint TargetInventoryId, uint TargetId)
+    {
+        /// <summary>C→S 0x72 trailing source-stack inventory id (0 when unspecified, e.g. an older packet). The init
+        /// properties keep the 3-arg constructor and Deconstruct binary-compatible with compiled mods.</summary>
+        public uint SourceInventoryId { get; init; }
+        public ushort SourceCellX { get; init; }
+        public ushort SourceCellY { get; init; }
+
+        /// <summary>Record equality stays on the original three request fields; the source cell is optional wire
+        /// metadata, so comparisons against 3-field requests (including already compiled mods) keep their meaning.</summary>
+        public bool Equals(UseItemTypeOn? other) =>
+            other is not null && TypeHash == other.TypeHash && TargetInventoryId == other.TargetInventoryId
+            && TargetId == other.TargetId;
+
+        public override int GetHashCode() => HashCode.Combine(TypeHash, TargetInventoryId, TargetId);
+    }
 
     public static UseItemTypeOn ReadUseItemTypeOn(ReadOnlySpan<byte> m)
     {
         var r = new LoginReader(m[2..]);
-        return new(r.U32(), r.U32(), r.U32());
+        uint typeHash = r.U32(), targetInventoryId = r.U32(), targetId = r.U32();
+        r.U8();
+        return new(typeHash, targetInventoryId, targetId)
+        {
+            SourceInventoryId = r.U32(),
+            SourceCellX = r.U16(),
+            SourceCellY = r.U16(),
+        };
     }
 
     public const ushort UseItemOnId = 0x71;

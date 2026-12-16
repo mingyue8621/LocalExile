@@ -109,9 +109,8 @@
     and checked on sampled 3.29.3d layouts.
   - Heist generates contracts, quests and multi-wing blueprints. Client 3.29.3d matched 27 regular,
     34 quest and 58 blueprint samples. Compare rare branch placement retries against additional layouts.
-    Compare Adiyah’s stock size, level bounds and prices against the live shop in Standard and Ruthless.
     Curio rolls now use 169 rewards weighted by 29,287 recorded offers in `world.db`. Job weights, guard
-    density and lockdown penalties need comparison with recorded runs. Two clients cleared the six finales.
+    density and escape jobs beyond lockpicking still need calibration. Two clients cleared the six finales.
     Compare boss priorities, phase thresholds and hazard footprints against reference encounters. See [Heist planning](../docs/protocol/21-hideouts.md#heist-planning-rogue-state-planningnpcs-and-alert-hud).
   - Synthesis (24): the memories (`Synthesis_Main*`, `Synthesis_Single*`).
   - The Temple of Atzoatl uses `IncursionTemplePlugin` and the saved plan's room hashes. Both

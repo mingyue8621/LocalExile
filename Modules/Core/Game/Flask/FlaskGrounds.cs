@@ -64,7 +64,11 @@ public static partial class Game
             }
             var ground = kind == FlaskGrounds.Kind.ConsecratedGround
                 ? CreateOwnConsecratedGroundLocked(player, at, radius, now + seconds, playerStats)
-                : new(kind, at.X, at.Y, radius, now + seconds, QueueGroundArtLocked(player, kind, at, radius));
+                : new(kind, at.X, at.Y, radius, now + seconds, QueueGroundArtLocked(player, kind, at, radius))
+                {
+                    ChillIncreasesColdDamageTaken = kind == FlaskGrounds.Kind.ChilledGround
+                        && playerStats.GetValueOrDefault(Stat.KeystoneColdPurist) != 0,
+                };
             player.FlaskGrounds.Add(ground);
             PresentNearby(player);
             Console.WriteLine($"[gateway] flask ground {ground.Kind} at ({at.X}, {at.Y}) radius {radius} for {seconds:0.##} s" +
@@ -98,7 +102,7 @@ public static partial class Game
 
     // The modifier belongs to this ground's creator and is captured once at creation.
     static FlaskGrounds.Ground CreateOwnConsecratedGroundLocked(Player player, (int X, int Y) at, int radius,
-        double ends, IReadOnlyDictionary<uint, int> playerStats)
+        double ends, IReadOnlyDictionary<uint, int> playerStats, int skillEnemyDamageTakenPct = 0)
     {
         if (playerStats.GetValueOrDefault(Stat.CreateProfaneGroundInsteadOfConsecratedGround) != 0)
             return CreateOwnProfaneGroundLocked(player, at, radius, ends, playerStats);
@@ -110,7 +114,7 @@ public static partial class Game
         }
         if (playerStats.GetValueOrDefault(Stat.GainArcaneSurgeFor4SecondsWhenYouCreateConsecratedGroundWhileAffectedByZealotry) != 0)
             GainArcaneSurgeLocked(player, AreaTime(player));
-        int enemyTaken = ActorScale.Saturate((long)ConsecratedEnemyDamageTakenNow(player)
+        int enemyTaken = ActorScale.Saturate((long)ConsecratedEnemyDamageTakenNow(player) + skillEnemyDamageTakenPct
             + playerStats.GetValueOrDefault(Stat.ConsecratedGroundEnemyDamageTakenPlusPctWhileAffectedByZealotry));
         // A flask may have waited for payment since capturing its use stats. Resolve the jewel at ground creation.
         int lingerMs = AffectingAuras(player).Any(aura => aura.EffectId == "Zealotry")
@@ -134,7 +138,7 @@ public static partial class Game
 
     /// <summary>The strongest value of a stat the running utility flasks grant (their "during effect" mods).</summary>
     public static int UtilityFlaskStat(Player player, uint stat) =>
-        player.UtilityFlaskEffects.MaximumStat(stat);
+        player.UtilityFlaskEffects.MaximumStat(stat, AreaTime(player));
 
     public static Task MaybeCreateProfaneGround(Player player, (int X, int Y) at)
     {
@@ -455,11 +459,14 @@ public static partial class Game
             // Aquamarine Flask's chilled ground: the same chill Arctic Armour's trail applies
             // (ReservationSkills): 0.3 s at the stated 10% action-speed slow, refreshed every 0.2 s while
             // a monster remains in the ground.
-            if (targetable && InFlaskGround(player, FlaskGrounds.Kind.ChilledGround, id))
+            if (targetable && player.FlaskGrounds.Grounds.Where(g => g.Kind == FlaskGrounds.Kind.ChilledGround
+                    && InZone(player, player.Id, FlaskGroundZones, g.Id, id))
+                .MaxBy(g => g.ChillIncreasesColdDamageTaken) is { } chilledGround)
             {
                 groundAilmentAny = true;
-                InflictedLocked(player, monster, monster.Ailments.WithoutDamage(MonsterElementalAilments.Kind.Chill,
-                    .3, now, _ => 0, n => monster.Mods.Effects[n], stated: 10), countAsInflicted: false);
+                InflictedLocked(player, monster, monster.Ailments.ApplyAuraEffect(MonsterElementalAilments.Kind.Chill,
+                    (1UL << 61) | player.Id, .3, now, _ => 0, n => monster.Mods.Effects[n], stated: 10,
+                    coldTakenFromChill: chilledGround.ChillIncreasesColdDamageTaken, owner: player.Id), countAsInflicted: false);
             }
             if (targetable && InFlaskGround(player, FlaskGrounds.Kind.ShockedGround, id))
             {

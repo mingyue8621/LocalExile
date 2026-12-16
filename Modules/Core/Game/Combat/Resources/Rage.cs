@@ -22,6 +22,9 @@ public static partial class Game
         var value = player.Rage.Read(ProjectileWorldTime(player), inputs);
         if (player.Rage.NextChangeAt() is double next) StatsChangeAt(next, () => ProjectileWorldTime(player));
         RageStats.ExpandItems(stats, value.Effective);
+        if (value.Effective >= 4 && RageStat(stats, Stat.ChanceToDealDoubleDamagePctPer4Rage) is int doubleChance and not 0)
+            stats[Stat.ChanceToDealDoubleDamagePct] = ActorScale.Saturate(
+                RageStat(stats, Stat.ChanceToDealDoubleDamagePct) + (long)doubleChance * (value.Effective / 4));
         // Painshed counts complete groups of current Rage. Its displayed cap is 30% despite the older stat name.
         if (value.Current >= 5 && RageStat(stats, Stat.DamageTakenPlusPctFinalPer5RageFromPainshedCappedAt50PctLess) is int perFive and not 0)
             stats[RageStats.PainshedTakenFinal] = (int)Math.Clamp((long)perFive * (value.Current / 5), -30, int.MaxValue);
@@ -59,7 +62,8 @@ public static partial class Game
                 (long)RageStat(stats, Stat.MainHandAttackSpeedPlusPct)
                 + pools.AttackSpeedWithIncrease(increased) - pools.AttackSpeedPct);
         }
-        bool grantsSpellDamage = RageStat(stats, Stat.RageGrantsSpellDamageInstead) != 0;
+        bool grantsSpellDamage = RageStat(stats, Stat.RageGrantsSpellDamageInstead) != 0
+            || RageStat(stats, Stat.RageGrantsSpellDamageInsteadAt50PctValue) != 0;
         foreach (var (key, amount) in RageStats.Display(value, inputs))
             stats[key] = grantsSpellDamage && key == Stat.AttackDamagePlusPctFinalFromRage ? 0 : amount;
     }
@@ -71,7 +75,7 @@ public static partial class Game
 
     static bool RageOnHitWithWeaponLocked(Player player, bool attack, bool melee, bool critical, string? weaponClass,
         IReadOnlyDictionary<uint, int>? own = null, Random? random = null, IReadOnlyDictionary<uint, int>? playerStats = null,
-        string? secondWeaponClass = null, SpawnedMonster? target = null, bool retaliation = false)
+        string? secondWeaponClass = null, SpawnedMonster? target = null, bool retaliation = false, string? skillEffect = null)
     {
         if (player.Character.Name is null || player.Closed || player.LeavingArea || player.RageRetired
             || player.Paused || player.PlayerLife == 0) return false;
@@ -99,6 +103,12 @@ public static partial class Game
         }
         if (attack && target is not null && TrarthusAttachmentRage(player, target) is > 0 and var trarthusRage)
             inputs = inputs with { GainOnAttackHit = ActorScale.Saturate((long)inputs.GainOnAttackHit + trarthusRage) };
+        if (attack && critical && Get(Stat.KaomsPrimacyGainRageOnAttackCritCooldownMs) > 0)
+            inputs = inputs with { GainOnAttackCritical = ActorScale.Saturate((long)inputs.GainOnAttackCritical + 1) };
+        // Both legacy enchant tiers now describe one Rage if Chain Hook hits. Use the shared hit cooldown.
+        if (attack && (IsBaseChainHook(skillEffect) || IsAnglingChainHook(skillEffect) || IsTrarthusChainHook(skillEffect))
+            && Get(Stat.ChainStrikeGainRageOnHitPctChance) > 0)
+            inputs = inputs with { GainOnAttackHit = ActorScale.Saturate((long)inputs.GainOnAttackHit + 1) };
         if (attack && Get(Stat.GloveImplicitGainRageOnAttackHitCooldownMs) > 0)
             inputs = inputs with { GainOnAttackHit = ActorScale.Saturate((long)inputs.GainOnAttackHit + 1) };
         double now = ProjectileWorldTime(player);
@@ -140,6 +150,17 @@ public static partial class Game
         player.Rage.EnemyHit(now, inputs, AreaRng(player).Next(100), soulGainPrevention: RageStat(stats, Stat.HasSoulGainPrevention) != 0);
         if (RageStat(stats, Stat.ArmourPlusPctPerRage) != 0 && player.Rage.Read(now, inputs).Effective != before)
             player.Pools = PoolsFor(player, player.Pools.Level);
+    }
+
+    /// <summary>Kaom's Spirit: 1 Rage for every X life regenerated, whatever regenerates it. The gloves' "Life Recovery from Regeneration
+    /// is not applied" does not lower it; regeneration that is blocked or goes to Energy Shield gives none.</summary>
+    static void RageFromLifeRegenerationLocked(Player player, Func<uint, int> get, double life)
+    {
+        int divisor = get(Stat.Regenerate1RagePerXLifeRegeneration);
+        if (divisor <= 0 || !double.IsFinite(life) || life <= 0 || player.RageRetired || player.Closed
+            || player.LeavingArea || player.Paused || player.PlayerLife == 0 || InTown(player)
+            || PanelStats.LifeRegenerationBlocked(get) || PanelStats.ZealotsOath(get)) return;
+        player.Rage.Regenerate(life / divisor, ProjectileWorldTime(player), RageStats.Inputs(player, get));
     }
 
     static void AdvanceRageLifeLossLocked(Player player, IReadOnlyDictionary<uint, int> stats, double now)
@@ -262,23 +283,29 @@ public static partial class Game
         public bool RecoveryWaivesManaCost { get; init; }
         public long ItemExtraModsRevision { get; init; }
         public long SkillHooksRevision { get; init; }
+        public long FxOverlayRevision { get; init; }
+        public long ChargeEffectsRevision { get; init; }
         public int SeismicSlamArea { get; init; }
         public (double More, ushort Skill) LyciaPanel { get; init; }
+        public int BowArrows { get; init; }
 
         public static SkillSnapshotInputs Capture(Player player, IReadOnlyDictionary<uint, int> stats) =>
             new(new Dictionary<uint, int>(stats), [.. ItemsOf(player).EquipmentSnapshot().Select(e => e.Item)],
                 new(CharacterSaves.SkillCosmetics(CharacterName(player))), player.Pools, player.PlayerLife, player.Connection.LockstepClient)
             { LifeStatus = LifeState.Of(player, stats), Stance = player.Stance, RecoveryWaivesManaCost = RecoveryFlaskWaivesManaCost(player), ItemExtraModsRevision = GameEvents.ItemExtraMods.Revision,
-              SkillHooksRevision = GameHooks.SkillHooksRevision, SeismicSlamArea = Game.SeismicSlamArea(player),
-              LyciaPanel = LyciaPanelState(player) };
+              SkillHooksRevision = GameHooks.SkillHooksRevision, FxOverlayRevision = GameData.OverlayRevision,
+              ChargeEffectsRevision = ChargeEffects.TableRevision, SeismicSlamArea = Game.SeismicSlamArea(player),
+              LyciaPanel = LyciaPanelState(player), BowArrows = NextBowArrows(player, stats) };
 
         public bool Matches(Player player, IReadOnlyDictionary<uint, int> stats)
         {
             if (LockstepClient != player.Connection.LockstepClient || Stance != player.Stance || Pools != player.Pools
                 || LifeStatus != LifeState.Of(player, stats) || RecoveryWaivesManaCost != RecoveryFlaskWaivesManaCost(player)
                 || ItemExtraModsRevision != GameEvents.ItemExtraMods.Revision || SkillHooksRevision != GameHooks.SkillHooksRevision
+                || FxOverlayRevision != GameData.OverlayRevision || ChargeEffectsRevision != ChargeEffects.TableRevision
                 || SeismicSlamArea != Game.SeismicSlamArea(player)
                 || LyciaPanel != LyciaPanelState(player)
+                || BowArrows != NextBowArrows(player, stats)
                 || Stats.Count != stats.Count
                 || Stats.Any(kv => !stats.TryGetValue(kv.Key, out int value) || value != kv.Value)) return false;
             var equipment = ItemsOf(player).EquipmentSnapshot().Select(e => e.Item).ToArray();

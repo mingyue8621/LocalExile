@@ -2,6 +2,35 @@ using GameServer.Core.Protocol.Instance;
 
 public static partial class Game
 {
+    const int SpectreDischarge = 762;
+
+    static int RemovableSpectreCharge(GolemState.Golem spectre, ChargeType type, double now)
+    {
+        if (spectre.ChargesFollowOwner || spectre.CombatCharges is not { } charges || charges.ExpiresAt(type) <= now) return 0;
+        int held = charges.Held(type);
+        return Math.Max(0, held - Charges.LimitsOf(type, key => spectre.Monster.Effects[key], held).Minimum);
+    }
+
+    static void ReleaseSpectreDischargeLocked(Player player, GolemState.Golem spectre, double now)
+    {
+        ExpireMinionChargesLocked(player, spectre, now);
+        RefreshGolemLocked(player, spectre, spectre.Player, now);
+        if (spectre.Abilities.FirstOrDefault(a => a.Effect == SpectreDischarge) is not { } cast
+            || spectre.CombatCharges is not { } charges || !Charges.Types.Any(type => RemovableSpectreCharge(spectre, type, now) > 0)) return;
+        foreach (var type in Charges.Types)
+        {
+            int count = RemovableSpectreCharge(spectre, type, now);
+            if (count == 0) continue;
+            var limits = Charges.LimitsOf(type, key => spectre.Monster.Effects[key], charges.Held(type));
+            var (_, after) = charges.Lose(type, count, limits);
+            PublishMinionChargeLocked(player, spectre, type, after, charges.ExpiresAt(type), now);
+        }
+        var at = spectre.Monster.Walk.Position(now);
+        foreach (var (id, target) in player.Area.MonstersNear(at, cast.Radius + 8).ToArray())
+            if (Dist(target.Walk.Position(now), at) <= cast.Radius + LivingCollision.Size(target))
+                ResolveGolemHitLocked(player, spectre, cast, id, target, now, 1, false, false, out _, committedCast: true);
+    }
+
     static ChargeType? SpectreChargeRoar(GolemState.Golem minion, int effect) =>
         minion.Definition.Kind != "Spectre" ? null : effect switch
         {
@@ -20,7 +49,7 @@ public static partial class Game
         GrantNearbyChargesLocked(player, at, now, ability.Radius, new(type, amount, ability.Id), includeOwner: true);
     }
 
-    static void GrantNearbyChargesLocked(Player player, (int X, int Y) at, double now, double radius,
+    public static void GrantNearbyChargesLocked(Player player, (int X, int Y) at, double now, double radius,
         ChargeEvent.Grant grant, bool includeOwner, uint exceptFighter = 0)
     {
         void Grant(Player recipient, (int X, int Y) playerAt, double recipientTime)
@@ -31,9 +60,9 @@ public static partial class Game
                 if (fighter.Id != exceptFighter && GolemCurrent(recipient, fighter)
                     && Dist(at, fighter.Monster.Walk.Position(recipientTime)) <= radius)
                     GrantMinionChargeLocked(recipient, fighter, grant.Type, grant.Count, recipientTime);
-            if (grant.Type == ChargeType.Power && recipient.Beasts.Active is { } beast && beast.Id != exceptFighter
+            if (recipient.Beasts.Active is { } beast && beast.Id != exceptFighter
                 && Dist(at, beast.Monster.Walk.Position(recipientTime)) <= radius)
-                GrantBeastPowerChargeLocked(recipient, beast, grant.Count, recipientTime);
+                GrantBeastChargeLocked(recipient, beast, grant.Type, grant.Count, recipientTime);
         }
 
         Grant(player, player.Walk.Position(now), now);
@@ -56,7 +85,8 @@ public static partial class Game
 
     static bool HasNearbyChargeRecipients(Player player) =>
         HasLivingFighter(player.Golems.All) || HasLivingFighter(player.Summons.Fighters)
-        || HasLivingFighter(player.Reservations.Fighters) || player.Instance?.PlayersExcept(player.Id) is { Length: > 0 };
+        || HasLivingFighter(player.Reservations.Fighters) || HasSourceValidBeastMinion(player)
+        || player.Instance?.PlayersExcept(player.Id) is { Length: > 0 };
 
     static void PlayerGrantsNearbyChargesLocked(Player player, bool kill, double now)
     {
@@ -160,8 +190,14 @@ public static partial class Game
         if (fighter.CombatCharges is not { } charges) return;
         bool Due(ChargeType type) => charges.Held(type) > 0 && now >= charges.ExpiresAt(type);
         if (!Due(ChargeType.Endurance) && !Due(ChargeType.Frenzy) && !Due(ChargeType.Power)) return;
+        int endurance = charges.Held(ChargeType.Endurance);
         foreach (var expired in charges.Expire(now))
+        {
             PublishMinionChargeLocked(owner, fighter, expired, 0, 0, now);
+            if (expired == ChargeType.Endurance)
+                RecoverMinionLifeLocked(owner, fighter, (long)endurance
+                    * fighter.Monster.Effects[Stat.GainXLifeWhenEnduranceChargeExpiresOrConsumed]);
+        }
         if (charges.Held(ChargeType.Endurance) == 0 && charges.Held(ChargeType.Frenzy) == 0 && charges.Held(ChargeType.Power) == 0)
             fighter.CombatCharges = null;
     }

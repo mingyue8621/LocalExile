@@ -32,6 +32,8 @@ public sealed class PlayerMinions
         public bool Fights { get; init; }
         /// <summary>It belongs to SpiritChieftains, whose cleanup must not retire unrelated fighting minions.</summary>
         public bool SpiritChieftain { get; init; }
+        /// <summary>Spawned by an effect rule <c>summon</c> action; retired automatically on expiry or death.</summary>
+        public bool RuleSummoned { get; init; }
     }
 
     /// <summary>An aura a minion casts on its owner: the skill, its BuffDefinitions row, its radius (cells) and its stats.
@@ -69,6 +71,7 @@ public sealed class PlayerMinions
     {
         public bool Started;
         public MeleeSequence? Repeats { get; init; }
+        public MonsterAttack? AcceptedAttack { get; init; }
         public double? TemporaryAllyUntil { get; init; }
     }
     public readonly Dictionary<uint, Attack> Attacks = [];
@@ -106,7 +109,13 @@ public sealed class PlayerMinions
     }
     public readonly List<Output> OutputQueue = [];
     public readonly List<FlaskReward> FlaskRewards = [];
-    public readonly HashSet<SpawnedMonster> Rewarded = [];
+    // Late kill notices must not pay twice, but the credit record need not keep a removed victim alive.
+    public sealed class KillCredits
+    {
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<SpawnedMonster, object> victims = new();
+        public bool Add(SpawnedMonster victim) => victims.TryAdd(victim, this);
+    }
+    public readonly KillCredits Rewarded = new();
     public long StatRevision, PresentedStatRevision, AccountRevision, PresentedAccountRevision;
     public int? PendingLevelBefore;
     readonly Dictionary<uint, Minion> minions = [];
@@ -118,7 +127,12 @@ public sealed class PlayerMinions
     public bool OwnsSpiritChieftain(uint id, SpawnedMonster monster) =>
         minions.TryGetValue(id, out var owned) && owned.SpiritChieftain && ReferenceEquals(owned.Monster, monster);
     public bool Fights(uint id) => minions.TryGetValue(id, out var m) && m.Fights;
-    public void Add(Minion minion) => minions[minion.Id] = minion;
+    public void Add(Minion minion)
+    {
+        if (Attacks.TryGetValue(minion.Id, out var attack) && !ReferenceEquals(attack.Monster, minion.Monster))
+            Attacks.Remove(minion.Id);
+        minions[minion.Id] = minion;
+    }
     public void Remove(uint id) { minions.Remove(id); Attacks.Remove(id); }
 
     /// <summary>Ended minions' bodies still in the area and when they go (Game.PlayerMinionsTick).</summary>

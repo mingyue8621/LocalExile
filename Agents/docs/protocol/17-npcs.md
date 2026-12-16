@@ -217,7 +217,7 @@ u8 = the chosen NPCTalk row's index among the NPC's rows (column 1). The client 
 | BuyItems | shop tab (S→C 0xc0, manager 1) + S→C 0x8c (verified: the buy window shows the stock) |
 | SellItems | two offer inventories (0xc0, manager 1) + S→C 0xb8 (verified: drops, Ctrl + click, Accept, Cancel; §5) |
 | RespecPassivePointsForGold | S→C 0x7b kind 0x5f with 1: the character's passive tree (UI +0x650, listener 0x140dc5fe0; a non-zero u32 shows it in mode 2, `0x1409df890`), the script's `SendOpenScreen( CharacterPassiveTreeScreen, 1 )`. Not kind 0x11 (Atlas tree, UI +0x668) or 0x45 (UI +0x678). "Apply refunds" (C→S 0x36 per node) and "Refund All" (0x37) are paid in gold ([15](15-progression.md) §2) |
-| IdentifyItems | script `triggerer.IdentifyItems()`: every unidentified item with mods in the main inventory becomes identified, free (0xbf removes and re-adds the same ids), then a chat line "{0} Items identified" / "{0} Item identified" (ClientStrings `IdentifyItemsChatMessage(Single)`, S→C 0x17, [10](10-chat-and-commands.md) §2) and 0x84 0xff to list the options again (verified 2026-10-20). The client grays the option itself (`0x141e7bb90` case 0x3b: no unidentified item in the inventory → ClientStrings id 0x1f07 "No items in your inventory can be identified", drawn gray by `0x14071ff10`), but only when the options are listed. The real game probably charges Scrolls of Wisdom (ClientStrings `IdentifyItemsNotEnoughScrollsOfWisdom`); ours is free. The IdentifyAll sound effect is not sent |
+| IdentifyItems | script `triggerer.IdentifyItems()`: every unidentified item with mods in the main inventory becomes identified, free (0xbf removes and re-adds the same ids), then a chat line "{0} Items identified" / "{0} Item identified" (ClientStrings `IdentifyItemsChatMessage(Single)`, S→C 0x17, [10](10-chat-and-commands.md) §2) and 0x84 0xff to list the options again (verified 2026-10-20). The client grays the option itself (`0x141e7bb90` case 0x3b: no unidentified item in the inventory → ClientStrings id 0x1f07 "No items in your inventory can be identified", drawn gray by `0x14071ff10`), but only when the options are listed. The real game probably charges Scrolls of Wisdom (ClientStrings `IdentifyItemsNotEnoughScrollsOfWisdom`); ours is free. S→C 0x01c9 sound `IdentifyAll` (resolved by name, local row 704) plays on the talking NPC's entity id before the 0xbf inventory delta. |
 | EndlessHeistContracts | row 39 (`0x27`, sole `NPCTalk` row 2424 on Adiyah, option 17 `"Buy Contracts"`, gated by league category `world +0xd0 == 0x2b` in `0x141e7bb90`): sends ordinary C→S `0x82` with no dedicated client handler or `0x7b` UI kind; maps to `NPCShop` row 37 (window kind 0, standard `0xc0` + `0x8c` shop; [30](30-hud-signals-and-timers.md) §5) |
 
 Divination cards still use NPC dialogue in 3.29.3d: NPCTalk rows 616/1310 (Tasuni) and 2801 (hideout Lilly)
@@ -247,7 +247,9 @@ The generator does not overwrite merged updates; its source restrictions and rin
 inputs in `scripts/re/divination/sources.py`, with the Path of Building source blob IDs recorded there.
 
 C→S 0x85 during a talk = Continue → next eligible automatic quest talk, or 0x84 0xff (options);
-otherwise the Gateway answers 0x84 with object 0,
+after a claimed quest reward the Gateway goes on the same way without a 0x85. After a window picked from the option list
+(shop, divination trade) or a reward window: 0x84 0xff again, unless a walk or object click comes with it (walking off
+sends 0x85 too); the client hides the window itself (`0x140dc9fb0`). Otherwise the Gateway answers 0x84 with object 0,
 which ends the dialogue (without an answer the client stays in its dialogue state and the player cannot move).
 
 Official opening capture `20261105-222849` starts Nessa's introduction (NPCTalk 0), then row 5;
@@ -344,12 +346,17 @@ Mercenaries' 0x285 marks are such calls (`0x61ad` = `merc_enemyinspect_dialogue`
   Maps use generic tier keys and Nightmare Map; Originator Maps carry `MapZanaInfluenced`.
   Unique maps have catalogue identities and open their own areas; full unique modifiers remain incomplete.
 - **Custom tab protocol**: development tabs fill row by row. 0x8c's u16 is the window kind (`0x140740840`, +0x5f0), not an NPCShop row: 0 buy, 1-4 haggle,
-  deal, exchange and expedition, 9 Azmeri, 10 black market, 11 unset; the Gateway sends 0. The window is chosen by the
+  deal, exchange and expedition, 9 Azmeri, 10 black market, 11 unset. The window is chosen by the
   NPC's DialogueStyle (`0x14072c7a0`: not LEGACY → UI +0x7b8), not by the u8. The u8 is the async trade mode (title
-  "Merchant", 78 more height, a report popup on the tabs; `0x14073ef50`, `0x1407417b0`); the Gateway sends 0. A tab's
+  "Merchant", 78 more height, a report popup on the tabs; `0x14073ef50`, `0x1407417b0`). A tab's
   compact value is its colour, not an index (+0x24: ARGB, 0 the default brown; a small number has alpha 0, which drew no
   tab background). Tabs have 11 rows: 12 pushed the tab bar over the "Purchase" title (live 2026-10-31). The window's own
   "Select Items To Buy" (`0x14073d8c0`) stays visible behind the first tabs; no server value removes it.
+- **Visiting a merchant** uses the zero-based displayed tab and offer id for purchases.
+  S→C 0x8e follows the manager-1 tabs and precedes 0x8c. Its raw class is `ItemClassesKey` + 1, little-endian.
+  Local visits carry no search result, so only a sole listing or an unchanged purchase retry is highlighted.
+  S→C 0x2d7 selects vendor speech via world +0x218 (`0x14165c6c0`) and `NPCVendorDialogueConditions.__col5`.
+  Listing uses 8 and buying uses 9. Faustus's 13 selects the same placement line as 0x2f3.
 
 - **Sell**: S→C 0xb8 (write `0x141d6e350`): u32 BE other party (0 = NPC sale → VendorSell, UI +0x7c8), u32 BE your offer,
   u32 BE their offer (both manager-1 inventories, grids `0x1403179d0` / `0x140c5e410`), u8 flags, wstr name, u32 BE
@@ -378,8 +385,8 @@ Mercenaries' 0x285 marks are such calls (`0x61ad` = `merc_enemyinspect_dialogue`
   is the last one it sent, else treats it as Cancel. **Cancel**: C→S 0xb1 (u32, u8 0).
 - **Closing**: S→C 0xb9 (u32 other party, u8 accepted) closes the window (`0x140dcac00`). The client is still in its
   NPC talk afterwards (session +0xd7c0 = 2, +0xd7c4 = the NPC object; live 2026-10-19) and the player cannot move until
-  S→C 0x84 with object 0 ends it. Cancel also sends C→S 0x85 for it, Accept sends nothing, so the Gateway sends 0x84
-  object 0 after every 0xb9. Verified live 2026-10-19: drops, Ctrl + click (19 items into the first free cells),
+  S→C 0x84 ends it. Neither Cancel nor Accept sends C→S 0x85 for it (Gateway logs, 2026-12-15), so after 0xb9 the Gateway
+  sends 0x84 0xff (the options) for the player's own Cancel of a sale picked from the list, else 0x84 object 0. Verified live 2026-10-19: drops, Ctrl + click (19 items into the first free cells),
   Accept (the NPC's offer lands in the inventory) and Cancel (the items come back), walking afterwards.
 - **Offered items keep their server/save cells but are hidden from the client's inventory.** On offer send manager-0
   0xbf removing the original item (or cursor item), then manager-1 0xbf adding it to the player's offer. This provides
@@ -394,13 +401,17 @@ Mercenaries' 0x285 marks are such calls (`0x61ad` = `merc_enemyinspect_dialogue`
   (Bestel, Silk, Maramoa, Tasuni, Vilenta, Faustus). These NPCs' ShopSet is `Village_Gamble`, whose `NPCShop` row has
   column 1 = 10: the window kind 0x8c carries. With 10 the client plays `SettlersLeague_BlackMarketOpen`
   (`0x140740840`) and otherwise shows the ordinary buy window; item and placement messages are the shop's (0x88, 0x8a).
+  The shimmer (0x174) and deferred reveal (0x2ab) precede the inventory add.
+  Both identify the rolled item in manager 0. The callback at `0x14076a330` looks it up after the add.
+  The inventory panel holds the 0x174 until the item shows (`0x1402d4d10`); a normal item has no effect. Gwennen's gambles send it too.
   The shown items are the client's 55 `HiddenItem` rows `…Gamble` ("Random One Hand Sword" … "Random Conqueror Idol",
   BaseItemTypes 5187–5241), drawn with the mystery art; a purchase must answer with another item, which need not have the
   shown item's size. Prices are poewiki's 3.29 formulas, with the 3.29 alt price floor
   (`max(level, min(highestLeagueLevel − 20, 68))` across the account's characters in the same league, starting at main
   level 25 and capping at the level-68 price at level 88); item level, rarity, unique chance, sockets and affix tiers
-  follow its 3.29 measurements; base weights, the tab layout and identified results are local choices (live 2026-11-18,
-  Faustus in the hideout).
+  follow its 3.29 measurements; base weights and identified results are local choices (live 2026-11-18,
+  Faustus in the hideout). The four tabs are named `-1-` to `-4-` (weapons, shields and quivers, armour, jewellery), filled
+  column by column as in retail (screenshots, 2026-12-15). A kind none of whose bases the character's level allows is not shown.
 - S→C 0x87 opens the quest reward window (u16 = QuestRewardOffers row, `0x140c2f9d0`); a wrong row crashes the client.
   QuestRewardOffers `__col3` is a league quest flag taken flag (1911, past the client's 0x776 flags, is none):
   Allflame's pity Sulphur (offer 136) has only LQF 1880. The other rows that have one are once-per-league rewards

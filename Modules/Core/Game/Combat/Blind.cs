@@ -20,6 +20,7 @@ public readonly record struct BlindHitInput(long GlobalChance, long AttackChance
             Saturate(Sum(player, own, Stat.BlindEffectPlusPct)),
             Game.HitDebuffSeconds * Math.Max(0, 1 + durationPct / 100.0))
         {
+            SpellChance = Sum(player, own, Stat.SpellsChanceToBlindOnHitPct),
             GlobalVsBleedingChance = Sum(player, own, Stat.GlobalChanceToBlindOnHitPctVsBleedingEnemies),
             AttackVsBleedingChance = Sum(player, own, Stat.AttackChanceToBlindOnHitPctVsBleedingEnemies),
         }.WithWeapon(weaponLocal);
@@ -33,12 +34,13 @@ public readonly record struct BlindHitInput(long GlobalChance, long AttackChance
 
     public static BlindHitInput CaptureSecondary(IReadOnlyDictionary<uint, int> player,
         IReadOnlyDictionary<uint, int>? skill = null) =>
-        Capture(player, skill) with { AttackChance = 0, AttackVsBleedingChance = 0 };
+        Capture(player, skill) with { AttackChance = 0, SpellChance = 0, AttackVsBleedingChance = 0 };
 
     public static BlindHitInput Capture(Func<uint, int> get) => new(
         get(Stat.GlobalChanceToBlindOnHitPct), get(Stat.AttacksChanceToBlindOnHitPct),
         get(Stat.PctChanceToBlindOnCriticalStrike), get(Stat.BlindEffectPlusPct), Game.BlindSeconds(get))
         {
+            SpellChance = get(Stat.SpellsChanceToBlindOnHitPct),
             GlobalVsBleedingChance = get(Stat.GlobalChanceToBlindOnHitPctVsBleedingEnemies),
             AttackVsBleedingChance = get(Stat.AttackChanceToBlindOnHitPctVsBleedingEnemies),
         };
@@ -47,15 +49,17 @@ public readonly record struct BlindHitInput(long GlobalChance, long AttackChance
         get(Stat.PctChanceToBlindOnCriticalStrike), Saturate(get(Stat.BlindEffectPlusPct)),
         Game.BlindSeconds(name => Saturate(get(name))))
         {
+            SpellChance = get(Stat.SpellsChanceToBlindOnHitPct),
             GlobalVsBleedingChance = get(Stat.GlobalChanceToBlindOnHitPctVsBleedingEnemies),
             AttackVsBleedingChance = get(Stat.AttackChanceToBlindOnHitPctVsBleedingEnemies),
         };
+    public long SpellChance { get; init; }
     public long GlobalVsBleedingChance { get; init; }
     public long AttackVsBleedingChance { get; init; }
     public int Chance(bool spell, bool critical) => Chance(spell, critical, bleeding: false);
 
     public int Chance(bool spell, bool critical, bool bleeding) => (int)Math.Clamp(GlobalChance
-        + (spell ? 0 : AttackChance) + (critical ? CriticalChance : 0)
+        + (spell ? SpellChance : AttackChance) + (critical ? CriticalChance : 0)
         + (bleeding ? GlobalVsBleedingChance + (spell ? 0 : AttackVsBleedingChance) : 0), 0, 100);
 }
 
@@ -181,6 +185,9 @@ public static partial class Game
         var state = ResourceEffectsOf(player);
         if (ResourceEffectsCurrent(player, state))
             state.TargetBlind(monster.ObjectId, monster).AreaChanged(source, inside, now);
+        bool active = SyncBlindMaledictionLocked(player, monster.ObjectId, monster, now, out double ownedUntil);
+        if (!inside && active && double.IsFinite(ownedUntil))
+            MonsterDebuffsChanged(player, monster.ObjectId);
     }
 
     static bool HasAreaBlind(Player player, uint id) =>
@@ -312,7 +319,11 @@ public static partial class Game
             || !RandomRolls.Chance(chance, 100, random ?? AreaRng(player))) return false;
         var state = ResourceEffectsOf(player);
         if (!(ResourceEffectsCurrent(player, state) && state.TargetBlind(id, target)
-            .Inflict(at, seconds, effect, target.Mods.Effects[Stat.CannotBeBlinded] != 0, ownerStats is not null))) return false;
+            .Inflict(at, seconds / target.RecipientDebuffRate, effect, target.Mods.Effects[Stat.CannotBeBlinded] != 0, ownerStats is not null))) return false;
+        // The Dark Seer: "Enemies Blinded by you have Malediction", continuously while this player's Blind lasts.
+        if (ownerStats is not null)
+            SyncBlindMaledictionLocked(player, id, target, at,
+                hasStat: ownerStats.GetValueOrDefault(Stat.EnemiesBlindedByYouHaveMalediction) != 0);
         target.PresentationChanged?.Invoke();
         if (ownerStats is not null && ownerStats.GetValueOrDefault(Stat.BlindReflectedToSelf) != 0)
             InflictPlayerBlind(player, seconds, effect, ownerStats);
@@ -474,6 +485,121 @@ public static partial class Game
             foreach (double boundary in blind.Boundaries(from, until)) yield return boundary;
     }
 
+    sealed class BlindMaledictionState
+    {
+        public readonly Lock Gate = new();
+        public volatile Player[] Owners = [];
+    }
+
+    static readonly RuleTable<SpawnedMonster, BlindMaledictionState> DarkSeerMaledictions = new();
+    static volatile bool AnyDarkSeerMalediction;
+
+    static bool PlayerOwnsBlindOnMonster(Player owner, uint id, SpawnedMonster target, double now, out double ownedUntil)
+    {
+        ownedUntil = double.PositiveInfinity;
+        if (!double.IsFinite(now) || owner.PlayerLife == 0 || owner.Closed || owner.LeavingArea
+            || target.Dead || target.Life == 0 || id == 0 || target.Mods.Effects[Stat.CannotBeBlinded] != 0
+            || !owner.Area.Monsters.TryGetValue(id, out var registered) || !ReferenceEquals(registered, target))
+            return false;
+        if (HasAreaBlind(owner, id)) return true;
+        bool found = false;
+        double latest = double.NegativeInfinity;
+        if (target.RampageBlindUntil > now && owner.StandingRampageWorld is { Enabled: true } world
+            && world.Blinds.TryGetValue(id, out var rampage) && rampage.Until > now)
+        {
+            found = true;
+            latest = Math.Max(latest, Math.Min(target.RampageBlindUntil, rampage.Until));
+        }
+        if (owner.ResourceEffectsState is ResourceEffectsState state && ResourceEffectsCurrent(owner, state)
+            && state.Targets.TryGetValue(id, out var held) && ReferenceEquals(held.Target, target))
+        {
+            if (held.Blind.AreaAt(now)) return true;
+            if (held.Blind.LatestOwnedEnd(now) is double end)
+            {
+                found = true;
+                latest = Math.Max(latest, end);
+            }
+        }
+        if (found) ownedUntil = latest;
+        return found;
+    }
+
+    static bool HasBlindMalediction(SpawnedMonster monster, double now)
+    {
+        if (!AnyDarkSeerMalediction || !double.IsFinite(now) || monster.Dead || monster.Life == 0
+            || monster.ObjectId == 0 || monster.Mods.Effects[Stat.CannotBeBlinded] != 0
+            || !DarkSeerMaledictions.TryGetValue(monster, out var state))
+            return false;
+        var owners = state.Owners;
+        for (int i = 0; i < owners.Length; i++)
+        {
+            var owner = owners[i];
+            if (PlayerOwnsBlindOnMonster(owner, monster.ObjectId, monster, now, out _)
+                && PlayerStat(owner, Stat.EnemiesBlindedByYouHaveMalediction) != 0)
+                return true;
+        }
+        return false;
+    }
+
+    static void SyncBlindMaledictionLocked(Player player, uint id, SpawnedMonster target, double now, bool? hasStat = null) =>
+        SyncBlindMaledictionLocked(player, id, target, now, out _, hasStat);
+
+    static bool SyncBlindMaledictionLocked(Player player, uint id, SpawnedMonster target, double now,
+        out double ownedUntil, bool? hasStat = null)
+    {
+        ownedUntil = double.PositiveInfinity;
+        bool active = (hasStat ?? PlayerStat(player, Stat.EnemiesBlindedByYouHaveMalediction) != 0)
+            && PlayerOwnsBlindOnMonster(player, id, target, now, out ownedUntil);
+        if (!active && !AnyDarkSeerMalediction) return false;
+        bool changed = active ? AddBlindMaledictionOwner(target, player) : RemoveBlindMaledictionOwner(target, player);
+        if (changed) PresentMaledictionLocked(player, id, target, now);
+        return active;
+    }
+
+    static bool AddBlindMaledictionOwner(SpawnedMonster target, Player owner)
+    {
+        var state = DarkSeerMaledictions.GetOrCreateValue(target);
+        lock (state.Gate)
+        {
+            var current = state.Owners;
+            for (int i = 0; i < current.Length; i++)
+                if (ReferenceEquals(current[i], owner)) return false;
+            var next = new Player[current.Length + 1];
+            Array.Copy(current, next, current.Length);
+            next[current.Length] = owner;
+            state.Owners = next;
+            AnyDarkSeerMalediction = true;
+            return true;
+        }
+    }
+
+    static bool RemoveBlindMaledictionOwner(SpawnedMonster target, Player owner)
+    {
+        if (!AnyDarkSeerMalediction || !DarkSeerMaledictions.TryGetValue(target, out var state)) return false;
+        lock (state.Gate)
+        {
+            var current = state.Owners;
+            int idx = Array.IndexOf(current, owner);
+            if (idx < 0) return false;
+            if (current.Length == 1) state.Owners = [];
+            else
+            {
+                var next = new Player[current.Length - 1];
+                if (idx > 0) Array.Copy(current, 0, next, 0, idx);
+                if (idx + 1 < current.Length) Array.Copy(current, idx + 1, next, idx, current.Length - idx - 1);
+                state.Owners = next;
+            }
+            return true;
+        }
+    }
+
+    static void ClearBlindMaledictionOnDeath(SpawnedMonster target)
+    {
+        if (!AnyDarkSeerMalediction || !DarkSeerMaledictions.TryGetValue(target, out var state)) return;
+        lock (state.Gate) state.Owners = [];
+        DarkSeerMaledictions.Remove(target);
+    }
+
     static int BlindedEnemyModifier(Player viewer, SpawnedMonster target, double now, uint stat, bool reduction)
     {
         if (!double.IsFinite(now) || target.Dead || target.Life == 0 || target.ObjectId == 0
@@ -488,18 +614,8 @@ public static partial class Game
 
         int Stronger(int a, int b) => reduction ? Math.Min(a, b) : Math.Max(a, b);
 
-        int Modifier(Player owner)
-        {
-            if (owner.PlayerLife == 0 || owner.Closed || owner.LeavingArea) return 0;
-            uint id = target.ObjectId;
-            bool ownBlind = HasAreaBlind(owner, id)
-                || target.RampageBlindUntil > now && owner.StandingRampageWorld is { } world
-                    && world.Blinds.TryGetValue(id, out var rampage) && rampage.Until > now
-                || owner.ResourceEffectsState is ResourceEffectsState state && ResourceEffectsCurrent(owner, state)
-                    && state.Targets.TryGetValue(id, out var held) && ReferenceEquals(held.Target, target)
-                    && (held.Blind.OwnedAt(now) || held.Blind.AreaAt(now));
-            return ownBlind ? PlayerStat(owner, stat) : 0;
-        }
+        int Modifier(Player owner) =>
+            PlayerOwnsBlindOnMonster(owner, target.ObjectId, target, now, out _) ? PlayerStat(owner, stat) : 0;
     }
 
     public static bool Blinded(Player player, uint monster, double at) =>
@@ -551,7 +667,7 @@ public static partial class Game
             else if (state is null && baseChance > 0)
                 baseChance = (int)Math.Clamp(Math.Round(baseChance * (1 + mineCrit / 100d)), 0, 10_000);
         }
-        int additional = monster is null ? 0 : monster.Curses[Stat.EnemyAdditionalCriticalStrikeChanceAgainstSelf]
+        int additional = monster is null ? 0 : HitCurseStat(monster, Stat.EnemyAdditionalCriticalStrikeChanceAgainstSelf, now)
             + BrittleCriticalChance(monster, now);
         long result = (long)baseChance + additional;
         if (applyTargetStateFactors && monster is not null && state is { } lifeState)
@@ -562,9 +678,12 @@ public static partial class Game
         return (int)Math.Clamp(result, 0, 10000);
     }
 
-    static int EnemyCriticalBaseBonus(Player player, uint target) =>
-        player.Area.Monsters.GetValueOrDefault(target) is { } m
-            ? m.Curses[Stat.EnemyAdditionalCriticalStrikeChanceAgainstSelf] + BrittleCriticalChance(m, ProjectileWorldTime(player)) : 0;
+    static int EnemyCriticalBaseBonus(Player player, uint target)
+    {
+        if (player.Area.Monsters.GetValueOrDefault(target) is not { } m) return 0;
+        double now = ProjectileWorldTime(player);
+        return HitCurseStat(m, Stat.EnemyAdditionalCriticalStrikeChanceAgainstSelf, now) + BrittleCriticalChance(m, now);
+    }
 
     // The default attack's (and an ordinary bow's) chance against a Blinded target: the main hand's base with the pooled
     // attack increases and the vs-Blinded one, as Pools.AttackCriticalStrikeChance is built. A release keeps the

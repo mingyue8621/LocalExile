@@ -33,6 +33,10 @@ public sealed class BeastCompanions
         string MinionKind, object? Lifetime, object? Area)
     {
         public ushort SourceSkill { get; init; }
+        public double SummonedAt { get; init; }
+        public bool RecentMovementPending { get; set; }
+        public int HeraldMovementBonus { get; set; }
+        public Dictionary<int, Queue<double>> RecentSkillIgnites { get; } = [];
         public IReadOnlyDictionary<uint, int> SkillStats { get; init; } = new Dictionary<uint, int>();
         public MonsterModEffects Intrinsic { get; init; } = new(new Dictionary<uint, int>());
     }

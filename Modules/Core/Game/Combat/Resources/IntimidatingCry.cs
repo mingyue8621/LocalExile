@@ -191,10 +191,7 @@ public static partial class Game
         var at = player.Walk.Position(now);
         int radius = radiusOverride ?? SkillArea.Radius(WarcryRadius,
             n => ActorScale.Saturate((long)Player(n) + Own(n)), spell: false);
-        var enemies = player.Area.Monsters.Values.Where(m => m.Hostile && !m.Dead && m.Life > 0
-            && Dist(m.Walk.Position(now), at) <= radius).ToArray();
-        int power = Player(Stat.WarcriesHaveInfinitePower) != 0 ? InfiniteWarcryPower
-            : enemies.Sum(m => WarcryPower(m.Rarity));
+        int power = WarcryPowerAt(player, at, radius, now, "IntimidatingCry", playerStats, nearbyAllies: 0, own: own);
         double taunt = TauntSeconds(key => ActorScale.Saturate((long)Player(key) + Own(key)));
         int taunted = TauntLocked(player, at, radius, now, taunt, Own(Stat.EnemiesTauntedByYourWarciesAreIntimidated) != 0,
             Player(Stat.EnemiesYouIntimidateHaveStunDurationOnSelfPlusPct), fromWarcry: true);
@@ -480,6 +477,16 @@ public static partial class Game
         int perWarcry = skill?.GetValueOrDefault(Stat.SupportOverexertionDamagePlusPctFinalPerWarcryExertingAction) ?? 0;
         int ifExerted = skill?.GetValueOrDefault(Stat.SupportOverexertionDamagePlusPctFinalIfExerted) ?? 0;
         return Math.Max(0, 1 + perWarcry / 100d * warcries) * Math.Max(0, 1 + ifExerted / 100d);
+    }
+
+    /// <summary>Returns leech sources with WeaponLifeLeechInstant = true for exerted attacks (or ambush).</summary>
+    static LeechSources WithExertedAttackLeech(LeechSources leech, int warcries, IReadOnlyDictionary<uint, int> playerStats,
+        IReadOnlyDictionary<uint, int>? skillStats = null, bool ambush = false)
+    {
+        if (!leech.Attack || (warcries <= 0 && !ambush)) return leech;
+        bool instant = playerStats.GetValueOrDefault(Stat.LifeLeechIsInstantForExertedAttacks) != 0
+            || (skillStats?.GetValueOrDefault(Stat.LifeLeechIsInstantForExertedAttacks) ?? 0) != 0;
+        return instant ? leech with { WeaponLifeLeechInstant = true } : leech;
     }
 
     static DamagePacket WithExertedAttackDamage(DamagePacket hit, IReadOnlyDictionary<uint, int>? skill, bool exerted,

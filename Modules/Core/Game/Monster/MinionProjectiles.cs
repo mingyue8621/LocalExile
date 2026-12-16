@@ -89,7 +89,7 @@ public static partial class Game
             ContactCells = Math.Max(1, (int)Math.Ceiling(projectile.CollisionRadius)),
             Count = Math.Max(1, projectile.Count),
             SpreadRadians = projectile.SpreadRadians,
-            Pierce = pierce,
+            Pierce = 0,
             Range = projectile.Lobbed ? distance : pierce > 0
                 ? Math.Max(distance * 1.5 + 5, SystemSettings.Default.ProjectileMaximumRangeCells) : distance * 1.5 + 5,
             Lobbed = projectile.Lobbed,
@@ -98,6 +98,7 @@ public static partial class Game
             EndAreaReasons = projectile.Lobbed ? new HashSet<ProjectileEndReason>
                 { ProjectileEndReason.Landing, ProjectileEndReason.Terrain } : null,
         };
+        if (skill is not null) profile = GatewayProjectileModifiers.Resolve(profile, Skill, attack: !m.Attack.Spell);
         var owner = session.ActorKey(id, m);
         double flightCells = (aim - origin).Length;
         var presentation = MonsterProjectilePresentation(SkillsFor(player).Clips(projectile.Metadata), flightCells / speed);
@@ -108,6 +109,10 @@ public static partial class Game
         {
             Payload = new MinionProjectileOffense(id, m, m.Attack!, accuracy, $"{m.Label} {projectile.Metadata}")
                 { Presentation = presentation, TemporaryAllyUntil = attack.TemporaryAllyUntil },
+            TargetSplit = skill is null ? null : (target, at) =>
+                player.Area.Monsters.GetValueOrDefault(target.Id) is { Hostile: true } victim
+                    ? ProjectileCurseStat(victim, Stat.ProjectilesHittingSelfSplitIntoX,
+                        at / (double)ProjectileRuntime.QuantaPerSecond) : 0,
         };
     }
 
@@ -141,7 +146,7 @@ public static partial class Game
             return ProjectileHitResult.Miss;
         var landed = MinionHitTargetLocked(player, shot.MinionId, shot.Monster, contact.Target.Id, target, now,
             contact.Projectile.RandomSource, checkReach: false, shot.Attack, shot.Accuracy,
-            addedFire: ProjectileSession.FlameWallAddedFire(contact.Projectile));
+            addedFire: ProjectileSession.FlameWallAddedFire(contact.Projectile), projectileContact: true);
         if (landed is not { } accepted) return ProjectileHitResult.Miss;
         ProjectileSession.ApplyFlameWallBurn(contact, target, player.Area);
         var hit = accepted.Hit;
@@ -161,7 +166,8 @@ public static partial class Game
             ? source.SkillStats : null;
         CommitMinionHitLocked(player, contact.Target.Id, target, hit, accepted.Damage, now,
             $"minion 0x{shot.MinionId:x} ({shot.Monster.Label})",
-            source: AllyNpc(player, shot.MinionId, shot.Monster) ? null : shot.Monster, skill: skill,
+            stun: skill is null ? null : accepted.Stun,
+            source: AllyNpc(player, shot.MinionId, shot.Monster) ? null : shot.Monster, skill: skill, slayer: shot.MinionId,
             fighter: hit.Life == 0 || player.Links.On(shot.MinionId) is { EffectId: "IntuitiveLink" }
                 ? OwnedFighter(player, shot.MinionId) : null);
         session.Enqueue(() => PublishMinionOutcomesFor(player,

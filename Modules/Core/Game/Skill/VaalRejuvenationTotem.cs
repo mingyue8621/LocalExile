@@ -38,7 +38,7 @@ public static partial class Game
     }
 
     static int RejuvenationRedirectPct(Player owner, TotemState.Aura aura) =>
-        Math.Clamp((int)TotemAuraStat(owner, aura.HitRedirectPercent), 0, 100);
+        Math.Clamp((int)TotemAuraStat(owner, aura, aura.HitRedirectPercent), 0, 100);
 
     static void SyncRejuvenationAllyZones(Player owner, double now, bool leaving = false)
     {
@@ -118,15 +118,34 @@ public static partial class Game
         SyncRejuvenationAllyZones(owner, AreaTime(owner), leaving: true);
     }
 
-    static double TotemAuraStat(Player source, int value) =>
-        Math.Round(value * Math.Max(0d, 100d + source.Pools.AuraEffectPct) / 100d, MidpointRounding.AwayFromZero);
+    static (uint Stat, int Value)[] RejuvenationAuraStats(uint[] keys, IReadOnlyDictionary<uint, int> own, int manaPct)
+    {
+        var result = new List<(uint Stat, int Value)>();
+        foreach (uint key in keys)
+        {
+            int value = own.GetValueOrDefault(key);
+            if (value == 0) continue;
+            result.Add((key, value));
+            // Both rates are per minute. Recipients apply the owner's aura effect once to each.
+            if (key == Stat.BaseLifeRegenerationRatePerMinute && manaPct > 0)
+            {
+                int mana = ActorScale.Saturate((long)value * manaPct / 100);
+                if (mana > 0) result.Add((Stat.BaseManaRegenerationRatePerMinute, mana));
+            }
+        }
+        return [.. result];
+    }
+
+    static double TotemAuraStat(Player source, TotemState.Aura aura, int value) =>
+        Math.Round(value * Math.Max(0d, 100d + source.Pools.AuraEffectPct + aura.SkillAuraEffectPct) / 100d,
+            MidpointRounding.AwayFromZero);
 
     static double LifeRegenerationRate(Player owner, TotemState.Aura aura)
     {
         var stats = aura.Stats;
         for (int i = 0; i < stats.Count; i++)
             if (stats[i].Stat == Stat.BaseLifeRegenerationRatePerMinute)
-                return TotemAuraStat(owner, stats[i].Value);
+                return TotemAuraStat(owner, aura, stats[i].Value);
         return 0;
     }
 
@@ -139,6 +158,22 @@ public static partial class Game
         return own?.Aura is { } local && LifeRegenerationRate(player, local)
             >= LifeRegenerationRate(external.Owner, external.Totem.Aura!)
             ? (player, own) : external;
+    }
+
+    public static double CompanionLifeRegeneration(Player owner, SpawnedMonster companion, double now)
+    {
+        var at = companion.Walk.Position(now);
+        int strongest = 0;
+        foreach (var ally in AreaPlayers(owner))
+        {
+            if (ally.Closed || ally.LeavingArea || !ally.FlaskGrounds.Any) continue;
+            double time = AreaTime(ally);
+            foreach (var ground in ally.FlaskGrounds.Grounds)
+                if (ground.Kind == FlaskGrounds.Kind.ConsecratedGround && time < ground.Ends
+                    && (ground.SourceAlive?.Invoke(time) ?? true) && ground.Covers(at))
+                    strongest = Math.Max(strongest, ground.LifeRegenerationPerMinutePct);
+        }
+        return RejuvenationMinionRegeneration(owner, companion, now) + companion.MaxLife * (double)strongest / 6000;
     }
 
     static double RejuvenationMinionRegeneration(Player owner, SpawnedMonster minion, double now)

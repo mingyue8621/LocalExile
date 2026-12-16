@@ -10,9 +10,15 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
     // Attack but not Melee). Molten Strike's melee hit sets it; its projectiles and other ranged attacks do not.
     public bool Melee { get; init; }
     public bool WeaponLifeLeechInstant { get; init; }
+    public bool WeaponManaLeechInstant { get; init; }
     public int InstantLeechPerEnemyPower { get; init; }
+    public int ManaOnCursedSpellHit { get; init; }
+    public int LifeOnLeechingHit { get; init; }
     public int LifeOnBlindedHit { get; init; }
     public int ChanceToGain200LifeOnAttackHit { get; init; }
+    public int TotemLifeLeech { get; init; }
+    public int ElementalLifeLeechVsAilments { get; init; }
+    public int ShieldLeechOnFireHit { get; init; }
     public int LifeLeechVsBleeding { get; init; }
     public int LifeLeechOnAttackCritical { get; init; }
     public bool NoLifeLeechOnCritical { get; init; }
@@ -20,6 +26,9 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
     public int LifeAndManaLeechAfterKill { get; init; }
     public int LifeLeechVsShocked { get; init; }
     public int LifeLeechVsChilled { get; init; }
+    public int LifeLeechVsTaunted { get; init; }
+    public int LifeLeechVsFrozen { get; init; }
+    public int ManaLeechVsFrozen { get; init; }
     public int EnergyShieldLeechVsFrozen { get; init; }
     public int LifeLeechVsMaimed { get; init; }
     public int LifeLeechVsCursed { get; init; }
@@ -27,6 +36,7 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
     public int EnergyShieldLeechFromSpellPerCurse { get; init; }
     public int LifeOnBleedingHit { get; init; }
     public int LifeOnIgnitedHit { get; init; }
+    public int ManaOnTauntedHit { get; init; }
     public int LifeOnElementalAilmentHit { get; init; }
     public (int Life, int Mana) GainOnCursedAttackHit { get; init; }
     // Life, Mana and Energy Shield gained per enemy hit, instantly: "Gain X Life per Enemy Hit with Attacks" and a
@@ -56,6 +66,9 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
         var stats = pool switch { "life" => LifeStats, "mana" => ManaStats, "energy_shield" => ShieldStats,
             _ => throw new ArgumentOutOfRangeException(nameof(pool)) };
         int any = get(stats.Any), elemental = get(stats.Elemental);
+        if (pool == "life" && get(Stat.LifeLeechFromAnyDamagePermyriadWithAtLeast5TotalPowerFrenzyEnduranceCharges) is int bonus and not 0
+            && (long)get(Stat.CurrentPowerCharges) + get(Stat.CurrentFrenzyCharges) + get(Stat.CurrentEnduranceCharges) >= 5)
+            any = ActorScale.Saturate((long)any + bonus);
         var result = DamagePacket.Empty;
         foreach (var type in DamageTypes.ConversionOrder)
         {
@@ -63,6 +76,8 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
             if (DamageTypes.IsElemental(type)) coefficient += elemental;
             if (pool == "life")
             {
+                if (type == DamageType.Fire && get(Stat.LifeLeechFromFireDamageWhileIgnitedPermyriad) is > 0 and var ignited
+                    && get(Stat.IsIgnited) != 0) coefficient += ignited;
                 int rawFrac = get(FractionalLife[(int)type]);
                 double frac = rawFrac / 10.0;
                 if (Quantities.HasOverrides)
@@ -95,9 +110,10 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
         attack = damageScope == true;
         bool spell = damageScope == false;
         int Local(uint name) => local?.Invoke(name) ?? 0;
-        long lifeOnHit = attack ? (long)get(Stat.BaseLifeGainPerTarget) + Local(Stat.LocalLifeGainPerTarget)
+        long both = attack ? get(Stat.LifeAndManaGainPerHit) : 0;
+        long lifeOnHit = attack ? both + get(Stat.BaseLifeGainPerTarget) + Local(Stat.LocalLifeGainPerTarget)
             + Local(Stat.LocalLifeAndManaGainPerTarget) : spell ? get(Stat.BaseLifeGainedOnSpellHit) : 0;
-        long manaOnHit = attack ? (long)get(Stat.ManaGainPerTarget) + Local(Stat.LocalManaGainPerTarget)
+        long manaOnHit = attack ? both + get(Stat.ManaGainPerTarget) + Local(Stat.LocalManaGainPerTarget)
             + Local(Stat.LocalLifeAndManaGainPerTarget) : spell ? get(Stat.ManaGainedOnSpellHit) : 0;
         long shieldOnHit = attack ? get(Stat.EnergyShieldGainPerTarget) : spell ? get(Stat.EnergyShieldGainedOnSpellHit) : 0;
         var gain = (Positive(lifeOnHit + get(Stat.LifeGainPerTargetHitWhileAffectedByVitality)), Positive(manaOnHit),
@@ -107,9 +123,15 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
         {
             Attack = attack, Spell = spell, GainOnHit = gain, OverkillLifePct = Math.Max(0, get(Stat.LifeLeechOnOverkillDamagePct)),
             WeaponLifeLeechInstant = attack && Local(Stat.LocalLifeLeechIsInstant) != 0,
+            WeaponManaLeechInstant = attack && Local(Stat.LocalManaLeechIsInstant) != 0,
             InstantLeechPerEnemyPower = attack ? Local(Stat.HitsHaveLeechPctIsInstantPerMonsterPower) : 0,
             ChanceToGain200LifeOnAttackHit = attack ? get(Stat.ChanceToGain200LifeOnHitWithAttacksPct) : 0,
+            ManaOnCursedSpellHit = spell ? Positive(get(Stat.ManaGainedOnSpellHitVsCursedEnemies)) : 0,
+            LifeOnLeechingHit = attack ? Positive(Local(Stat.LocalLifeGainPerTargetWhileLeeching)) : 0,
             LifeOnBlindedHit = attack ? Math.Max(0, Local(Stat.LocalLifeGainPerTargetVsBlindedEnemies)) : 0,
+            TotemLifeLeech = Positive(get(Stat.LifeLeechFromSkillsUsedByTotemsPermyriad)),
+            ElementalLifeLeechVsAilments = Positive(get(Stat.LifeLeechPermyriadFromElementalDamageAgainstEnemiesWithElementalStatusAilments)),
+            ShieldLeechOnFireHit = Positive(get(Stat.EnergyShieldLeechIfHitIsAtLeast25PctFireDamagePermyriad)),
             LifeLeechVsBleeding = attack ? Math.Max(0, get(Stat.LifeLeechFromAttackDamagePermyriadVsBleedingEnemies)) : 0,
             LifeLeechOnAttackCritical = attack ? Math.Max(0, get(Stat.AttackCriticalStrikeDamageLifeLeechPermyriad)) : 0,
             NoLifeLeechOnCritical = get(Stat.CannotLeechLifeFromCriticalStrikes) != 0
@@ -118,6 +140,9 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
             LifeAndManaLeechAfterKill = attack ? Math.Max(0, get(Stat.LifeAndManaLeechFromAttackDamagePermyriadIfKilledRecently)) : 0,
             LifeLeechVsShocked = Math.Max(0, get(Stat.BaseLifeLeechPermyriadVsShockedEnemies)),
             LifeLeechVsChilled = attack ? Math.Max(0, get(Stat.BaseLifeLeechFromAttackDamagePermyriadVsChilledEnemies)) : 0,
+            LifeLeechVsTaunted = attack ? Math.Max(0, get(Stat.LifeLeechFromAttackDamagePermyriadVsTauntedEnemies)) : 0,
+            LifeLeechVsFrozen = Math.Max(0, get(Stat.BaseLifeLeechPermyriadVsFrozenEnemies)),
+            ManaLeechVsFrozen = Math.Max(0, get(Stat.ManaLeechPermyriadVsFrozenEnemies)),
             EnergyShieldLeechVsFrozen = Math.Max(0, get(Stat.EnergyShieldLeechPermyriadVsFrozenEnemies)),
             LifeLeechVsMaimed = attack ? Math.Max(0, get(Stat.LifeLeechFromAttackDamagePermyriadVsMaimedEnemies)) : 0,
             LifeLeechVsCursed = Math.Max(0, get(Stat.LifeLeechPermyriadVsCursedEnemies)),
@@ -125,6 +150,7 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
             EnergyShieldLeechFromSpellPerCurse = spell ? Math.Max(0, get(Stat.EnergyShieldLeechFromSpellDamagePermyriadPerCurseOnEnemy)) : 0,
             LifeOnBleedingHit = Math.Max(0, get(Stat.LifeGainedOnBleedingEnemyHit)),
             LifeOnIgnitedHit = attack ? Math.Max(0, get(Stat.LifeGainOnIgnitedEnemyHit)) : 0,
+            ManaOnTauntedHit = Math.Max(0, get(Stat.ManaGainedOnHittingTauntedEnemy)),
             LifeOnElementalAilmentHit = attack ? Positive(get(Stat.LifeGainedOnHitPerEnemyStatusAilment))
                 : spell ? Positive(get(Stat.LifeGainedOnSpellHitPerEnemyStatusAilment)) : 0,
             GainOnCursedAttackHit = attack ? (Positive(get(Stat.LifeGainedOnAttackHitVsCursedEnemies)),
@@ -134,30 +160,70 @@ public sealed record LeechSources(DamagePacket Life, DamagePacket Mana, DamagePa
         static int Positive(long amount) => (int)Math.Clamp(amount, 0, int.MaxValue);
     }
 
+    // Player and totem hits read target conditions at contact, before those conditions expire.
+    public (long Life, long Mana, long EnergyShield) TargetBonuses(SpawnedMonster target, double now)
+    {
+        long life = 0, mana = 0, shield = 0;
+        if (LifeLeechVsTaunted > 0 && (target.TauntedUntil > now || target.DecoyTaunt is { } taunt && taunt.Until > now))
+            life += LifeLeechVsTaunted;
+        if ((LifeLeechVsFrozen > 0 || ManaLeechVsFrozen > 0 || EnergyShieldLeechVsFrozen > 0)
+            && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0)
+        {
+            life += LifeLeechVsFrozen;
+            mana += ManaLeechVsFrozen;
+            shield += EnergyShieldLeechVsFrozen;
+        }
+        if (LifeLeechVsBleeding > 0 && target.Bleeds.IgnitedAt(now)) life += LifeLeechVsBleeding;
+        if (LifeLeechVsShocked > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Shock, now) > 0)
+            life += LifeLeechVsShocked;
+        if (LifeLeechVsChilled > 0 && target.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0)
+            life += LifeLeechVsChilled;
+        if (LifeLeechVsMaimed > 0 && target.MaimedUntil > now) life += LifeLeechVsMaimed;
+        if (LifeLeechVsCursed > 0 && target.HasCurses && target.Curses.HasActive(now)) life += LifeLeechVsCursed;
+        if (ManaLeechVsPoisoned > 0 && target.Poisons.Stacks(now) > 0) mana += ManaLeechVsPoisoned;
+        if (Spell && EnergyShieldLeechFromSpellPerCurse > 0 && target.HasCurses)
+            shield += (long)EnergyShieldLeechFromSpellPerCurse * TargetStateSnapshot.CountActiveCurses(target, now);
+        return (life, mana, shield);
+    }
+
+    internal (double Life, double Mana, double EnergyShield) TargetAmounts(SpawnedMonster target, double now,
+        DamagePacket taken, int damage, long extraLife, long extraMana, long extraShield)
+    {
+        if (ShieldLeechOnFireHit > 0 && taken[DamageType.Fire].Min * 4 >= taken.MinTotal)
+            extraShield += ShieldLeechOnFireHit;
+        int elemental = ElementalLifeLeechVsAilments > 0 && Game.HasElementalHitAilment(target, now)
+            ? ElementalLifeLeechVsAilments : 0;
+        return Amounts(taken, damage, extraLife, extraMana, extraShield, elemental);
+    }
+
     // Preserve the existing whole direct-hit total while retaining its post-mitigation type proportions.
     // Impale reflection and damage over time never enter this method. Overkill is still damage dealt by the hit.
     public (double Life, double Mana, double EnergyShield) Amounts(DamagePacket taken, int directDamage) =>
         Amounts(taken, directDamage, 0, 0, 0);
 
     public (double Life, double Mana, double EnergyShield) Amounts(DamagePacket taken, int directDamage,
-        long extraLife, long extraMana, long extraEnergyShield)
+        long extraLife, long extraMana, long extraEnergyShield) =>
+        Amounts(taken, directDamage, extraLife, extraMana, extraEnergyShield, 0);
+
+    (double Life, double Mana, double EnergyShield) Amounts(DamagePacket taken, int directDamage,
+        long extraLife, long extraMana, long extraEnergyShield, int elemental)
     {
         if (directDamage <= 0 || taken.MinTotal <= 0) return default;
         double takenTotal = taken.MinTotal;
         double scale = directDamage / takenTotal / 10_000;
-        double Amount(DamagePacket coefficients, long extra)
+        double Amount(DamagePacket coefficients, long extra, int extraElemental = 0)
         {
             double weightedSum = 0;
             foreach (var type in DamageTypes.ConversionOrder)
             {
                 double val = taken[type].Min;
-                if (val > 0) weightedSum += val * (coefficients[type].Min + extra);
+                if (val > 0) weightedSum += val * (coefficients[type].Min + extra + (extraElemental != 0 && DamageTypes.IsElemental(type) ? extraElemental : 0));
             }
             double code = weightedSum * scale;
             return !Quantities.HasOverrides ? code
                 : Math.Max(0, Quantities.OfDouble("leech_hit_amount", code, HitAmountInputs, [weightedSum, directDamage, takenTotal]));
         }
-        return (Amount(Life, extraLife), Amount(Mana, extraMana), Amount(EnergyShield, extraEnergyShield));
+        return (Amount(Life, extraLife, elemental), Amount(Mana, extraMana), Amount(EnergyShield, extraEnergyShield));
     }
 
     /// <summary>The Life leeched from the hit's overkill: what it deals beyond <paramref name="targetLife"/>.</summary>

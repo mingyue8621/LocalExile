@@ -64,7 +64,7 @@ public static partial class Game
                     secondary: true, additionalIncreased: increased + target.HitIncrease);
                 var rows = AilmentPanelStats.Compute(new("secondary", false) { CapturePoisonAgainstVines = true }, woven, conversion, TargetStat,
                     increased + target.AilmentIncrease);
-                var ignite = IgniteSettingsFrom(rows, "secondary", TargetStat, player);
+                var ignite = VoraciousFlame(IgniteSettingsFrom(rows, "secondary", TargetStat, player), TargetStat);
                 var poison = PoisonSettingsFrom(rows, "secondary", TargetStat, player: player);
                 if (target.HitMore != 1) hit = hit.Scale(target.HitMore);
                 return target.AilmentMore == 1 ? new(hit, ignite, MonsterIgnites.Settings.None, poison)
@@ -107,8 +107,9 @@ public static partial class Game
                     var strike = new HitResistances.Strike(Critical: critical, Attack: false);
                     bool invert = hitRolls.InvertsResistance(player.Madness.Random);
                     var defenses = ImpurityHitMods(target, now, resistanceMods);
-                    var elemental = ReadElementalHitResistances(target, rolled, now, penetration, strike, defenses);
-                    var mitigated = rolled.Select((type, range) =>
+                    var shifted = PlayerDamageTaken.ShiftMonsterHit(target.Effects, rolled);
+                    var elemental = ReadElementalHitResistances(target, shifted, now, penetration, strike, defenses);
+                    var mitigated = shifted.Select((type, range) =>
                     {
                         if (range.IsZero || target.Effects.IsImmuneTo(type)) return default;
                         var (resistanceType, value) = ElementalHitResistance(target, type, penetration, now, strike, defenses, elemental);
@@ -118,10 +119,12 @@ public static partial class Game
                     int damage = MonsterTakesMitigated(target, mitigated, spell: false, now, additionalElementalTakenPct: witheredElemental);
                     if (critical) damage = DamageModel.CriticalDamage(damage,
                         CriticalMultiplierOn(target, CriticalHitMultiplier(150L + Get(Stat.BaseCriticalStrikeMultiplierPlus),
-                            playerStats), now, playerStats));
+                            playerStats), now, playerStats, null, player));
                     int chaosDamage = MonsterHitChaosDamage(target, mitigated, false, now, damage,
                         new HitTakenRules(0, witheredElemental, false));
-                    if (ApplyTypedMonsterHitLocked(player, target, damage, chaosDamage, playerStats: playerStats) is not { } hit) continue;
+                    if (ApplyTypedMonsterHitLocked(player, target, damage, chaosDamage, playerStats: playerStats,
+                        cull: new Cull(0, 0, CannotKill: playerStats.GetValueOrDefault(Stat.HitsCannotKillEnemies) != 0)
+                        { OnlyKillsFrozen = playerStats.GetValueOrDefault(Stat.HitsCanOnlyKillFrozenEnemies) > 0 }) is not { } hit) continue;
                     if (hit.StageStarts)
                     {
                         CommitBossStage(player, id, target, now);

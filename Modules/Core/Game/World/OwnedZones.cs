@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 /// lock, as the movement phase that updates them.
 /// </summary>
 /// <summary>What a kept zone is for; the key tells the zones of one kind apart (a skill, an aura row, an object id).</summary>
-public enum ZoneKind { EnemyAuras, SharedAuras, FlaskGrounds, MinionAura, Sight, MonsterSight, TotemAuras, ShrineCloud, CursedCorpses, RejuvenationTotemAllies, SurveillanceTotems, MinionEnemyAura, SabotageMines, Slipstreams, StolenHaste }
+public enum ZoneKind { EnemyAuras, SharedAuras, FlaskGrounds, MinionAura, Sight, MonsterSight, TotemAuras, ShrineCloud, CursedCorpses, RejuvenationTotemAllies, SurveillanceTotems, MinionEnemyAura, SabotageMines, Slipstreams, StolenHaste, GuardianTyrantCrown }
 
 public static partial class Game
 {
@@ -34,7 +34,7 @@ public static partial class Game
         foreach (var (key, radius, at) in wanted)
         {
             keep.Add(key);
-            if (!zones.TryGetValue((owner, kind, key), out var kept))
+            if (!zones.TryGetValue((owner, kind, key), out var kept) || !area.Zones.Contains(kept.Zone))
             {
                 KeptZone? made = null;
                 var zone = new Zone
@@ -44,6 +44,10 @@ public static partial class Game
                 };
                 zones[(owner, kind, key)] = kept = made = new(zone);
                 area.Zones.Add(zone, CombatLifetime);
+            }
+            else
+            {
+                kept.Zone.SetRules(rules.Follows, rules.Reach, rules.Changed, rules.Changed);
             }
             kept.Radius = radius;
             kept.Zone.At = at;

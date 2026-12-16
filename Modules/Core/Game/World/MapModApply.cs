@@ -169,6 +169,8 @@ public static partial class Game
         Gain(Stat.MapMonstersAttackSpeedPlusPct, Stat.AttackSpeedPlusPct);
         Gain(Stat.MapMonstersCastSpeedPlusPct, Stat.BaseCastSpeedPlusPct);
         Gain(Stat.MapMonstersMovementSpeedPlusPct, Stat.BaseMovementVelocityPlusPct);
+        Gain(Stat.MapMonsterAttackCastAndMovementSpeedPlusPct, Stat.AttackAndCastSpeedPlusPct);
+        Gain(Stat.MapMonsterAttackCastAndMovementSpeedPlusPct, Stat.BaseMovementVelocityPlusPct);
         if (mods.Get(Stat.MapMonstersEnrageOnLowLife) != 0)
         {
             // The map row stores a flag only. Match the ordinary Enrage bonus until the Valdo value is available.
@@ -202,6 +204,11 @@ public static partial class Game
         Gain(Stat.MapMonstersMaximumLifePctToAddToMaximumEnergyShield, Stat.MaximumLifePctToAddAsMaximumEnergyShield);
         Gain(Stat.MapMonstersBaseBlockPct, Stat.MonsterBaseBlockPct);
         Gain(Stat.MapMonstersAdditionalElementalResistance, Stat.BaseResistAllElementsPct);
+        Gain(Stat.MapMonstersAdditionalFireResistance, Stat.BaseFireDamageResistancePct);
+        Gain(Stat.MapMonstersAdditionalColdResistance, Stat.BaseColdDamageResistancePct);
+        Gain(Stat.MapMonstersAdditionalLightningResistance, Stat.BaseLightningDamageResistancePct);
+        Gain(Stat.MapMonstersAlwaysHit, Stat.GlobalAlwaysHit);
+        Gain(Stat.MapMonstersEnemyPhysReductionPctPenaltyVsHit, Stat.EnemyPhysReductionPctPenaltyVsHit);
         Gain(Stat.MapMonstersAdditionalChaosResistance, Stat.BaseChaosDamageResistancePct);
         Gain(Stat.MapMonstersSpellSuppressionChancePct, Stat.BaseSpellSuppressionChancePct);
         if (mods.Get(Stat.MapMonstersAreHexproof) != 0)
@@ -213,6 +220,9 @@ public static partial class Game
         Gain(Stat.MapMonstersCriticalStrikeMultiplierPlus, Stat.BaseCriticalStrikeMultiplierPlus);
         Gain(Stat.MapMonstersBaseSelfCriticalStrikeMultiplierMinusPct, Stat.BaseSelfCriticalStrikeMultiplierMinusPct);
         Gain(Stat.MapMonstersCannotBeLeechedFrom, Stat.MapMonstersCannotBeLeechedFrom);
+        Gain(Stat.MapMonstersLifeLeechResistancePct, Stat.ResistLifeLeechPct);
+        Gain(Stat.MapMonstersManaLeechResistancePct, Stat.ResistManaLeechPct);
+        Gain(Stat.MapMonstersEnergyShieldLeechResistancePct, Stat.ResistEnergyShieldLeechPct);
         Gain(Stat.MapMonstersPenetrateElementalResistancesPct, Stat.ReduceEnemyElementalResistancePct);
         Gain(Stat.MapMonstersBaseBleedDurationPlusPct, Stat.BaseBleedDurationPlusPct);
         // The extracted map rows use the real monster stats rather than a synthetic "global" flag:
@@ -463,7 +473,7 @@ public static partial class Game
         // Ruthless maps drop far less often; how much is unpublished, so 0.35 is an estimate.
         if (league.HardMode) chanceFactor *= 0.35;
         var instanceLoot = LootStateIfAny(player.Instance);
-        var (areaIiq, effectiveAreaIir) = AreaQuantityRarityPct(mods, player.Instance);
+        var (areaIiq, effectiveAreaIir) = AreaQuantityRarityPct(player, mods, player.Instance);
         double effectiveAreaIiqFactor = Math.Max(0, 100 + areaIiq) / 100.0;
         if (mods is not null)
         {

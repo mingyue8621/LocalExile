@@ -5,6 +5,20 @@ using GameServer.Core.World;
 
 public static partial class Game
 {
+    const double RainOfArrowsWaveSpacing = .5;
+
+    static int RainOfArrowsWaves(Player player, IReadOnlyDictionary<uint, int> own)
+    {
+        int waves = 1 + Math.Clamp(own.GetValueOrDefault(Stat.RainOfArrowsAdditionalSequences), 0, 4);
+        return ExtraRainOfArrowsWave(player, own) ? waves + 1 : waves;
+    }
+
+    static bool ExtraRainOfArrowsWave(Player player, IReadOnlyDictionary<uint, int> own)
+    {
+        int chance = own.GetValueOrDefault(Stat.RainOfArrowsAdditionalSequenceChancePct);
+        return chance > 0 && RandomRolls.Chance(chance, 100, AreaRng(player));
+    }
+
     const string RainOfArrowsArtillery = "RainOfArrowsAltX";
     const string RainOfArrowsSaturation = "RainOfArrowsAltY";
 
@@ -165,30 +179,36 @@ public static partial class Game
         (ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem, (int X, int Y) aim,
         SkillCriticalRoll critical, ushort sequence, bool mirage = false,
         Func<ProjectileOffense, ProjectileOffense>? transform = null, double podDamageFactor = 1, (int X, int Y)? from = null,
-        double? actionStart = null, SupportedGem? capturedSkill = null)
+        double? actionStart = null, SupportedGem? capturedSkill = null, uint? killerId = null, int additionalArrows = 0)
         => ReleaseArrowRain(session, skill, gem, aim, critical, sequence, mirage, transform, podDamageFactor,
-            totem: null, from, actionStart, capturedSkill);
+            totem: null, from, actionStart, capturedSkill, killerId, additionalArrows);
 
     static void ReleaseArrowRain(ProjectileSession session, ushort skill,
         (ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem, (int X, int Y) aim,
         SkillCriticalRoll critical, ushort sequence, bool mirage, Func<ProjectileOffense, ProjectileOffense>? transform,
         double podDamageFactor, TotemState.Totem? totem, (int X, int Y)? from = null, double? actionStart = null,
-        SupportedGem? capturedSkill = null)
+        SupportedGem? capturedSkill = null, uint? killerId = null, int additionalArrows = 0)
     {
         var player = session.Player;
         string id = SkillsFor(player).EffectId(gem.Effect)!;
         // from: where the volley leaves when it is not the player or a totem (a trap or mine, or a detached Mirage Archer).
-        var use = CaptureGemProjectile(player, session, skill, gem, aim, critical, sequence, from: from, totem: totem,
-            fromMirage: mirage, capturedSkill: capturedSkill);
+        var use = CaptureGemProjectile(player, session, skill, gem, aim, critical, weaponHand: null, sequence, from: from, totem: totem,
+            fromMirage: mirage, capturedSkill: capturedSkill, additionalArrows: additionalArrows);
         var shot = (ProjectileOffense)use.Payload!;
         var supported = capturedSkill ?? SupportedSkill(player, skill);
         var own = supported.Stats;
+        if (additionalArrows != 0)
+            own = new Dictionary<uint, int>(own)
+            {
+                [Stat.NumberOfAdditionalArrows] = ActorScale.Saturate((long)own.GetValueOrDefault(Stat.NumberOfAdditionalArrows) + additionalArrows),
+            };
         var playerStats = CharacterPlayerStats(player);
         var placedKind = from is not null ? PlacedKind(supported) : default;
         bool fromPlaced = from is not null && (placedKind.Trap || placedKind.Mine);
         if (fromPlaced)
             shot = shot with
             {
+                KillerId = killerId,
                 ActualCaster = shot.ActualCaster ?? TotemCasterStats(playerStats),
                 MirageSource = null,
                 CriticalTrigger = null,
@@ -224,6 +244,10 @@ public static partial class Game
         }
         if (IsKineticRain(id))
         {
+            // The wand releases one volley here. Its scheduled impacts and anomalies are downstream of this launch.
+            if (use.Emitter.Id == player.Id && shot.FiresWandProjectiles)
+                SpellslingerOnWandRelease(player, session, aim,
+                    session.Runtime.Now / (double)ProjectileRuntime.QuantaPerSecond);
             ReleaseKineticRain(session, use, gem, id, aim, own, playerStats, critical, sequence);
             return;
         }
@@ -260,11 +284,12 @@ public static partial class Game
             int radiusBase = ActionClasses.OfEffect(gem.Effect)?.BaseRadius ?? 24;
             var hit = new ProjectileAreaRecipe(id, radiusBase * scale / 100);
             foreach (var (cell, index) in BlastRainCells(player, aim, count, scale / 100d, sequence, player.Id))
-                session.Runtime.Schedule(now + ProjectileRuntime.Time(first + index * interval), () =>
-                {
-                    if (session.Active && player.PlayerLife > 0)
-                        session.RainImpact(use, ProjectileSession.Vector(cell), hit);
-                });
+            {
+                var at = ProjectileSession.Vector(cell);
+                long due = now + ProjectileRuntime.Time(first + index * interval);
+                var queued = session.PrepareLanding(use, at, hit.Radius, index, due);
+                session.Runtime.Schedule(due, () => session.Land(use, at, hit, queued));
+            }
             return;
         }
         bool variant = IsRainOfArrowsVariant(id);
@@ -282,6 +307,7 @@ public static partial class Game
         var enemies = session.Actors(now, now).Where(a => a.Team != use.Team).Select(a => a.Position(now)).ToArray();
         var target = ProjectileSession.Vector(aim);
         var random = AreaRng(player);
+        int waves = variant || IsRainOfArrows(id) ? RainOfArrowsWaves(player, own) : 1;
         var landings = VariantOrStandardLandings();
 
         IEnumerable<(ProjectileVector At, int Step)> VariantOrStandardLandings()
@@ -354,14 +380,18 @@ public static partial class Game
         if (variant)
         {
             // Expanding Rain of Arrows uses a 500 ms initial fall, then 35 ms per line arrow or 210 ms per ring pair.
-            int fallSpeed = RainOfArrowsFallSpeed(player, skill, playerStats, own, totem is not null);
+            int fallSpeed = RainOfArrowsFallSpeed(player, skill, playerStats, own, totem is not null,
+                selfUsed: !mirage && totem is null && !fromPlaced);
             double fallTime = 100d / (100 + fallSpeed);
             travel = Math.Max(0, .5 * Math.Min(2.4, fallTime) - (releasedAt - (actionStart ?? releasedAt)));
             spacing = (id == RainOfArrowsArtillery ? .035 : .21) * Math.Clamp(fallTime, .5, 2);
         }
-        foreach (var (at, step) in landings)
+        int ordinal = 0;
+        for (int wave = 0; wave < waves; wave++)
+        foreach (var (at, step) in wave == 0 ? landings : VariantOrStandardLandings())
         {
-            long land = now + ProjectileRuntime.Time(travel + step * spacing);
+            long land = now + ProjectileRuntime.Time(travel + wave * RainOfArrowsWaveSpacing + step * spacing);
+            var queued = blast || IsRainOfArrows(id) ? session.PrepareLanding(use, at, radius, ordinal++, land) : null;
             if (variant && ServerTrace.Projectiles)
                 Console.WriteLine($"[rain-landing] {id} step={step} origin={use.Origin} at={at} due={land} start={actionStart:F6}");
             session.Runtime.Schedule(Math.Max(session.Runtime.Now, land - ProjectileRuntime.Time(fall)), () =>
@@ -370,8 +400,8 @@ public static partial class Game
             });
             session.Runtime.Schedule(land, () =>
             {
+                session.Land(use, at, new(id, radius), queued);
                 if (!session.Active || player.PlayerLife == 0) return;
-                session.RainImpact(use, at, new(id, radius));
                 if (!toxic) session.RainArt(at, impact, 1, radius);
                 else if (duration > 0)
                 {
@@ -392,16 +422,17 @@ public static partial class Game
     }
 
     static int RainOfArrowsFallSpeed(Player player, ushort skill, IReadOnlyDictionary<uint, int> playerStats,
-        IReadOnlyDictionary<uint, int> own, bool proxy = false) =>
-        ArrowRainTiming(player, skill, playerStats, own, proxy).FallSpeed;
+        IReadOnlyDictionary<uint, int> own, bool proxy = false, bool selfUsed = true) =>
+        ArrowRainTiming(player, skill, playerStats, own, proxy, selfUsed).FallSpeed;
 
     // The client's derived fall speed applies attack speed, half the combined arrow speed increase and
     // half the final projectile speed percent. Action speed only affects the release animation.
     static (int FallSpeed, double AttackSeconds) ArrowRainTiming(Player player, ushort skill,
-        IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own, bool proxy = false)
+        IReadOnlyDictionary<uint, int> playerStats, IReadOnlyDictionary<uint, int> own, bool proxy = false, bool selfUsed = true)
     {
         int Get(uint stat) => playerStats.GetValueOrDefault(stat) + own.GetValueOrDefault(stat);
-        var (attackSeconds, attackIncrease, attackMore) = SupportedAttackTiming(player, skill, null, clampToTick: false, proxy);
+        var (attackSeconds, attackIncrease, attackMore) = SupportedAttackTiming(player, skill, null, clampToTick: false, proxy,
+            selfUsed: selfUsed);
         int arrowIncrease = playerStats.GetValueOrDefault(Stat.ProjectileSpeedPlusPct)
             + own.GetValueOrDefault(Stat.BaseProjectileSpeedPlusPct) + Get(Stat.BaseArrowSpeedPlusPct);
         float projectileMore =

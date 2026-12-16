@@ -770,10 +770,16 @@
   Full minion redirection and Devotion-dependent shield scaling remain separate mechanics.
   Ward conversions, ring-slot and jewel-radius operators remain separate work.
   Code: `CharacterStats.cs`, `DamageModel.cs`, `ItemCatalog.cs`, `ItemDefences.cs`, Gateway.
+- Guardian gear, beast attacks and bow clones use their own hit, charge and ailment state.
+
+- Projectile contacts, trap and mine releases, totem defences and summon bonuses follow their source and timing.
+
 - Retail combat/buff/stat parity: `0x01b4` zero-clear stat deltas, `0x01b1` change reasons and basis-point reservation,
   `0x01c1` bit-6 replace, live aura metadata and retail `List[]` values on Pride (`[min, max]`) and Molten Shell
   (`[remaining, initial, absorbPct, 0, 0]` + `Stacks`), `0x01af`/`0x01b0`/`0x0261` hit/block/stun/kill feedback,
   and solo stall auto-pause.
+- Blood and Sand and Flesh and Stone show their own stance buffs, and Flesh and Stone draws its Blood or Sand ring at
+  its aura radius. Docs: [11](../docs/protocol/11-skills.md).
 - Vaal Earthquake spends souls for a slam and delayed aftershock, then deals footstep hits while moving.
 - Vaal Cleave spends souls and grants kill buffs. Vaal Double Strike creates two doubles that strike and expire.
 - Vaal Glacial Hammer raises an ice ring on hit. Vaal Volcanic Fissure releases projectiles at each of six eruptions.
@@ -811,6 +817,7 @@
   caster's level and diverts enemy hits between both Life pools while tethered.
 - Black Mass and The Selfish Shepherd grant Affliction. Eligible owned minions take increasing physical damage
   over time, feed the owner's Life regeneration, and burst at one fifth Life. Foul Pact grants them Onslaught.
+- Hit and kill recovery use target state. Leech respects resource caps, retention and Life-to-ES routing.
 - Recovery Mastery corpse pulses, guard-skill Mana recovery and Excess Sustenance use live recovery handlers.
 - Bloodthirst uses the shared Low Life condition for added physical weapon damage and its quality bonus.
 - Replica Stampede's socketed travel damage modifier applies to hits, ailments and Flame Dash burning ground.
@@ -950,7 +957,8 @@
 - Spell Suppression. Docs: [11](../docs/protocol/11-skills.md) Â§12.
 - Movement speed and action speed. Docs: [07](../docs/protocol/07-latency-visibility-movement.md) Â§3.
 - Block and Spell Block. Docs: [11](../docs/protocol/11-skills.md) Â§12.
-- Endurance, Frenzy, Power, converted and Blood Charges, including Reap's life cost and mixed-target hits. Docs: [11](../docs/protocol/11-skills.md) Â§15.
+- Endurance, Frenzy, Power, converted, Brine and Blood Charges, including Reap's life cost and mixed-target hits.
+  Docs: [11](../docs/protocol/11-skills.md) §15.
 - Exsanguinate and its Transmission variant apply up to three physical damage-over-time stacks. Reap and
   Butchery use the strongest active application and settle Blood Charges when a marked enemy dies.
   Blood tendrils start within a forward cone and follow each beam's chain limit through distinct enemies.
@@ -984,6 +992,8 @@
 - Flask and leech recovery fill the globes smoothly: their rate joins `life/mana_recovery_per_minute` (seen live).
 - Skill tooltips show Reservation: each gem skill sends `mana/life_reservation(_permyriad)` (seen live 2026-12-11).
 - Worn skill effects count from the skill's own art variation (Arc 10, Ice Spear 3): Arc's no longer crash the client.
+- Ordered pool transitions, flat+percent reservations, delayed hits, proxy finishers, and typed `0x01cf`/`0x01d0`
+  events ([11](../docs/protocol/11-skills.md)).
 
 ## Partly working
 
@@ -2961,6 +2971,35 @@
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `fx_quantities`) preserve retail C# defaults under
   `formula = 'code'` and allow league-scoped runtime overrides with `float32`, IEEE-754 double division, and bounded
   parser depth (28 live-wired formulas verified against C# parity and Gateway tests).
+- Server checks cover minion attack range, conversion and ailment bonuses against changing targets.
+  They also cover companion hits and guardian recovery from shield thresholds and overlapping ignites.
+
+- Hired mercenaries use their own position for unique and pinnacle enemy conditions and their own final attributes
+  for equipment bonuses. Server tests cover range boundaries and attribute thresholds.
+- Server checks cover hired mercenary hit damage from attributes, weapon families and converted damage types.
+
+- Flask recovery, tincture burn and critical-hit rewards now use the event clock and current charge limits.
+  Server checks cover delayed frames, mixed recovery and overlapping effects.
+  Client timing and party play still need coverage.
+
+- Server checks cover charge thresholds on guardians and hired mercenaries, including bonuses from
+  a shield passed to a minion through Necromantic Aegis. They also cover weapon speed, damage conversion,
+  critical hits and damaging ailments on minion attacks. Charge expiry during party play still needs live coverage.
+
+- Server checks cover guardian equipment and inherited gloves as enemies enter and leave range. They also cover
+  hireling ring reflections, item aliases, weapon hands and level bonuses. Party transfers still need live coverage.
+
+- Server checks cover Fortification expiry and transfer, map Rampage duration, skill-specific modifiers,
+  monster replacement and private object replay. Live checks cover a subset of combat.
+
+- Server checks cover repeat bonuses, projectile contacts, timed recovery, conditional minion buffs and socket-specific
+  Abyss jewel effects. Parallel volley launch order still needs a rendered client comparison.
+
+- Server tests cover skill-specific reservation and costs, projectile ailments, recovery, and equipment changes on
+  existing summons. Converted Reap and Exsanguinate debuffs now use fire modifiers and target fire resistance.
+
+- Server checks cover shared cooldowns, skill modifiers, target conditions and leech (see the combat roadmap).
+
 - Minion damage per five Dexterity uses final Dexterity before the owner receives the 100% or 150% share.
 
 - Recent Mana payments scale damage, costs, Surge and curses. Indigon caps its spell bonus at 2000%.
@@ -2971,15 +3010,31 @@
   Dex evasion ceiling, RT/PT crit bans, dual-wield crit/reach, post-hit Melee Splash, and 33 ms cooldowns apply.
   Weapon swaps guard 250 ms cooldown, keep Vaal souls/min charges, and clear curses; MoM bleed and EB align.
   Hexproof hexes use zero effect with shared curse slots; SkillDotMore, exposure, blockable reflect, and totems run.
+- Server checks cover incoming debuffs, timed effects, impale retention, equipment conversions and tagged skill bonuses.
+  Life costs include flat changes after conversion in both admission and skill updates. Live coverage is partial.
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `CoreQuantities`, `fx_quantities`) preserve retail C#
   defaults under `formula = 'code'` and allow league-scoped runtime and `ModFxData` JSON overrides with `float32`,
   `cbrt`, IEEE-754 double division, and bounded parser depth (574 live formulas across Core, Player, Combat, Content,
   Monsters, Items, Flasks, Skills, and Game modules).
 - Audited modifier tables (`fx_modifiers`, `fx_aliases`, `fx_per_attribute`, `fx_item_local`, `fx_skill_stats`,
-  `fx_aura_effects`, `fx_rules`) and league-scoped `ModFxData` overlays drive conditional stats, charge scaling, aura
-  effects, aliases, per-attribute stats, slot-gated item local stats, skill-specific stats, area modifiers, projected
-  bundle `fx_rules` (`Bundles.ResolveBundleRules`, `MonsterRules` / `Grants` / `AreaGrants` with `include_rules`
-  guard), and 183 active built effect rules, including Energy Shield recovery from Evasion on block.
+  `fx_aura_effects`, `fx_rules`) and league-scoped `ModFxData` (`"modifiers"` incl. `counts_as` and `per`) overlays
+  drive conditional stats, charge scaling, aura effects, aliases, per-attribute stats, slot-gated item local stats,
+  skill-specific stats, area modifiers, projected bundle `fx_rules` (`Bundles.ResolveBundleRules`, `MonsterRules` /
+  `Grants` / `AreaGrants` with `include_rules` guard), rule-source/post-trigger hooks
+  (`EffectRules.RegisterSourceProvider` / `RegisterPostTrigger`), Blasphemer's Grasp (`all_equipped_elder` +
+  `random_ailment`), `cast_on_gain_skill:BlindingAura` (`source_is`), and `#2086` aura radii, Domain 29 monster
+  consecration, Eye of Malice, and `taunted_enemy` fixes; recipient `TemporalChainsEffecivenessPlusPct` scales Temporal
+  Chains effect, `PanelStats` exposes `VirtualAvoidPhysicalDamagePct`, and `MapEssenceCatalog` rolls Remnant of
+  Corruption chances.
+- Effect-rule triggers (`area_enter`, `interval`), conditions (`count` min/max/eq, `during_flask` kinds/bases,
+  `flask_kind`, strict modeled `self_state`, `source_is` provenance, pre-hit `was_not_chilled_before`, player-only
+  `worn_slot`), and owner-scoped `EffectRules.RegisterTrigger` / `RegisterCondition` / `RuleCounterValue` hooks work.
+- Supporting fx table audit (`fx_aliases`, `fx_item_local`, `fx_aura_effects`, `fx_per_attribute`, `fx_skill_stats`):
+  wired live consumers for Lab skill enchants (Vortex Frostbolt AoE, Steelskin absorb, RF spell damage, Rallying Cry
+  buff effect, Lancing Steel pierce, Blade Vortex crit multi, Incinerate stage damage, Shock Nova ring damage,
+  Skeleton spawn chance, Bladestorm sandstorm speed, Shattering Steel close Fortify, Smite extra target, Soulrend
+  variable Hinder, Arcanist Brand Unnerve, Rune Blast 0.5s/1.5s), added `unaffected_by_damaging_ailments` aliases, and
+  extended `ModFxData` (`fx_rules.json`) + `GameData.AddFx*` overloads with atomic rollback and cache invalidation.
 - Map stats now cover monster ailments and conversion, player fire conversion and four-second Onslaught on kill.
 - Skill modifiers extend Frost Bomb debuffs and Viper Strike poisons and scale Lightning Trap shock and sap.
 - Warden shocks, failed freezes and ignite replacement now use their own ailment rules. See the combat roadmap.
@@ -3082,6 +3137,7 @@
 - Replica Innsbury Edge supplies its local Withered chance to accepted weapon hits on the server. Live checks pending.
 - Weapon-conditioned attack damage, bow bleeding, attack ignite and spell poison read their qualifying stats.
   Trap and mine damage, Battlemage, Perseverance, physical reduction bypass and elemental ailment swaps apply offline.
+- Offline checks cover incoming ailment restrictions, accrued damage at cleanse, minion poison and replacement timers.
 - Acrobatics, The Agnostic, Solipsism, Runebinder, Ghost Dance, Divine Shield, Imbalanced Guard, Wicked Ward,
   Corrupted Soul and Transcendence resolve their defences and drawbacks (not checked live).
   Two-handed melee and mace stun modifiers, and doubled stun duration, apply on qualifying hits.
@@ -3096,7 +3152,7 @@
   Presence (radius 30 debuff) caps every Life and Energy Shield recovery, instant flasks included (not checked live).
   The client's Life rate goes out as 0 at the cap.
 
-- Summoned followers stop pathless walk orders and retry when a route becomes available.
+- Followers return after repeated blocked steps unless rooted. Server checks cover hit timing and damage shifts.
 - Spell-totem summons keep their minion identity instead of inheriting their summoning skill's totem flags.
 - Summon totems select eligible corpses and blades, and offerings can target an eligible living zombie.
 - Spell Totem Support applies its final damage penalty canonically across area spell totems, Earthbreaker Support
@@ -3396,9 +3452,12 @@
   Ice Cyclone leaves chilled ground along the minion's path.
   Flame Golem of the Meteor lands on clear terrain within its summoner's skill range.
 - Straight minion projectiles need a clear shot. The Wretched Defiler spectre fires its timed spiral and supports Spell Echo and Returning Projectiles.
+- Hydra spectres fire Barrage in sequence ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Spectre roars grant native charges ([minions](../docs/protocol/11-skills.md#10h-player-minions-that-fight)).
 - Blood Demon Pride ramps per enemy. Spectre proximity, low-life and construct buffs apply to eligible recipients.
-- Itemised spectres cast their ally auras. Animate Guardian shows its gear in the read-only equipment panel.
+- Itemised corpses can be raised as spectres; shared minion auras deduplicate buff icons and apply ally bonuses
+  (including crit multiplier and lucky lightning). Conjuror of Rot, Forest Tiger, Warlord, and Primal Thunderbird use
+  their spectre-specific abilities. Animate Guardian shows its gear in the read-only equipment panel.
 - Chains of Command weapons can strike up to recall distance. Roster links wait for the minion's create.
 - Fallen permanent spectres keep their slot and show a Dead Spectre buff and orb until they recover at full life
   in a new area.
@@ -3475,7 +3534,10 @@
   spent souls. Lycia empowers the next three hand-cast channelling spells and triggers Heaven's Scourge during the
   channel and again on release; the skill panel shows its more damage while it lasts.
 - Beidat empowers eligible non-Vaal, non-Brand hand-cast spells with radial projectiles, spiral areas or additional
-  beam chains and increases the corresponding hit and ailment damage.
+  beam chains and increases the corresponding hit and ailment damage. A Pact's empowered-spell count shows on its
+  skill icon, and the client draws the empowered cast, e.g. Divine Retribution's spiral (Beidat verified live). A Pact
+  any trigger can cast (a Trigger Socketed Spells crafted weapon, Cast when Damage Taken, Cast on Critical Strike, ...)
+  is triggered, empowering the casts after the triggering one, and cannot be cast by hand (wand verified live).
 - Bow and wand attack gems without a projectile row (Frenzy, Puncture, Power Siphon) fire the held weapon's
   projectile (not checked live). Docs: [skills](../docs/game/projectile-skills.md).
   Frenzy gives one Frenzy Charge per use and its more attack damage and speed per charge.
@@ -3713,6 +3775,8 @@
 - Ballista and Spell Totem Support totems take the client's model for the skill, Rain of Arrows places as a ballista,
   and players walk through their own totems and minions, which still block enemies.
 - Minions inherit spell suppression chance and the minion damage over time multiplier from their owner.
+- Server checks cover temporary ailment defences on minions, reserved monster life, charge transfers,
+  zone membership and the expiry of grants from overlapping sources.
 - Holy Flame Totem and its Ire variant use their native projectiles. Leaving the area retires totem objects and their
   ground effects.
   Docs: [11](../docs/protocol/11-skills.md) Â§10g.
@@ -3726,8 +3790,10 @@
   Player and hostile monster skill hits share the Frenzy and Power charge rules.
   The separate Power-on-hit roll is player-only.
   Ice Bite uses the same frozen-kill rule for a player and a supported minion; the killer gains the Frenzy Charge.
-  The unified effect-rules engine adds general triggers, actions, standing grants, `fx_reads_as`, `effect_skills`,
-  `effect_buffs`, and league-scoped `ModFxData` (`fx_rules.json`) data-only mod overlays.
+  The unified effect-rules engine adds general triggers, actions (`summon`, `projectile`, mercenary-safe `item`,
+  `area`, and data-driven `curse` `"effect"` for `curse_flammability_on_block`), `item_self`/`item_target`/`area`
+  grants, `fx_reads_as`, `effect_skills`, `effect_buffs`, `587` audited `fx_quantities` formulas, and league-scoped
+  `ModFxData` (`fx_rules.json`) overlays (verified by unit tests; not checked live).
 - Skill casts and AoE sweeps run through the decomposed `SkillCastContext` pipeline reusing scoped gem/player stats.
   Fourteen Harvest alt-quality weapon and armour enchants are wired with per-hand local weapon crit and range.
 - Onslaught on kill and from a Silver Flask. Docs: [13](../docs/protocol/13-items.md) Â§8a.
@@ -3810,8 +3876,9 @@
   An applicable resistance penalty follows its Withered application, with only the strongest active penalty in effect.
 - Channel-dependent item modifiers follow the player's active channel through release, interruption and skill removal.
 - Self-targeted spells, including Convocation and corpse offerings. Docs: [11](../docs/protocol/11-skills.md) §9a.
-- Winter Orb and its spell totems build independent stages and fire mortars at nearby enemies. A totem's stages decay
-  when it loses its target. Black Zenith starts its cooldown on placement. Docs: [11](../docs/protocol/11-skills.md) §9a.
+- Winter Orb and its spell totems build independent stages and fire mortars at nearby enemies; mortars stop at
+  terrain and impacts do not hit enemies behind it. A totem's stages decay when it loses its target. Black Zenith
+  starts its cooldown on placement. Docs: [11](../docs/protocol/11-skills.md) §9a.
 - Dark Bargain runs its skeleton-chain path in all cast contexts; placed devices cannot sacrifice their last life point.
   Docs: [11](../docs/protocol/11-skills.md) §9a.
 - War, Dread and Defiance Banner spend melee Valour to plant a local aura with a finite radius and duration.
@@ -3851,6 +3918,9 @@
 - `CastSocketedSpellsOnShockedEnemyKillUnique__1` triggers socketed spells when killing shocked enemies.
 - Alchemist's Mark resets its per-player timers on area change; Blight replaces weakest stacks at cap; Galvanic Field
   triggers from non-hit player shock sources as well as hit shocks.
+- Server checks cover hired mercenary gear conditions, socket bonuses and Abyss jewels. Hit checks cover the
+  attacking hand, per-skill bonuses, enemy conditions, critical hits, damage rolls, penetration and suppression.
+- Server checks cover mercenary avoidance, block, armour, damage taken and recovery limits.
 - Mercenary companions spawn temporary bow clones on Blink Arrow / Mirror Arrow (`BlinkArrowMercenary`,
   `MirrorArrowMercenary`).
 - Garb of the Ephemeral's nearby-ally action-speed floor reaches players, minions and Mercenaries (not checked live).

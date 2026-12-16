@@ -51,6 +51,19 @@ public sealed record AreaLayout(ushort Hash, string Id, int GridW, int GridH, in
     public bool WalkableFor(int x, int y, int size) => Clearance?.Invoke(x, y, size)
         ?? (Walkable?.Invoke(x, y) != false);
 
+    /// <summary>Whether a cell lies inside a prepared sub-area (a map's Sacred Grove, an Incursion past room, a Breach
+    /// Hive): map population, map content and campaign quest scatter stay out of these rooms, which their own module fills.</summary>
+    public bool InFeatureArea(int x, int y)
+    {
+        if (Level?.FeatureAreas is not { Count: > 0 } areas) return false;
+        for (int i = 0; i < areas.Count; i++)
+        {
+            var a = areas[i];
+            if (x >= a.X0 && y >= a.Y0 && x < a.X1 && y < a.Y1) return true;
+        }
+        return false;
+    }
+
     public string Describe() =>
         $"area {Id} (0x{Hash:x4}) grid {GridW}x{GridH} spawn ({SpawnX}, {SpawnY}), {(Walkable is null ? "no walkability" : "walkability")}{(Sight is null ? "" : ", projectile grid")}, {AreaTransitions.Length} area transition(s)" +
         (Waypoint is { } w ? $", waypoint at ({w.GridX}, {w.GridY})" : "");
@@ -214,7 +227,8 @@ public static class AreaLayouts
         // A hideout's waypoint is one of its decoration's doodads (21-hideouts.md §2), not a tile object.
         var layout = WithoutWaypoint(hash, id, seed);
         var waypoint = hideout is null ? WaypointCatalog.For(hash, id, seed) : HideoutCatalog.Waypoint(hideout);
-        // League hubs whose tiles place no waypoint (the Rogue Harbour, the Monastery of the Keepers): one by the arrival,
+        // League hubs whose tiles place no waypoint (the Monastery of the Keepers; the Rogue Harbour when its level was not
+        // generated, else its room's Gondolier): one by the arrival,
         // so the player can travel back. Waypoint.ot has no default Animated object and plays
         // "inert" on activation. Use the default waypoint's model (HideoutDoodads row 1383).
         if (waypoint is null && id is WaypointCatalog.HeistHub or WaypointCatalog.ChayulaHub)

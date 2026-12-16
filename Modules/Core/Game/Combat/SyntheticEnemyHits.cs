@@ -39,9 +39,7 @@ public static partial class Game
                 new DamageModel.ResistanceValue(Resistance(player, t), MaxResistance(player, t)), player.IncomingHitRandom, out bool ninety);
             var immune = PlayerImmunities(player, stats);
             int blockChance = spell ? player.Pools.SpellBlockChance : player.Pools.BlockChance;
-            bool luckyBlock = spell ? player.Pools.SpellBlockLucky : player.Pools.AttackBlockLucky;
-            bool unluckyBlock = spell ? player.Pools.SpellBlockUnlucky : player.Pools.AttackBlockUnlucky;
-            bool blocked = block && DamageModel.Blocks(blockChance, player.IncomingHitRandom.NextDouble() * 100, luckyBlock, unluckyBlock);
+            bool blocked = block && RollPlayerBlock(player, blockChance, stats, now, spell);
             bool ArmourRelevant(DamageType part, DamageRange range) => !immune.Contains(part)
                 && Math.Round(range.Min) > 0 && PlayerHitMitigation.ArmourPercent(player.Pools, part, stats.GetValueOrDefault) > 0;
             bool nonPhysicalArmour = mitigated.Components.Any(c => c.Type != DamageType.Physical && ArmourRelevant(c.Type, c.Range));
@@ -57,12 +55,20 @@ public static partial class Game
             var ailmentTaken = DamagePacket.Empty;
             int physicalDealt = 0, chaosDealt = 0, dealt = 0;
             double hitMore = InfusedChannellingHitFactor(player, now);
+            int sourceTakenPct = source is { Hostile: true }
+                ? DamageTakenFromBlindedPct(player, source.ObjectId, stats) : 0;
+            if (spell && source is { Hostile: true }
+                && stats.GetValueOrDefault(Stat.SpellDamageTakenPlusPctFromBlindedEnemies) is int blindedSpell and not 0
+                && Blinded(player, source.ObjectId, now))
+                sourceTakenPct = ActorScale.Saturate((long)sourceTakenPct + blindedSpell);
             foreach (var (part, range) in mitigated.Components)
             {
                 if (immune.Contains(part)) continue;
                 int value = TakenAfterResistance(player, part, (int)Math.Round(range.Min), armour.ArmourFor(part), stats,
-                    attack: !spell, ranged: ranged && !spell, spell: spell, additionalIncreased: 0,
-                    hitMore: hitMore);
+                    attack: !spell, ranged: ranged && !spell, spell: spell, additionalIncreased: sourceTakenPct,
+                    hitMore: hitMore, additionalFlat: spell && source is { Hostile: true }
+                        ? ActorScale.Saturate((long)stats.GetValueOrDefault(Stat.SpellDamageTakenPlusPerBarkskinStack)
+                            * stats.GetValueOrDefault(Stat.CurrentBarkskinStacks)) : 0);
                 // A blocked hit deals only its share ("You take X% of Damage from Blocked Hits", 0 by default).
                 if (blocked) value = (int)Math.Round(value * PlayerDamageTaken.BlockedPct(part, stats.GetValueOrDefault) / 100.0);
                 if (suppressed) value = DamageModel.Suppress(value, suppression.Effect);
@@ -105,6 +111,7 @@ public static partial class Game
             TrimLeechLocked(player);
             RecordIncomingHitLocked(player, stats, now, spell, blocked, suppressed, lifeDamage, dealt > 0, attack: !spell,
                 physicalDamage: Math.Max(0, physicalDealt));
+            if (source is { Hostile: true }) BarkskinOnEnemyHitLocked(player, !spell, spell, now, stats);
             RecentHitLifeLossOnHitLocked(player, now);
             UnhingedHitRecoveryLocked(player, now, stats);
             if (player.PlayerLife > 0 && stats.GetValueOrDefault(Stat.DamageTakenPlusPctToAnElementFor4SecondsWhenHitByDamageFromAnElement) != 0)

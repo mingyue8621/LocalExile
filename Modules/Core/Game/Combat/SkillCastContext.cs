@@ -23,6 +23,7 @@ public static partial class Game
         public long BaseChaos { get; init; }
         public int ScaledBlastChaos { get; init; }
         public DamagePacket? BaseExtra { get; init; }
+        public long ExtraDamageIncreased { get; init; }
 
         // Area, hand & melee shape overlays
         public bool? Melee { get; init; }
@@ -37,12 +38,14 @@ public static partial class Game
         // Critical, stun, knockback & ailment overlays
         public SkillCriticalRoll? CriticalRoll { get; init; }
         public int ExtraCriticalIncrease { get; init; }
+        public int ExtraCriticalMultiplier { get; init; }
         public bool ForceCritical { get; init; }
         public int ExtraShockChance { get; init; }
         public int ExtraStunThresholdReduction { get; init; }
         public int ExtraStunDurationPct { get; init; }
         public int ExtraKnockbackDistancePct { get; init; }
         public bool RemoveStunAndKnockback { get; init; }
+        public bool ExtraUnnerveOnHit { get; init; }
         public CascadeBurst CascadeBurst { get; init; } = CascadeBurst.None;
 
         // Warcry exertion & support-use overlays
@@ -189,7 +192,6 @@ public static partial class Game
         public int PerChill { get; init; }
         public int OverwhelmPhysicalPct { get; init; }
         public bool HasTargetStateCritMod { get; init; }
-        public bool HasStunnedCritMultiplier { get; init; }
         public bool IsMeleeSkill { get; init; }
         public bool IsAttackSkill { get; init; }
         public bool IsStrikeSkill { get; init; }

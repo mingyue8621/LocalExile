@@ -16,7 +16,7 @@ public static class ManaRecoveryRules
         // 2. Resource-specific %_final (0x377e/0x377f) -> generic CostPlusPctFinal (0x3780) -> Fanaticism/more/etc.
         // 3. Cost Efficiency (Skill + Mana/Life efficiency according to converted resource)
         // 4. Flat total cost (0x1ca5/0x3794, and fixed-cost overrides in callers)
-        decimal scaled = ModifiedCost(IncreasedCost(supportedBase, player), player, channelled, more, applyManaEfficiency, focusedPercent);
+        decimal scaled = ModifiedCost(IncreasedCost(supportedBase, player, channelled), player, channelled, more, applyManaEfficiency, focusedPercent);
         // Flat total-cost modifiers apply after support multipliers, percentage modifiers, and Cost Efficiency. The skill's
         // type, rather than whether the actor is presently channelling, selects the channel-specific term.
         return (int)Math.Clamp(scaled + FlatManaCost(player, channelled), 0m, int.MaxValue);
@@ -41,8 +41,12 @@ public static class ManaRecoveryRules
     static readonly string[] s_costAfterEfficiencyInputs = ["scaled", "efficiency"];
     static readonly string[] s_manaCostLifeSplitPctInputs = ["base_split", "attack_split"];
 
-    static decimal IncreasedCost(int supportedBase, Func<uint, int> player)
+    static decimal IncreasedCost(int supportedBase, Func<uint, int> player, bool? channelled = null)
     {
+        // These are base changes, unlike the flat "Total Mana Cost" modifiers applied after efficiency.
+        if (channelled is bool channel)
+            supportedBase = ActorScale.Saturate((long)supportedBase + player(channel
+                ? Stat.BaseManaCostPlusWithChannellingSkills : Stat.BaseManaCostPlusWithNonChannellingSkills));
         // The published cost takes a floored reduction off the base, not a floored product: base 55 with 47% less and a
         // flat -14 publishes 16 (flooring the product gives 15), 50% less publishes 14 (13). Those samples carry no
         // increase, so a reduction together with an increased mana cost is not measured: the increase keeps its own floor.
@@ -159,7 +163,7 @@ public static class ManaRecoveryRules
         int supportedBase, Func<uint, int> player, bool? channelled, double more, int splitPercent, int focusedPercent)
     {
         int split = Math.Clamp(splitPercent, 0, 100);
-        decimal increased = IncreasedCost(supportedBase, player);
+        decimal increased = IncreasedCost(supportedBase, player, channelled);
         long flat = FlatManaCost(player, channelled);
 
         // Split base-increased cost conservatively before resource-specific efficiency and % total cost modifiers.
@@ -195,6 +199,15 @@ public static class ManaRecoveryRules
         int manaCost = (int)Math.Clamp(manaScaled + flatMana, 0m, int.MaxValue);
         int lifeBasisMana = (int)Math.Clamp(basisScaled + flatMana, 0m, int.MaxValue);
         return (manaCost, lifeBasisMana, lifeCost);
+    }
+
+    // Total Life cost is adjusted once, after native and converted costs have been combined.
+    internal static int AdjustTotalLifeCost(int life, Func<uint, int> get, bool channelled)
+    {
+        if (life <= 0) return 0;
+        long total = (long)life + get(Stat.SkillLifeCostPlus)
+            + get(channelled ? Stat.SkillLifeCostPlusWithChannellingSkills : Stat.SkillLifeCostPlusWithNonChannellingSkills);
+        return (int)Math.Clamp(total, 0, int.MaxValue);
     }
 
     public static long FlatManaCost(Func<uint, int> player, bool? channelled)
@@ -249,7 +262,7 @@ public sealed class ManaRecoupState(UtilityFlasks.Effects? manaRestrictions)
     public ManaRecoupState() : this(null) { }
 
     public const double RecoupSeconds = 4;
-    int rageRemainder, frenzyRemainder, powerRemainder;
+    int rageRemainder, frenzyRemainder, powerRemainder, onslaughtRemainder, surgeRemainder;
     public int SpentRemainder => rageRemainder;
     readonly record struct Grant(double Until, decimal Rate, decimal Remaining);
     readonly List<Grant> recoup = [];
@@ -264,6 +277,15 @@ public sealed class ManaRecoupState(UtilityFlasks.Effects? manaRestrictions)
         if (frenzyPer200 <= 0) frenzyRemainder = 0;
         if (powerPer200 <= 0) powerRemainder = 0;
     }
+
+    internal void ObserveSpendBuffs(int onslaught, int surge)
+    {
+        if (onslaught <= 0) onslaughtRemainder = 0;
+        if (surge <= 0) surgeRemainder = 0;
+    }
+
+    internal bool ManaForOnslaught(uint amount, int enabled) => Spend(amount, enabled, ref onslaughtRemainder) > 0;
+    internal bool LifeForArcaneSurge(uint amount, int enabled) => Spend(amount, enabled, ref surgeRemainder) > 0;
 
     static long Spend(uint amount, int per200, ref int remainder)
     {
@@ -348,22 +370,26 @@ public sealed class ManaRecoupState(UtilityFlasks.Effects? manaRestrictions)
         Integrate(now); decimal whole = decimal.Truncate(pending); pending -= whole; return (double)whole;
     }
     public void DiscardRecoveryFraction() => pending = 0;
-    public void Clear() { rageRemainder = frenzyRemainder = powerRemainder = 0; recoup.Clear(); at = 0; pending = 0; }
+    public void Clear() { rageRemainder = frenzyRemainder = powerRemainder = onslaughtRemainder = surgeRemainder = 0; recoup.Clear(); at = 0; pending = 0; }
     public sealed record Carried(int Spent, decimal Pending, (double Seconds, decimal Rate, decimal Remaining)[] Recoup)
     {
         public int FrenzySpent { get; init; }
         public int PowerSpent { get; init; }
+        public int OnslaughtSpent { get; init; }
+        public int SurgeSpent { get; init; }
     }
     public Carried Capture(double now)
     {
         Integrate(now);
         return new(SpentRemainder, pending, [.. recoup.Select(r => (r.Until - now, r.Rate, r.Remaining))])
-            { FrenzySpent = frenzyRemainder, PowerSpent = powerRemainder };
+            { FrenzySpent = frenzyRemainder, PowerSpent = powerRemainder,
+                OnslaughtSpent = onslaughtRemainder, SurgeSpent = surgeRemainder };
     }
     public Carried Carry(double now) { var value = Capture(now); Clear(); return value; }
     public void Restore(Carried value, double now)
     {
         Clear(); rageRemainder = value.Spent; frenzyRemainder = value.FrenzySpent; powerRemainder = value.PowerSpent;
+        onslaughtRemainder = value.OnslaughtSpent; surgeRemainder = value.SurgeSpent;
         pending = value.Pending; at = now;
         recoup.AddRange(value.Recoup.Select(r => new Grant(now + r.Seconds, r.Rate, r.Remaining)));
     }

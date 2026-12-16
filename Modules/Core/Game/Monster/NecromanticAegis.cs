@@ -10,9 +10,44 @@ public static partial class Game
         => GolemStat(owner, Stat.MinionsGetShieldStatsInsteadOfYou) != 0
             && ActiveOffHand(player) is { Type: { Class: "Shield" } type } shield ? (shield.Item, type) : null;
 
-    static void AddNecromanticShieldStats(Player player, IReadOnlyDictionary<uint, int> owner, Dictionary<uint, int> recipient)
+    static uint ProjectShieldStatKey(uint key) => key switch
     {
-        if (NecromanticShield(player, owner) is not { } equipped) return;
+        Stat.CombinedBaseBlockPct or Stat.AdditionalBlockPct or Stat.AttackBlockPct or Stat.ShieldBlockPct
+            => Stat.MonsterBaseBlockPct,
+        Stat.AdditionalSpellBlockPct => Stat.BaseSpellBlockPct,
+        _ => key,
+    };
+
+    static void AddNecromanticShieldStats(Player player, GolemState.Golem minion,
+        IReadOnlyDictionary<uint, int> owner, Dictionary<uint, int> recipient)
+    {
+        if (NecromanticShieldStats(player, owner) is not { } projected) return;
+        foreach (var (key, value) in projected) AddProjectedShieldStat(recipient, key, value);
+        // The shield is shared. Ahn's Heritage and Malachai's Loop depend on the recipient's
+        // charges, including when it has no charge state yet. Never cache those totals on the item.
+        using var leagueScope = new GameEvents.ItemLeagueScope(player);
+        int Held(ChargeType type) => MinionHeldCharges(minion, owner, recipient, type);
+        int Maximum(ChargeType type) => MinionChargeMaximum(minion, owner, recipient, type);
+        bool CountsAsMax(ChargeType type) => ChargeScaling.CountsAsMaximum(type, key => recipient.GetValueOrDefault(key));
+        int Effective(ChargeType type) => MinionEffectiveCharges(minion, owner, recipient, type);
+        ApplyMaximumChargeGear(projected, recipient, Held, Maximum, guardian: false, CountsAsMax, ProjectShieldStatKey);
+        if (ChargeEffects.HasAny(projected, ChargeScaling.RuleStats))
+            foreach (var (key, value) in ChargeEffects.Expand(key => projected.GetValueOrDefault(key),
+                Held, static _ => false, ChargeScaling.Rules, maximum: Maximum,
+                includePhysicalReduction: false, countsAsMax: CountsAsMax))
+                AddProjectedShieldStat(recipient, ProjectShieldStatKey(key), value);
+        if (HasItemChargeEffects(projected))
+        {
+            foreach (var (key, value) in ItemChargeDefences.Expand(key => projected.GetValueOrDefault(key), Effective, static _ => false))
+                AddProjectedShieldStat(recipient, ProjectShieldStatKey(key), value);
+            foreach (var (key, value) in ItemChargeDamage.Expand(key => projected.GetValueOrDefault(key), Effective, static _ => false))
+                AddProjectedShieldStat(recipient, ProjectShieldStatKey(key), value);
+        }
+    }
+
+    static IReadOnlyDictionary<uint, int>? NecromanticShieldStats(Player player, IReadOnlyDictionary<uint, int> owner)
+    {
+        if (NecromanticShield(player, owner) is not { } equipped) return null;
         var (shield, type) = equipped;
         var catalog = ItemsFor(player);
         if (!NecromanticShieldCache.TryGetValue(shield, out var bonuses) || !ReferenceEquals(bonuses.Catalog, catalog))
@@ -20,29 +55,23 @@ public static partial class Game
             var stats = ItemModStats.Global([shield], catalog.Mods, Stats);
             var projected = new Dictionary<uint, int>(stats.Count + 4);
             foreach (var (key, value) in stats)
-                Add(projected, key switch
-                {
-                    Stat.CombinedBaseBlockPct or Stat.AdditionalBlockPct or Stat.AttackBlockPct or Stat.ShieldBlockPct
-                        => Stat.MonsterBaseBlockPct,
-                    Stat.AdditionalSpellBlockPct => Stat.BaseSpellBlockPct,
-                    _ => key,
-                }, value);
-            Add(projected, Stat.MonsterBaseBlockPct, ItemModStats.ShieldBlock(catalog, shield, type));
+                AddProjectedShieldStat(projected, ProjectShieldStatKey(key), value);
+            AddProjectedShieldStat(projected, Stat.MonsterBaseBlockPct, ItemModStats.ShieldBlock(catalog, shield, type));
             if (catalog.Defences(type) is { } defences)
             {
                 var (armour, evasion, shieldPool) = ItemDefences.Calculate(shield, defences, catalog.Mods);
-                Add(projected, Stat.BasePhysicalDamageReductionRating, armour);
-                Add(projected, Stat.BaseEvasionRating, evasion);
-                Add(projected, Stat.BaseMaximumEnergyShield, shieldPool);
+                AddProjectedShieldStat(projected, Stat.BasePhysicalDamageReductionRating, armour);
+                AddProjectedShieldStat(projected, Stat.BaseEvasionRating, evasion);
+                AddProjectedShieldStat(projected, Stat.BaseMaximumEnergyShield, shieldPool);
             }
             bonuses = new(catalog, projected);
             NecromanticShieldCache.AddOrUpdate(shield, bonuses);
         }
-        foreach (var (key, value) in bonuses.Stats) Add(recipient, key, value);
+        return bonuses.Stats;
+    }
 
-        static void Add(Dictionary<uint, int> to, uint key, int value)
-        {
-            if (value != 0) to[key] = ActorScale.Add(key, to.GetValueOrDefault(key), value);
-        }
+    static void AddProjectedShieldStat(Dictionary<uint, int> to, uint key, int value)
+    {
+        if (value != 0) to[key] = ActorScale.Add(key, to.GetValueOrDefault(key), value);
     }
 }

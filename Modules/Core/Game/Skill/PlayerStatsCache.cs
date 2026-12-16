@@ -120,10 +120,12 @@ public static partial class Game
         public int QuantitiesVersion;
         public long FxOverlayRevision = -1;
         public long StatConditionsRevision = -1;
+        public long ChargeEffectsRevision = -1;
         public long StatsEventRevision = -1;
         public long DerivedStatsEventRevision = -1;
         public long SourceHooksRevision = -1;
         public long SkillHooksRevision = -1;
+        public int BowArrows;
     }
 
     // The pools from what they are built of now (a new Pools marks the steps that read them). Smaller pools hold no more
@@ -218,7 +220,7 @@ public static partial class Game
             [PlayerStatStep.Sources, PlayerStatStep.AttackSpeed, PlayerStatStep.Recovery, PlayerStatStep.LeechingDefences];
         readers[(int)PlayerStatChange.ElementalAilments] =
             [PlayerStatStep.Sources, PlayerStatStep.Recovery, PlayerStatStep.TailOffence, PlayerStatStep.TailCritical];
-        readers[(int)PlayerStatChange.IncomingAilments] = [PlayerStatStep.Sources, PlayerStatStep.TailOffence];
+        readers[(int)PlayerStatChange.IncomingAilments] = [PlayerStatStep.Sources, PlayerStatStep.Recovery, PlayerStatStep.TailOffence];
         readers[(int)PlayerStatChange.God] = [PlayerStatStep.Sources, PlayerStatStep.God];
         readers[(int)PlayerStatChange.Panel] = [];
         readers[(int)PlayerStatChange.Resonance] = [PlayerStatStep.Resonance];
@@ -370,9 +372,11 @@ public static partial class Game
         int quantitiesVersion = Quantities.Version;
         long fxOverlayRev = GameData.OverlayRevision;
         long condRev = StatConditions.TableRevision;
+        long chargeRev = ChargeEffects.TableRevision;
         bool quantitiesChanged = frame.Items is not null && frame.QuantitiesVersion != quantitiesVersion;
         bool effectsChanged = frame.Items is not null && frame.EffectRulesRevision != effectRevision;
-        bool fxChanged = frame.Items is not null && (frame.FxOverlayRevision != fxOverlayRev || frame.StatConditionsRevision != condRev);
+        bool fxChanged = frame.Items is not null
+            && (frame.FxOverlayRevision != fxOverlayRev || frame.StatConditionsRevision != condRev || frame.ChargeEffectsRevision != chargeRev);
         if (!ReferenceEquals(items, frame.Items) || items.Changes != frame.ItemChanges
             || frame.WorldRevision != worldRevision || effectsChanged || quantitiesChanged || fxChanged)
         {
@@ -387,8 +391,8 @@ public static partial class Game
             // Reconfigure cached effects even when a world rule, overlay, or quantity override changed while source stats stayed the same.
             if (frame.WorldRevision != worldRevision || effectsChanged || quantitiesChanged || fxChanged) frame.Updated = true;
             (frame.Items, frame.ItemChanges, frame.WorldRevision, frame.EffectRulesRevision, frame.QuantitiesVersion,
-                frame.FxOverlayRevision, frame.StatConditionsRevision) =
-                (items, items.Changes, worldRevision, effectRevision, quantitiesVersion, fxOverlayRev, condRev);
+                frame.FxOverlayRevision, frame.StatConditionsRevision, frame.ChargeEffectsRevision) =
+                (items, items.Changes, worldRevision, effectRevision, quantitiesVersion, fxOverlayRev, condRev, chargeRev);
         }
         long statsRev = GameEvents.Stats.Revision;
         if (frame.StatsEventRevision != statsRev)
@@ -407,7 +411,9 @@ public static partial class Game
         long sourcesRev = statsRev + GameEvents.PlayerStatSources.Revision + GameEvents.PoolSources.Revision
             + GameEvents.ItemStatSources.Revision + GameEvents.ItemExtraMods.Revision + GameEvents.GrantedPassives.Revision
             + GameEvents.RequirementAttribute.Revision + GameEvents.RequirementExemptions.Revision
-            + GameEvents.EquipmentHandRules.Revision;
+            + GameEvents.EquipmentHandRules.Revision
+            + PassiveTree.StatsHookRevision + PassiveTree.MasteryStatsHookRevision
+            + ClusterJewelStats.AlsoGrantHookRevision + StatCaps.HookRevision;
         if (frame.SourceHooksRevision != sourcesRev)
         {
             if (frame.SourceHooksRevision >= 0)
@@ -420,6 +426,9 @@ public static partial class Game
         long skillHooksRev = GameHooks.SkillHooksRevision;
         bool skillHooksChanged = frame.SkillHooksRevision >= 0 && frame.SkillHooksRevision != skillHooksRev;
         frame.SkillHooksRevision = skillHooksRev;
+        int bowArrows = NextBowArrows(player, graph.Values);
+        bool bowArrowsChanged = frame.BowArrows != bowArrows;
+        frame.BowArrows = bowArrows;
         // A moving or newly spawned enemy can cross the radius while the player stands still.
         if (player.StatSourcesCache?.Key.Flags is ReadFlags watched)
         {
@@ -431,7 +440,7 @@ public static partial class Game
                 graph.MarkRule((int)PlayerStatStep.Sources);
         }
         if (frame.BuffRows is { } buffRows && buffRows.Version != frame.BuffRowVersion)
-            graph.MarkRule((int)PlayerStatStep.TailOffence);
+            graph.MarkRule((int)PlayerStatStep.Recovery);
         runningFrame = frame;
         bool built;
         long statProbe = ConnectionPerformance.ProbeStart();
@@ -453,7 +462,7 @@ public static partial class Game
             PlayerStatsUpdated(player, graph.Values);
         }
         // The skills follow the stats in the same phase (ActiveSkills): a use in the next frame reads them.
-        if (built || skillHooksChanged || quantitiesChanged)
+        if (built || skillHooksChanged || quantitiesChanged || fxChanged || bowArrowsChanged)
         {
             // Maxima and reservations follow the stats: the Life component compares the pools at the frame's end.
             if (built) player.Frames.Area?.Life.Changed(player);
@@ -480,7 +489,7 @@ public static partial class Game
         bool renewedAura;
         lock (frame)
         {
-            if (built || skillHooksChanged || quantitiesChanged) frame.PublishValues = true;
+            if (built || skillHooksChanged || quantitiesChanged || fxChanged || bowArrowsChanged) frame.PublishValues = true;
             if (!frame.Publishing.IsCompleted || frame.Publish is null && !frame.PublishValues) return;
             renewedAura = frame.RenewedAura && frame.Publish is null;
             why = renewedAura ? PlayerStatChange.Auras : frame.Publish;
@@ -527,7 +536,8 @@ public static partial class Game
             if (key == StatConditions.UsedSkill && MapSkillCostPerUse(player) != 0
                 || player.StatSourcesCache?.Key.Amounts?.WasRead(key) == true
                 || key == StatConditions.ConsumedCorpse
-                    && graph.Values.GetValueOrDefault(Stat.AttackAndCastSpeedPlusPctPerCorpseConsumedRecently) > 0
+                    && (graph.Values.GetValueOrDefault(Stat.AttackAndCastSpeedPlusPctPerCorpseConsumedRecently) > 0
+                        || graph.Values.GetValueOrDefault(Stat.CastSpeedPlusPctPerCorpseConsumedRecently) != 0)
                 || key == ShockedUnshockedEnemy
                     && graph.Values.GetValueOrDefault(Stat.BurningDamagePlusPctPerNonShockedEnemyShockedRecentlyUpTo120Pct) > 0)
                 MarkPlayerStats(player, PlayerStatStep.Sources);
@@ -542,7 +552,7 @@ public static partial class Game
         On([PlayerStatStep.Ward, PlayerStatStep.Sources], a => player.Ward.Changed = a);
         On([PlayerStatStep.Sources, PlayerStatStep.TimedRecovery], a => player.WardBreak.Changed = a);
         On([PlayerStatStep.TotemAura], a => player.Totems.Changed = a);
-        On([PlayerStatStep.Rampage], a => player.Rampage.Changed = a);
+        On([PlayerStatStep.Recovery, PlayerStatStep.Rampage], a => player.Rampage.Changed = a);
         On(PlayerStatChangeReaders[(int)PlayerStatChange.Leech], a => LeechOf(player).Changed = a);
         LeechOf(player).DisplayChanged = () => PresentStats(player);
         player.PetrifiedBlood.Changed = () => PresentStats(player);

@@ -505,6 +505,7 @@ public sealed class MapDevice
     public sealed record OpenMap(MapArea Area, ulong Instance, IReadOnlyList<int> Left, MapMods Mods, int ItemRow = 0)
     {
         public Guid Run { get; init; } = Guid.NewGuid();
+        public int MapDeviceType { get; init; } = 1;
         public string Owner { get; init; } = "";
         public bool EntryPending { get; init; }
         internal WeakReference<Player>? PortalReservation { get; init; }
@@ -525,6 +526,9 @@ public sealed class MapDevice
 
         /// <summary>Module metadata forwarded from the map device opening.</summary>
         public IReadOnlyDictionary<string, string>? ContentData { get; init; }
+
+        /// <summary>The run's initial portal capacity (S→C 0x008f +0x30 total_portal_uses).</summary>
+        public int MaxPortals { get; init; } = PortalCount;
     }
 
     public sealed record Origin(ushort Area, ulong Instance, int X, int Y)
@@ -541,6 +545,7 @@ public sealed class MapDevice
         public static Run Of(string owner, OpenMap map) => new(owner, map.Area, map.Mods, map.ItemRow, map.ReturnTo)
         {
             Atlas = map.Area.UsesAtlas,
+            MapDeviceType = map.MapDeviceType,
             BossOption = map.BossOption,
             PortalVariation = map.PortalVariation,
             PantheonSoul = map.PantheonSoul,
@@ -550,6 +555,10 @@ public sealed class MapDevice
         /// <summary>The run is an Atlas map: the atlas tree, the tier block and the device stats apply. False for a run a
         /// module starts with its own mods (only those mods' stats apply).</summary>
         public bool Atlas { get; init; } = true;
+
+        /// <summary>The MapDevices.dat row of the device that opened the run (the client's <c>map_device_type</c>
+        /// area stat); 1 for the template device and area rules that open without one.</summary>
+        public int MapDeviceType { get; init; } = 1;
 
         /// <summary>A single direct admission with no device portals. Use ReturnTo for the exit and
         /// checkpoint, and do not admit additional players through party travel.</summary>
@@ -592,6 +601,21 @@ public sealed class MapDevice
     /// <summary>The character's open map, or null.</summary>
     public static OpenMap? OpenOf(string character) => Open.GetValueOrDefault(character);
 
+    /// <summary>Records the opening device's MapDevices row on the live opened map (the client's map_device_type stat).</summary>
+    public static OpenMap SetMapDeviceType(string character, OpenMap open, int mapDeviceType)
+    {
+        lock (Open)
+        {
+            if (Open.TryGetValue(character, out var current) && current.Run == open.Run)
+            {
+                var updated = current with { MapDeviceType = mapDeviceType };
+                Open[character] = updated;
+                return updated;
+            }
+            return open with { MapDeviceType = mapDeviceType };
+        }
+    }
+
     /// <summary>Opens a map for the character with a portal at every place, replacing the one open before.</summary>
     public static OpenMap Activate(string character, MapArea area, MapMods? mods = null, int itemRow = 0, Origin? returnTo = null,
         Origin? entrance = null, byte bossOption = 0, PantheonCatalog.Soul? pantheonSoul = null) =>
@@ -614,10 +638,11 @@ public sealed class MapDevice
                 foreach (var other in Open.Where(p => (p.Value.Entrance ?? p.Value.ReturnTo) is { Personal: false } at
                     && at.Area == origin.Area && at.Instance == origin.Instance).ToArray())
                     Close(other.Key, other.Value.Run);
-            return Open[character] = new OpenMap(area, 0, [.. Enumerable.Range(0, Math.Clamp(portalCount, 1, PortalCount))],
+            int capacity = Math.Clamp(portalCount, 1, PortalCount);
+            return Open[character] = new OpenMap(area, 0, [.. Enumerable.Range(0, capacity)],
                 mods ?? MapMods.None, itemRow)
                 { Owner = character, ReturnTo = returnTo, Entrance = entrance, BossOption = bossOption, PantheonSoul = pantheonSoul,
-                    PortalVariation = portalVariation, ContentData = contentData };
+                    PortalVariation = portalVariation, ContentData = contentData, MaxPortals = capacity };
         }
     }
 

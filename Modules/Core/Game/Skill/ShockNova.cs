@@ -3,6 +3,9 @@ using GameServer.Core.World;
 
 public static partial class Game
 {
+    const int ShockNovaRadius = 26, ShockNovaRingOuter = 20, ShockNovaRingInner = 13;
+    const double ShockNovaOuterDelay = .045;
+
     static bool ShockNovaEffect(string? effect) => effect is "ShockNova" or "ShockNovaAltX" or "ShockNovaRoyale";
 
     static int ShockNovaProcessionRepeats(Player player, int effect, int level, int quality) =>
@@ -12,7 +15,7 @@ public static partial class Game
             : 0;
 
     readonly record struct ShockNovaPulse((int X, int Y) Centre, int Radius, int InnerRadius,
-        double DamageMore, int ExtraShockChance)
+        double DamageMore, int ExtraShockChance, int RingDamageIncreased = 0)
     {
         public bool OutsideInnerRadius((int X, int Y) at) => InnerRadius == 0 || Dist(at, Centre) >= InnerRadius;
     }
@@ -26,9 +29,10 @@ public static partial class Game
             var direction = GroundSlamWave.Direction(from, aim);
             if (direction == default) direction = (1, 0);
             int Radius(int baseRadius) => SkillRadius(Player, baseRadius, own, spell: true, effect, caster);
-            int radius = Radius(26), ringOuter = Radius(20), ringInner = Radius(13);
+            int radius = Radius(ShockNovaRadius), ringOuter = Radius(ShockNovaRingOuter), ringInner = Radius(ShockNovaRingInner);
             int total = ShockNovaProcessionRepeats(Player, effect, level, quality) + 1;
             int ringShockChance = own.GetValueOrDefault(Stat.ShockNovaRingChanceToShockPlusPct);
+            int ringDamageIncreased = own.GetValueOrDefault(Stat.ShockNovaRingDamagePlusPct);
             double ringDamage = Math.Max(0, 1 + own.GetValueOrDefault(Stat.NewshocknovaFirstRingDamagePlusPctFinal) / 100d);
             // The geometry and spacing are local estimates. Spell Echo is handled separately from the intrinsic repeats.
             long start = Runtime.Now;
@@ -37,8 +41,8 @@ public static partial class Game
                 double offset = pulse * ringOuter;
                 var centre = (from.X + (int)Math.Round(offset * direction.X), from.Y + (int)Math.Round(offset * direction.Y));
                 long due = start + ProjectileRuntime.Time(pulse * .16);
-                ScheduleContact(due, current, () => contact(new(centre, ringOuter, ringInner, ringDamage, ringShockChance)));
-                ScheduleContact(due + ProjectileRuntime.Time(.045), current, () => contact(new(centre, radius, 0, 1, 0)));
+                ScheduleContact(due, current, () => contact(new(centre, ringOuter, ringInner, ringDamage, ringShockChance, ringDamageIncreased)));
+                ScheduleContact(due + ProjectileRuntime.Time(ShockNovaOuterDelay), current, () => contact(new(centre, radius, 0, 1, 0, 0)));
             }
         }
 
@@ -48,7 +52,8 @@ public static partial class Game
             ScheduleShockNova(skill.Effect, skill.Level, skill.Quality, SpellCentre(Player, skill.Effect, totem.At, aim), aim, skill.Stats,
                 TotemCasterStats(CharacterPlayerStats(Player)), current,
                 pulse => TotemNovaLocked(Player, this, totem, pulse.Centre, pulse.Radius, sequence,
-                    covers: pulse.OutsideInnerRadius, damageMore: pulse.DamageMore, extraShockChance: pulse.ExtraShockChance));
+                    covers: pulse.OutsideInnerRadius, damageMore: pulse.DamageMore, extraShockChance: pulse.ExtraShockChance,
+                    extraDamageIncreased: pulse.RingDamageIncreased));
         }
 
         internal void ReleasePlacedShockNova(PlacedSkills.Placed placed, (int X, int Y) aim, double damageMore, Func<bool> current)
@@ -57,7 +62,8 @@ public static partial class Game
             ScheduleShockNova(placed.Effect, skill.Level, skill.Quality, SpellCentre(Player, placed.Effect, placed.At, aim), aim, placed.Own,
                 placed.Offense?.Caster ?? CharacterPlayerStats(Player), current, pulse =>
                     PlacedAreaDamageLocked(Player, placed, pulse.Centre, pulse.Radius, ProjectileWorldTime(Player),
-                        damageMore * pulse.DamageMore, currentSkill: true, spellDamage: true, shockNova: new(this, pulse)));
+                        damageMore * pulse.DamageMore, currentSkill: true, spellDamage: true, shockNova: new(this, pulse),
+                        extraDamageIncreased: pulse.RingDamageIncreased));
         }
     }
 

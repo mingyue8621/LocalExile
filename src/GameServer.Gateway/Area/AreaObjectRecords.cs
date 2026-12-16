@@ -126,7 +126,9 @@ public sealed class AreaObjectRecords(GameArea area)
 
     internal void Written(AreaDelta.Record record)
     {
-        if (record.Only is not null || record.Except is not null || record.Kind == AreaDelta.Kind.Message || record.Bytes.Length < 12) return;
+        // An excluded sender already removed its copy. A shared removal must also retire the join replay.
+        if (record.Only is not null || record.Except is not null && record.Kind != AreaDelta.Kind.Remove
+            || record.Kind == AreaDelta.Kind.Message || record.Bytes.Length < 12) return;
         lock (objects)
         {
             uint id = record.Entity;
@@ -164,6 +166,14 @@ public sealed class AreaObjectRecords(GameArea area)
             var record = new AreaDelta.Record(entity, copy, log, order, kind);
             if (kind == AreaDelta.Kind.Create)
             {
+                // Initial area setup can send the same create directly to several peers. Each already
+                // has it, and a repeated send must not erase the component updates for future joiners.
+                if (objects.TryGetValue(entity, out var existing) && existing[0].Bytes.AsSpan().SequenceEqual(copy))
+                {
+                    if (!directRecipients.TryGetValue(entity, out var sent)) directRecipients[entity] = sent = [];
+                    sent.Add(recipient);
+                    return;
+                }
                 objects[entity] = [record];
                 directRecipients[entity] = [recipient];
                 ClearSnapshotsLocked(entity);
@@ -199,6 +209,33 @@ public sealed class AreaObjectRecords(GameArea area)
     }
 
     public bool Has(uint id) { lock (objects) return objects.ContainsKey(id); }
+
+    /// <summary>Replaces the retained create packet for <paramref name="entity"/> and strips component updates now folded
+    /// into that create (keeping non-component records such as <c>EnterWakeZone</c>), so later joiners and returning
+    /// players instantiate the entity directly in its current state without replaying one-shot transitions.</summary>
+    public void ReplaceCreate(uint entity, byte[] createBytes, string? log = null)
+    {
+        if (createBytes.Length < 18
+            || BinaryPrimitives.ReadUInt16BigEndian(createBytes) != InstanceEntities.CreateObjectId
+            || BinaryPrimitives.ReadUInt32BigEndian(createBytes.AsSpan(2)) != entity) return;
+        lock (objects)
+        {
+            if (!objects.TryGetValue(entity, out var records) || records.Count == 0) return;
+            var prev = records[0].Bytes;
+            var copy = createBytes.ToArray();
+            if (prev.Length >= 19 && copy.Length >= 19
+                && BinaryPrimitives.ReadUInt16BigEndian(prev) == InstanceEntities.CreateObjectId
+                && BinaryPrimitives.ReadUInt16BigEndian(prev.AsSpan(16)) > 0
+                && BinaryPrimitives.ReadUInt16BigEndian(copy.AsSpan(16)) > 0)
+                copy[18] |= (byte)(prev[18] & 0x02);
+            BinaryPrimitives.WriteUInt32BigEndian(copy.AsSpan(6), uint.MaxValue);
+            BinaryPrimitives.WriteUInt16BigEndian(copy.AsSpan(10), 0);
+            records[0] = new AreaDelta.Record(entity, copy, log ?? records[0].Log, WorldOrder.Last, AreaDelta.Kind.Create);
+            for (int i = records.Count - 1; i >= 1; i--)
+                if (BinaryPrimitives.ReadUInt16BigEndian(records[i].Bytes) == InstanceEntities.ComponentUpdateId)
+                    records.RemoveAt(i);
+        }
+    }
 
     /// <summary>Forgets a departing player so long-lived areas (towns, hideouts) do not retain closed sessions.</summary>
     public void RemoveRecipient(Player player)

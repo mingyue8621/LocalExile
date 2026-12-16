@@ -74,19 +74,21 @@ public static partial class Game
 
     static void ScheduleTriggeredArc(Player player, ProjectileSession session,
         (ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem, (int X, int Y) aim,
-        (int X, int Y)? brandOrigin, Func<bool> current, uint triggerTarget, SpawnedMonster? brandedTarget)
+        (int X, int Y)? brandOrigin, Func<bool> current, uint triggerTarget, SpawnedMonster? brandedTarget,
+        bool extraUnnerveOnHit = false)
     {
         var sacrifice = new SacrificeUse(player, gem.Id, gem.Effect, gem.Gem, triggered: true);
         var critical = CaptureSkillCriticalRoll(player, gem.Id);
         ScheduleArcContact(player, session, gem, aim, brandOrigin, current, triggerTarget, session.Runtime.Now,
-            0xffff, critical, sacrifice, brandedTarget: brandedTarget);
+            0xffff, critical, sacrifice, brandedTarget: brandedTarget, extraUnnerveOnHit: extraUnnerveOnHit);
     }
 
     static void ScheduleArcContact(Player player, ProjectileSession session,
         (ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem, (int X, int Y) aim,
         (int X, int Y)? brandOrigin, Func<bool> current, uint triggerTarget, long due, ushort sequence,
         SkillCriticalRoll? critical, SacrificeUse sacrifice, double damageMore = 1, int beamChains = 0,
-        double hitAndAilmentMore = 1, int repeat = 0, bool suspend = false, SpawnedMonster? brandedTarget = null)
+        double hitAndAilmentMore = 1, int repeat = 0, bool suspend = false, SpawnedMonster? brandedTarget = null,
+        bool extraUnnerveOnHit = false)
     {
         session.Runtime.Schedule(due, () =>
         {
@@ -118,7 +120,8 @@ public static partial class Game
                 var task = AreaSkillHitForUse(null, player, gem.Id, gem, from, at, immediate: true, sequence: sequence,
                     repeat: repeat, radiusOverride: 1, damageMore: damageMore, criticalRoll: critical, sacrifice: sacrifice,
                     triggeredCurrent: Current, scheduledSession: session, targetFilter: (id, _) => id == victim,
-                    hitAndAilmentMore: hitAndAilmentMore * chainMore, brandedTarget: brandedTarget);
+                    hitAndAilmentMore: hitAndAilmentMore * chainMore, brandedTarget: brandedTarget,
+                    extraUnnerveOnHit: extraUnnerveOnHit);
                 if (!task.IsCompleted) throw new InvalidOperationException("Scheduled Arc hit must not yield.");
                 task.GetAwaiter().GetResult();
             }
@@ -262,18 +265,24 @@ public static partial class Game
             rolled = HitRollModifiers.ApplyStrikeDamage(rolled, crit, caster);
             var (damage, _, mitigated, takenRules) = ResolveMonsterHit(m, rolled, crit, false, now, resistance,
                 PenetrationAgainst(player, id, now, penetration),
-                hitRolls.InvertsResistance(AreaRng(player)), AreaRng(player), trapOrMine: !totem);
+                hitRolls.InvertsResistance(AreaRng(player)), AreaRng(player), trapOrMine: !totem,
+                cannotSuppress: TargetStateModifiers.CannotSuppressSpell(m, now, player.Id, caster, skill.Stats));
             int criticalMultiplier = crit
-                ? CriticalMultiplierOn(m, SupportedCriticalMultiplier(player, skillId), now, caster, skill.Stats) : 100;
+                ? CriticalMultiplierOn(m, SupportedCriticalMultiplier(player, skillId), now, caster, skill.Stats, player) : 100;
             if (crit) damage = DamageModel.CriticalDamage(damage, BifurcatedCriticalMultiplier(criticalMultiplier, twiceCritical));
             int chaosDamage = MonsterHitChaosDamage(m, mitigated, spell: true, now, damage, takenRules);
             bool cannotKill = Get(Stat.HitsCannotKillEnemies) != 0;
+            var cull = Cull.Of(null, skill.Stats, crit, spell: true) with
+            {
+                RecoverLifePct = 0,
+                CannotKill = cannotKill,
+                OnlyKillsFrozen = Get(Stat.HitsCanOnlyKillFrozenEnemies) > 0,
+            };
             if (blockedPct > 0)
             {
-                ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, allyAt: from, cannotKill: cannotKill, byMinion: true, byTotem: totem, skillStats: skill.Stats);
+                ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, allyAt: from, cannotKill: cull.PreventsKill(m, now), byMinion: true, byTotem: totem, skillStats: skill.Stats);
                 return;
             }
-            var cull = Cull.Of(null, skill.Stats, crit, spell: true) with { RecoverLifePct = 0, CannotKill = cannotKill };
             if (ApplyTypedMonsterHitLocked(player, m, damage, chaosDamage, allyAt: from, cull: cull,
                 critical: crit, breakdown: mitigated) is not { } accepted) return;
             if (ElementalOverloadCritLocked(player, skillId, effect, ownerStats, crit) is { } overload)
@@ -283,8 +292,10 @@ public static partial class Game
                 ArcaneSurgeOnSpellHitLocked(player, ownerStats, m);
                 LeechFromTotemHitLocked(player, m, damage, now, ownerStats, crit);
                 var totemTaken = MonsterTakenComponents(m, mitigated, spell: true, now, takenRules);
-                GrantTotemSelfLeechLocked(player, FindTotemById(player, emitter), m, totemTaken, damage, lifeBefore, crit,
+                var sourceTotem = FindTotemById(player, emitter);
+                GrantTotemSelfLeechLocked(player, sourceTotem, m, totemTaken, damage, lifeBefore, crit,
                     HitLeechSources(caster, attack: false, skill.Stats, null, melee: false), now);
+                if (sourceTotem is not null) TotemElementalMapThornsOnHitLocked(player, sourceTotem, id, m, mitigated, Get, crit, now);
             }
             if (mine) LeechPlacedMineHitLocked(player, m, mitigated, spell: true, damage, now, caster, crit, id, takenRules);
             if (!m.Dead && damage > 0)
@@ -310,7 +321,7 @@ public static partial class Game
             var stun = OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false,
                 spell: true, crit, caster, skill.Stats, lifeBefore) with { Owner = null };
             CommitAcceptedHitLocked(player, id, m, accepted, damage, now, totem ? "Arc totem" : "placed Arc", playerKill: false,
-                stun: stun, skill: skill.Stats);
+                stun: stun, skill: skill.Stats, killerId: emitter);
         }
 
         if (effect == ArcSurgingEffect)

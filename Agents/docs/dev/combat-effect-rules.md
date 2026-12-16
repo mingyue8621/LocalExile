@@ -92,9 +92,22 @@ not claimed by `ItemEffectRules.ClaimedRuleIds` so both paths never double-fire 
 - **Widened sources & lookup tables:** `fx_rule_sources.kind` supports `stat`, `item`, `area`, `buff`, `skill`,
   `always`, `passive`, and `monster`. `fx_reads_as`, `effect_skills`, and `effect_buffs` configure monster stat
   projections and item-triggered skills/buffs without code edits.
-- **Data-only mod overlays (`ModFxData`):** Mods can ship `fx_rules.json` or `fx_rules/*.json` with `rules`,
-  `disable_rules`, `reads_as`, `effect_skills`, and `effect_buffs`. Overlays are scoped per league through `ModHost`
-  and unload cleanly on hot-reload or mod removal.
+- **Data-only mod overlays (`ModFxData`):** Mods can ship `fx_rules.json` or `fx_rules/*.json` with `rules`
+  (including `"always"` sources with optional `"key"`), `disable_rules`, `reads_as`, `effect_skills`, `effect_buffs`,
+  `fx_quantities`, `fx_aliases`, `fx_item_local`, `fx_aura_effects`, `fx_per_attribute`, `fx_skill_stats`, and
+  `modifiers` (`fx_modifiers` rows including `counts_as`, `conditions`, `per`, `enemies_area`, and `players_area`).
+  Supporting table and modifier sections commit atomically through `GameData.AddFxTableOverlay` /
+  `GameData.AddFxModifiers` (with full rollback on error), are scoped per league via `ModHost` (`GameEventOwners.Own`),
+  and invalidate consumer `RuleTable<LeagueRuntime, T>` / `AuraCatalog` / `ChargeEffects` caches cleanly on unload or
+  hot-reload.
+- **Effect actions & item/area targets (`Actions`, `Targets`, `Grants`):** Beyond charge/buff/recovery actions and
+  data-driven `curse` actions (supporting optional `"effect"` bonus, used by `curse_flammability_on_block` in
+  `05_fx_actions_quantities_and_parity.sql`), the engine executes `summon` (`which`, `count`, `limit`, `seconds`,
+  walkable placement via `player.Minions` + `OutputQueue`), `projectile` (`aim`/`fan`/`nova`, `pattern`/`speed`/`range`,
+  hits through `DamageAttackerLocked`, tracked by live counter `rule_projectiles`), `item` (`item_self`/`item_target`
+  socket/quality/corrupt/rarity/mod changes through `ItemsOf(player)` while shielding mercenary and protected rows), and
+  `area` (`add_stat`, `change_drops`, `add_patches`, `add_packs`), plus `stats`/`quantity` and `grant` targeting
+  `item_self`, `item_target`, and `area` (cleaned up on retire, leave, and unload).
 - **Bundle rule projection (`Bundles.ResolveBundleRules`):** Stat/unique/mod bundles project matching enabled
   `fx_rules` (`stat`, `unique`, or `mod` sources) onto monster/minion recipients (`Grants` / `MonsterRules`) and
   `enemies_area` map grants (`RegisterAreaMapMods`) when `IncludeRules` is true (default, opt-out via
@@ -144,7 +157,13 @@ existing combat handlers. The draft's wider stat catalog, always-on modifiers, a
 
 ## Opt-in quantity formulas (`Formula` and `fx_quantities`)
 
-World updates `2026_12_08_014617_fx_quantities_table.sql` (28 initial rows), `2026_12_10_075518_fx_quantities_core.sql` (330 core rows), and pending `02_fx_quantities_wave2.sql` (77 Wave 2 rows) ship 435 live-wired formula definitions with `formula = 'code'` so retail combat hot paths pay only the lock-free `Quantities.HasOverrides` / `CoreQuantities.HasOverrides` branch unless overridden across Core damage/progression/accuracy/resistances, character pools/panel stats, item drops/mods/defences/weapons/sockets, combat hits/mitigation/ailments/auras/curses/leech/recoup/mana/charges/ward/slayer/overcap/rage/dissolution, monsters/golems/poisons, flasks/tinctures, totems, traps/mines, crits, and attack timing/cooldowns:
+Shipped `fx_quantities` world updates (including pending `05_fx_actions_quantities_and_parity.sql` adding 14 audited
+rows, bringing `fx_quantities` to 587 live-wired definitions) keep `formula = 'code'` by default so retail combat hot
+paths pay only the lock-free `Quantities.HasOverrides` / `CoreQuantities.HasOverrides` branch unless overridden across
+Core damage/progression/accuracy/resistances, character pools/panel stats, item drops/mods/defences/weapons/sockets,
+combat hits/mitigation/ailments/auras/curses/leech/recoup/mana/charges/ward/slayer/overcap/rage/dissolution,
+monsters/golems/poisons, flasks/tinctures, totems, traps/mines, crits, attack timing/cooldowns, Abyss, Atlas drops,
+Ultimatum hazards/radii, Link costs, Unlight Silhouette, and Vaal soul accrual:
 
 - `Formula` enforces a parser nesting depth cap (`64`), rejects malformed or overflowing literals with `FormatException`, saturates non-finite or out-of-range `double`-to-`decimal` conversions via `SafeFromDouble`, keeps IEEE-754 division in double-mode formulas (`safe_div` for guarded division), and supports `float32` quantization and `cbrt`.
 - `Quantities` compiles formulas once per snapshot, raises `Changed` outside its internal lock, resets cleanly on `GameData.Close()`, and supports league-scoped mod overlays (`Quantities.SetScoped(owner, overrides)` registered with `GameEventOwners.Own`, and `ModFxData` `"fx_quantities"` entries in data-only `fx_rules.json` mods).
@@ -159,6 +178,12 @@ World updates `2026_12_09_212811_fx_modifier_tables.sql` and pending `01_fx_tabl
 - `fx_item_local`: 17 slot-gated (`any`, `left_ring`, `right_ring`) local-to-global item stat projections (`Game.ApplyItemLocalRows` via `ItemModStats.LocalReadOnly`, deduplicated against `ItemStatAliases.RingSlotStats` and reflecting Kalandra's Touch).
 - `fx_skill_stats`: 288 client-verified skill-specific character-to-skill stat mappings (`Game.ApplySkillSpecificStats` applied during skill snapshot assembly in `GemSupports.Rules` and `PassiveGrantedSkills.Rules`, matching active/Vaal/Transfigured skill variants and supporting per-league `"fx_skill_stats"` JSON overlays in `ModFxData` via `GameData.AddFxSkillStats`).
 - `fx_aura_effects`: per-aura effect link (`Smite`) in `AuraCatalog`, where non-Aura skills keep generic `auraEffectPct` zeroed before adding per-aura effect.
-- `fx_rules`: 182 active built effect rules (`109` baseline + `73` net-new audited non-overlapping area, buff, charge, curse, debuff, flask, ground, item, minion, monster, nearby, and recovery rules).
+- `fx_rules`: audited active built effect rules across area, buff, charge, curse, debuff, flask, ground, item, minion, monster, nearby, recovery, and skill triggers, with `03_fx_rules_complete.sql` adding `blasphemers_grasp_cleanse_ailment_flask` (`all_equipped_elder` condition + `random_ailment` remove action via `RecoveryAdmission.AllEquippedItemsAreElder` / `RemoveRandomAilmentLocked`) and `cast_on_gain_skill:BlindingAura` (`source_is`), and aligning standing `BuffTemplates.AuraRadius` values, Domain 29 `kind = 'monster'` consecration rules (`MonsterRules` / `MonsterAuras.SpawnMonsterConsecratedGroundLocked`), `consecrated_ground_when_hit_3s` 8s duration, `MonsterHitResistance` multiplicative `*_damage_resistance_+%` scaling (Eye of Malice), and `StatConditions.TauntedEnemy` recent tracking (`EnemyDebuffs.Rules` + `ConditionalItemPools`).
 
-Mods can register league-scoped runtime overlays via `StatConditions.AddOverlay(owner, rows)`, `GameData.AddFxTableOverlay(owner, ...)`, and `GameData.AddFxSkillStats(owner, rows)`, scoped by owner rank and league (`GameEventOwners.Own`) and released cleanly on unload or `GameData.Close()`.
+Mods can register league-scoped runtime overlays via `StatConditions.AddOverlay(owner, rows)`,
+`ChargeEffects.AddOverlay(owner, rows)`, `GameData.AddFxModifiers(owner, rows)`, `GameData.AddFxTableOverlay(owner, ...)`,
+`GameData.AddFxAliases(owner, rows)`, `GameData.AddFxPerAttribute(owner, rows)`, `GameData.AddFxItemLocal(owner, rows)`,
+`GameData.AddFxAuraEffects(owner, rows)`, `GameData.AddFxSkillStats(owner, rows)`,
+`EffectRules.RegisterSourceProvider(owner, provider)`, and `EffectRules.RegisterPostTrigger(owner, handler)`, scoped by
+owner rank and league (`GameEventOwners.Own`) and released cleanly on unload, hot-reload, or `GameData.Close()` with
+zero allocation on the default unoverlaid fast path.

@@ -74,6 +74,7 @@
   Verify normal and Uber Sirus storm radii and projection timing in co-op, then calibrate AI and reward weights.
   Act 11 pinnacle bosses (Maven, Infinite Hunger, Black Star, Eater of Worlds, Searing Exarch, and Incarnations of
   Neglect, Fear, and Dread) have dedicated multi-phase controllers and boss drop tables.
+  Check Maven returns mid-memory and mid-beam, Hunter party kill credit and gate cleanup, and Colosseum swap timing.
   Check the Infinite Hunger's pre-submerge visual and mire timing against retail. Verify party exits and late joins.
   Neglect's Sky Fall and dodges and Dread's tendrils and beam lanes have live coverage.
   Check the remaining encounters and tune Neglect's beam width and lock delay against a reference.
@@ -97,8 +98,9 @@
   Live check pending for a wounded monster hitting a player with and without Life leech immunity and on block.
   Compare Hector Titucius's warning circles with the damage areas in a rendered Bath House fight.
   Compare direct spell cast distances for unique monsters and stationary totems with official encounters.
-  Mercenaries have build armour and voice cues. Calibrate voice timing, walk-off distance and the distance
-  followers close behind cover against a reference.
+  Mercenaries have in-place wild duels (`0x01be` team 70 -> 1), rolled `0x8080+` actor skills, allied follower
+  BaseData/stats wire parity, build armour and voice cues. Verify `kitava_heart_damage_taken` damage scaling,
+  voice timing, walk-off distance and cover-closing distance against a reference.
   Check hired follower collision in narrow passages with a late-joining party member in both movement modes.
   Emerge monsters: the official emerge distance and whether a pack rises together are unknown (the server's `.ais`
   files); types whose Transitionable lists more states (SpiderBoss: 3) are still created risen.

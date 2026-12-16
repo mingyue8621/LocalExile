@@ -97,7 +97,8 @@ public static partial class Game
     }
 
     // A hint only: no buff ids or shown records change until a sender owns the real cipher gate.
-    static bool ChargePresentationPending(ChargeSession session, double? now = null) => Charges.Types.Any(type =>
+    static bool ChargePresentationPending(ChargeSession session, double? now = null) =>
+        session.State.Brine.PresentationPending || Charges.Types.Any(type =>
     {
         if (now is double at && session.PresentationHeld(type, at)) return false;
         int count = session.Effective(type); var old = session.State.Presented[(int)type];
@@ -116,29 +117,33 @@ public static partial class Game
         if (step.CountsChanged) { ChargePoolRefreshes.GetOrCreateValue(player).Pending = true; WakeCharges(player); }
         foreach (var change in session.Presentation(now, () => 1))
             Console.WriteLine($"[gateway] {remote} => charge buff {ChargeBuffs.Apply(change, player, type => ChargeArtVisual(player, type))}");
+        if (session.State.Brine.PresentationPending)
+            Console.WriteLine($"[gateway] {remote} => charge buff {ChargeBuffs.ApplyBrine(player, now)}");
         return (null, step.CountsChanged);
     }
 
     static void CommitAcceptedCritFlasksLocked(Player player, IReadOnlyDictionary<uint, int> playerStats, double at)
     {
         if (!player.FlaskChargeCarry.CritReady(at)) return;
-        var bar = CritFlaskBar(player);
+        var bar = CritFlaskBar(player, playerStats);
         if (bar.All(f => f.Full)) return;
         bool precision = AffectingAuras(player).Any(a => a.EffectId == "Precision");
         var gains = FlaskCharges.OnCrit(bar, PlayerFlaskCritSources(player, playerStats, precision), player.FlaskChargeCarry, at, AreaRng(player).Next);
         if (gains.Count > 0) player.Minions.FlaskRewards.Add(new(MonsterRarity.Normal, gains));
     }
 
-    static List<(uint Id, int Chance, int Sure, bool Full)> CritFlaskBar(Player player)
+    static List<(uint Id, int Chance, int Sure, bool Full)> CritFlaskBar(Player player,
+        IReadOnlyDictionary<uint, int>? stats = null)
     {
         var catalog = ItemsFor(player);
         return ItemsOf(player).Items(PlayerInventories.Flask).Select(flask =>
         {
-            var local = ItemModStats.Local(flask.Item, catalog.Mods);
+            var local = FlaskLocalStats(player, flask.Item);
             int maximum = catalog.ByHash(flask.Item.TypeHash) is { } type && catalog.FlaskChargesOf(type) is { } basis
                 ? FlaskCharges.Of(basis, local).MaxCharges : 0;
             return (flask.Id, local.GetValueOrDefault(Stat.LocalRechargeOnCritPct),
-                local.GetValueOrDefault(Stat.LocalRechargeOnCrit), flask.Item.Charges >= maximum);
+                local.GetValueOrDefault(Stat.LocalRechargeOnCrit), flask.Item.Charges >= maximum
+                    || !CanGainFlaskCharges(player, flask, local, stats ??= PlayerStatValues(player)));
         }).ToList();
     }
 }

@@ -479,7 +479,7 @@ public sealed class MonsterModEffects
 
     public double MovementSpeed(double baseSpeed)
     {
-        int movePct = MovementPct;
+        int movePct = this[Stat.MovementSpeedIsPctOfBase] is > 0 and var fixedPct ? fixedPct - 100 : MovementPct;
         double code = Math.Max(1, baseSpeed * (100 + movePct) / 100.0);
         return !Quantities.HasOverrides ? code
             : Quantities.OfDouble("monster_movement_speed", code, s_monsterMovementSpeedInputs, [baseSpeed, movePct]);
@@ -702,7 +702,8 @@ public sealed class MonsterModEffects
     public bool CannotBeStunned => this[Stat.BaseCannotBeStunned] > 0;
 
     /// <summary>"Takes no extra damage from critical strikes": a critical hit on it deals its normal damage.</summary>
-    public bool NoExtraCriticalDamage => this[Stat.SelfTakeNoExtraDamageFromCriticalStrikes] > 0;
+    public bool NoExtraCriticalDamage => this[Stat.SelfTakeNoExtraDamageFromCriticalStrikes] > 0
+        || this[Stat.VirtualSelfTakeNoExtraDamageFromCriticalStrikes] > 0 || this[Stat.NeverTakeCriticalStrike] > 0;
 
     /// <summary><c>never_take_critical_strike</c>: hits against this monster can never be critical strikes.</summary>
     public bool CannotBeCrit => _cannotBeCrit;
@@ -804,7 +805,7 @@ public sealed class MonsterModCatalog
         Stat.MaximumLifePctToAddAsMaximumEnergyShield, Stat.EnergyShieldDelayMinusPct,
         Stat.MaximumEnergyShieldPlusPct, Stat.EnergyShieldRechargeRatePlusPct,
         Stat.NumberOfAdditionalProjectiles, Stat.BaseSkillAreaOfEffectPlusPct,
-        Stat.ChanceToCrushOnHitPct,
+        Stat.ChanceToCrushOnHitPct, Stat.MaimBleedingEnemiesOnHitPct, Stat.MaimOnHitPctWithAtLeast3StacksOfCorruptedBlood,
         Stat.FireExposureOnHitMagnitude, Stat.ColdExposureOnHitMagnitude, Stat.LightningExposureOnHitMagnitude,
         Stat.BaseChanceToFreezePct, Stat.AlwaysIgnite, Stat.AlwaysShock, Stat.AlwaysStun,
         Stat.BaseStunThresholdReductionPlusPct, Stat.BaseStunDurationPlusPct,

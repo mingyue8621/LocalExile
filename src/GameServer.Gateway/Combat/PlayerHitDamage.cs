@@ -9,6 +9,9 @@ public static class PlayerHitDamage
 {
     public const uint VsBlindedDamageStat = Stat.HitAndAilmentDamagePlusPctVsBlindedEnemies;
 
+    public static double PreciseTechniqueMore(int enabled, int accuracy, long maximumLife) =>
+        enabled != 0 && accuracy > maximumLife ? 1.4 : 1;
+
     // Each damage type's increased stat ({type}_damage_+%), by DamageType.
     static readonly uint[] TypedIncreased = [.. Enum.GetValues<DamageType>().Select(t => Stat.Of($"{t.ToString().ToLowerInvariant()}_damage_+%"))];
 
@@ -36,7 +39,8 @@ public static class PlayerHitDamage
         if (get(Stat.PctChanceToGain25PctNonChaosDamageToAddAsChaosDamage) <= 0
             && get(Stat.PctChanceToGain50PctNonChaosDamageToAddAsChaosDamage) <= 0
             && get(Stat.PctChanceToGain100PctNonChaosDamageToAddAsChaosDamage) <= 0
-            && get(Stat.ProjectileNonChaosDamageToAddAsChaosDamagePctIfChained) <= 0) return hit;
+            && get(Stat.ProjectileNonChaosDamageToAddAsChaosDamagePctIfChained) <= 0
+            && get(Stat.ProjectileNonChaosDamageToAddAsChaosDamagePctPerChain) <= 0) return hit;
         // Gains are linear in their percentage, so the 100% difference scales to any rolled sum of the three.
         var fullGain = conversion.Clone();
         foreach (var type in DamageTypes.ConversionOrder)
@@ -83,9 +87,8 @@ public static class PlayerHitDamage
         if (bowAttack) common += (double)get(Stat.BowDamagePlusPct) + get(Stat.BowHitAndAilmentDamagePlusPct)
             + get(Stat.DamagePlusPctWithBowSkills);
         bool attack = !spell && !secondary;
-        // Precise Technique: "40% more Attack Damage if Accuracy Rating is higher than Maximum Life".
-        bool preciseTechnique = attack && get(Stat.KeystonePreciseTechnique) != 0
-            && get(Stat.AccuracyRating) > get(Stat.MaximumLife);
+        double preciseTechnique = attack
+            ? PreciseTechniqueMore(get(Stat.KeystonePreciseTechnique), get(Stat.AccuracyRating), get(Stat.MaximumLife)) : 1;
         var typed = DamageTypes.ConversionOrder.Select(type =>
             (History: DamageTypes.HistoryOf(type), Increased: get(TypedIncreased[(int)type]))).ToArray();
         int elemental = get(Stat.ElementalDamagePlusPct)
@@ -192,6 +195,9 @@ public static class PlayerHitDamage
                             max = Quantities.OfDouble("hit_max_bound_scaled", max, s_hitMaxBoundScaledInputs, [min, range.Max, ryslathaMax]);
                         range = new(min, max);
                     }
+                    int runicMaximum = get(Stat.MaximumPhysicalAttackDamagePlusPctFinalAzmeriMegaSkeleton);
+                    if (runicMaximum != 0)
+                        range = range with { Max = Math.Max(range.Min, range.Max * Math.Max(0, 100d + runicMaximum) / 100d) };
                 }
                 if (melee && additional.AdditionalMeleePhysicalMorePct != 0)
                     range = range.Scale(MoreFactor(additional.AdditionalMeleePhysicalMorePct));
@@ -204,7 +210,7 @@ public static class PlayerHitDamage
                 range = range.Scale(MoreFactor(get(get(Stat.InSandStance) != 0
                     ? Stat.BloodSandStanceMeleeSkillsAreaDamagePlusPctFinalInSandStance
                     : Stat.BloodSandStanceMeleeSkillsAreaDamagePlusPctFinalInBloodStance)));
-            if (preciseTechnique) range = range.Scale(1.4);
+            if (preciseTechnique != 1) range = range.Scale(preciseTechnique);
             // Elemental Overload: "40% more Elemental Damage with Hits and Ailments" while its window is open. The
             // stat is the client's own carrier, published by the live stat view; a converted portion is elemental by
             // its history, as the other elemental buckets are.
@@ -213,6 +219,9 @@ public static class PlayerHitDamage
             if ((path.History & DamageTypeHistory.Cold) != 0
                 && get(Stat.OccultistColdDamagePlusPctFinal) is var occultistCold and not 0)
                 range = range.Scale(MoreFactor(occultistCold));
+            if ((path.History & DamageTypeHistory.Cold) != 0
+                && get(Stat.HatredAuraColdDamagePlusPctFinal) is var hatredCold and not 0)
+                range = range.Scale(MoreFactor(hatredCold));
             if ((path.History & DamageTypeHistory.Chaos) != 0
                 && get(Stat.OccultistChaosDamagePlusPctFinal) is var occultistChaos and not 0)
                 range = range.Scale(MoreFactor(occultistChaos));
@@ -257,6 +266,10 @@ public static class PlayerHitDamage
             result = result.Scale(Math.Max(0, 1 + equipmentPenalty / 100d));
         // Quill Rain: "30% less Damage" (unique_quill_rain_damage_+%_final).
         if (DamageStats.QuillRainMore(get) is var quillRainMore and not 1) result = result.Scale(quillRainMore);
+        if (DamageStats.WeaponTreeDamageMore(get) is var treeMore and not 1) result = result.Scale(treeMore);
+        if ((retaliation || skillTypes?.Contains(120) == true)
+            && get(Stat.WeaponTreeCounterattacksDamagePlusPctFinal) is int retaliationMore and not 0)
+            result = result.Scale(FinalMoreFactor(retaliationMore));
         // Trickster Polymath: "3% more Damage for each different type of Mastery you have Allocated" (1% Ascendant).
         if (get(Stat.TricksterDamagePlusPctFinalPerDifferentMastery) is var perMastery and not 0)
         {
@@ -293,7 +306,10 @@ public static class PlayerHitDamage
         int painAttune = get(Stat.KeystonePainAttunement);
         int lowLife = painAttune != 0 || hasOverrides ? get(Stat.OnLowLife) : 0;
         int rageSpell = get(Stat.RageGrantsSpellDamageInstead);
+        bool halfRage = rageSpell == 0 && get(Stat.RageGrantsSpellDamageInsteadAt50PctValue) != 0;
+        if (halfRage) rageSpell = 1;
         int rageMore = rageSpell != 0 ? get(Stat.EffectiveRageForPerRageEffects) : 0;
+        if (halfRage) rageMore /= 2;
         bool isLightning = (history & DamageTypeHistory.Lightning) != 0;
         int wrathMore = isLightning ? get(Stat.WrathAuraSpellLightningDamagePlusPctFinal) : 0;
         double code = Math.Max(0, 1 + auraMore / 100.0)

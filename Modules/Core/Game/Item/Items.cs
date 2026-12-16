@@ -214,13 +214,6 @@ public static partial class Game
         if (done is not { } result)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0030 socket {s}: refused ({why})");
-            // The client draws the gem in the socket without asking: send the item as it stands (no gem in it) so its
-            // sockets are read again, and the gem goes back where the client had it.
-            if (PlayerInventories.Row(s.InventoryId) is byte refused
-                && items.Items(refused).FirstOrDefault(i => i.Id == s.ItemId) is { } unchanged)
-                await Send(player, InstanceItems.InventoryChange(s.InventoryId,
-                    items.NextRevision(refused), [unchanged.Id], [unchanged]),
-                    $"0x00bf inventory {s.InventoryId}: item {unchanged.Id} as it stands ({why})");
             return;
         }
         var (item, before, now) = result;
@@ -1320,7 +1313,7 @@ public static partial class Game
                         lifeStaysAtFull, manaStaysAtFull)
                     || copyLife && player.PlayerLife < lifeCap || use.LifePerUse > 0 && CanRecoverFlaskEnergyShield(player, read)
                     || ConditionalFlaskAilmentProtectionTriggered(player, local, AreaTime(player)))
-                || CanRecoverRaisedMinionsWithFlask(player, use, read);
+                || CanRecoverRaisedMinionsWithFlask(player, use, local, read);
         }
         canRecover = blockedReason is null && RecoveryTargetAvailable(Get);
         bool CurrentRecovery()
@@ -1515,27 +1508,18 @@ public static partial class Game
             if (HardcoreProgressBlocked(player)) return;
             if (TakeGroundStack(player, id, ground, out bool stackFull) is not { } pickup)
             {
-                // A pet or a second click took the stack first. The client still shows it, so its removal goes back here: the
-                // sync only removes what it still has when the pickup lands (see PickUpGold).
-                if (player.Instance.Ground.Get(id) is null)
-                    await Send(player, InstanceProtocol.RemoveObject(id),
-                        $"0x02bd remove world item 0x{id:x} (already taken)");
-                else if (stackFull)
-                    await RedropFullInventory(player, id, ground);
-                else
-                    Console.WriteLine($"[gateway] {player.Connection.Remote} world item 0x{id:x}: no room in the inventory for {ground.Item.StackSize}");
+                if (stackFull) await RedropFullInventory(player, id, ground);
                 return;
             }
             await SendPickup(player, id, pickup);
+            if (!ground.PlayerDropped && pickup.Quantity > 0)
+                await GameEvents.RunGroundItemPicked(player, ground.Item, pickup.Quantity);
             return;
         }
         InventoryItem? placed = null;
         byte[]? inventoryPacket = null;
         List<string> pickupFlags = [];
         (byte X, byte Y) cell = (0, 0);
-        // A pet or a second click can take the item between the client's click and this handler: its removal still goes
-        // back to the client, which keeps showing it (see PickUpGold).
-        bool gone = false;
         bool inventoryFull = false;
         if (HardcoreProgressBlocked(player)) return;
         using (ProjectileMutation(player, advance: false, phase: "ground item pickup"))
@@ -1567,8 +1551,7 @@ public static partial class Game
             // A failed save puts the item back as it was: its owner, privacy and party allocation.
             var origin = player.Instance.Ground.Origin(id);
             var held = player.Instance.Ground.AllocationOf(id);
-            if (!inventoryFull && player.Instance.Ground.Take(id) is null) gone = true;   // already picked up
-            else if (!inventoryFull)
+            if (!inventoryFull && player.Instance.Ground.Take(id) is not null)
             {
                 // The start weapon stops waiting; the Put below saves both changes at once.
                 if (player.Instance.IsStartWeapon(CharacterName(player), id) && items.ClaimStartWeapon())
@@ -1615,16 +1598,11 @@ public static partial class Game
                     inventoryPacket = InstanceItems.InventoryChange(PlayerInventories.InventoryId(row), items.NextRevision(row), [], [placed]);
                 }
             }
+            else if (!inventoryFull) return;   // already picked up
         }
         if (inventoryFull)
         {
             await RedropFullInventory(player, id, ground);
-            return;
-        }
-        if (gone)
-        {
-            // A pet or a second click took it first. The client still shows it, so its removal goes back here (see PickUpGold).
-            await Send(player, InstanceProtocol.RemoveObject(id), $"0x02bd remove world item 0x{id:x} (already taken)");
             return;
         }
         await Game.SendWorldRemoval(player, id, $"0x02bd remove world item 0x{id:x} (picked up from ({stop.X}, {stop.Y}))");
@@ -1635,6 +1613,8 @@ public static partial class Game
             : row is PlayerInventories.MainInventory or PlayerInventories.ExpandedInventory
                 ? $"0x00bf inventory {inventoryId}: add item {placed.Id} at ({cell.X}, {cell.Y})"
             : $"0x00bf inventory {inventoryId}: auto-equip item {placed.Id} at ({cell.X}, {cell.Y})");
+        if (!ground.PlayerDropped)
+            await GameEvents.RunGroundItemPicked(player, ground.Item, Math.Max(1, (int)placed.Item.StackSize));
         if (ItemModStats.EquipmentRows.Contains(row)) await SendEquipment(player, items);
         if (row == PlayerInventories.Flask)
         {
@@ -1737,14 +1717,7 @@ public static partial class Game
         if (!CurrentGameWork || player.Closed || player.LeavingArea || player.Paused || player.PlayerLife == 0
             || !GameEvents.AllowsLoot(player)) return at;
         var start = from is { } f && Dist(f, at) <= GoldPathLimit ? f : at;
-        double radius = SystemSettings.Default.GoldAutoLootRadius;
-        // A probe at the character makes a skipped pile visible in the gateway log. The pass below measures against the
-        // way travelled (start to at), not the position at send time, so a pile at the radius's edge is still taken.
-        int nearby = player.Instance.Ground.Within(at.X, at.Y, radius, IsGold).Count;
-        if (nearby > 0)
-            Console.WriteLine($"[gateway] {player.Connection.Remote} auto-loot probe: {nearby} gold pile(s) within {radius:0.#} of ({at.X}, {at.Y})");
-        else if (player.Instance.Ground.Within(at.X, at.Y, radius * 4, IsGold).Count is int wide and > 0)
-            Console.WriteLine($"[gateway] {player.Connection.Remote} auto-loot probe: {wide} gold pile(s) within {radius * 4:0.#} but none within {radius:0.#} of ({at.X}, {at.Y})");
+        double radius = GameHooks.ResolveGoldAutoLootRadius(player);
         var middle = ((start.X + at.X) / 2, (start.Y + at.Y) / 2);
         List<(uint Id, WorldItemObject Gold)>? batch = null;
         (uint Id, WorldItemObject Gold) first = default;
@@ -1798,7 +1771,7 @@ public static partial class Game
                 if (!CurrentGameWork || player.Closed || player.LeavingArea || player.PlayerLife == 0 || player.Paused
                     || HardcoreProgressBlocked(player) || !GameEvents.AllowsLoot(player)) return null;
                 var here = player.Walk.Position(AreaTime(player));
-                double radius = SystemSettings.Default.GoldAutoLootRadius;
+                double radius = GameHooks.ResolveGoldAutoLootRadius(player);
                 List<(uint Id, WorldItemObject Gold, WorldObject Target, (object? By, bool Shared) Origin, GroundAllocation? Held)>? taken = null;
                 long added = 0;
                 for (int i = 0; i < ready.Count; i++)
@@ -1869,6 +1842,7 @@ public static partial class Game
         // its frame's end, and a removal sent at once beside it (gold dropped at the player's feet) came first, was
         // ignored, and left a pile on the ground that was already taken.
         byte[]? update = null;
+        int takenQuantity = 0;
         string log = $"gold 0x{id:x} {how} (+{ground.Item.StackSize})";
         if (player.Connection.LockstepClient || InAreaFrame(player))
         {
@@ -1886,6 +1860,7 @@ public static partial class Game
                 return [InstanceEntities.UpdateTask(id, AutoPickupWorldItemTask, []), InstanceProtocol.RemoveObject(id)];
             }, log);
             if (update is { Length: > 0 }) await Send(player, update, null);
+            if (takenQuantity > 0) await GameEvents.RunGroundItemPicked(player, ground.Item, takenQuantity);
             return;
         }
         await Send(player, [], log, atGate: () =>
@@ -1893,6 +1868,7 @@ public static partial class Game
             if (Take() is not { } pickupUpdate) return null;
             return [.. InstanceEntities.UpdateTask(id, AutoPickupWorldItemTask, []), .. InstanceProtocol.RemoveObject(id), .. pickupUpdate];
         });
+        if (takenQuantity > 0) await GameEvents.RunGroundItemPicked(player, ground.Item, takenQuantity);
 
         byte[]? Take()
         {
@@ -1901,12 +1877,13 @@ public static partial class Game
             if (how == "auto-looted")
             {
                 var here = player.Walk.Position(AreaTime(player));
-                if (DistanceToPath((ground.GridX, ground.GridY), pathFrom ?? here, here) > SystemSettings.Default.GoldAutoLootRadius) return null;
+                if (DistanceToPath((ground.GridX, ground.GridY), pathFrom ?? here, here) > GameHooks.ResolveGoldAutoLootRadius(player)) return null;
             }
             var (by, shared) = player.Instance.Ground.Origin(id);
             if (!shared && !ReferenceEquals(by, player)) return null;
             if (player.Instance.Ground.AllocatedToOther(id, player)) return null;
             if (TakeGroundStack(player, id, ground) is not { } pickup) return null;
+            takenQuantity = pickup.Quantity;
             return [.. pickup.Update, .. InstanceEntities.WorldPopupIcon(ground.GridX, ground.GridY, 0, WorldPopupGoldCoin, ground.Item.StackSize)];
         }
     }
@@ -1939,7 +1916,10 @@ public static partial class Game
             $"0x02bb re-drop world item 0x{redroppedId:x} at ({ground.GridX}, {ground.GridY}) (inventory full)", justDropped: true);
     }
 
-    public sealed record GroundPickup(byte[] Update, string Log, uint RestId = 0, WorldItemObject? Rest = null);
+    public sealed record GroundPickup(byte[] Update, string Log, uint RestId = 0, WorldItemObject? Rest = null)
+    {
+        public int Quantity { get; init; }
+    }
 
     public static async Task SendPickup(Player player,
         uint id, GroundPickup pickup)
@@ -1969,7 +1949,10 @@ public static partial class Game
             if (player.Instance.Ground.Take(id, ground) is null) return null;
             uint total = KeepOnGroundIfNotSaved(player, ground,
                 () => PersonalStashOf(player).AddGold(ground.Item.StackSize), id, origin, heldGold);
-            return new(InstanceEntities.Gold(total), $"0x02aa gold: {total} (+{ground.Item.StackSize})");
+            return new(InstanceEntities.Gold(total), $"0x02aa gold: {total} (+{ground.Item.StackSize})")
+            {
+                Quantity = Math.Max(1, (int)ground.Item.StackSize),
+            };
         }
         var items = ItemsOf(player);
         byte[] rows = ExpandedInventoryGranted(player)
@@ -1987,6 +1970,7 @@ public static partial class Game
         WorldItemObject? rest = null;
         uint restId = 0;
         int left = stacked.Values.First().Left;
+        int moved = Math.Max(0, (int)ground.Item.StackSize - left);
         if (left > 0)
         {
             rest = ground with { Item = ground.Item with { StackSize = (ushort)left } };
@@ -1996,7 +1980,10 @@ public static partial class Game
         return new([.. stacked.Where(p => p.Value.Any).SelectMany(p =>
             InstanceItems.InventoryChange(PlayerInventories.InventoryId(p.Key),
                 items.NextRevision(p.Key), p.Value.RemovedIds, p.Value.AddedItems))],
-            "pickup inventory", restId, rest);
+            "pickup inventory", restId, rest)
+        {
+            Quantity = moved,
+        };
     }
 
     /// <summary>Whether <paramref name="player"/> may claim ground item <paramref name="id"/> (alive, exists, visible by
@@ -2036,7 +2023,7 @@ public static partial class Game
         catch
         {
             if (originalId is uint id) player.Instance.Ground.Restore(id, ground, origin.By, origin.Shared, held);
-            else player.Instance.Ground.Add(ground, player);
+            else player.Instance.Ground.Add(ground, player, shared: true, justDropped: false);
             throw;
         }
     }
@@ -2095,14 +2082,16 @@ public static partial class Game
     }
 
     // C→S 0x57 / 0x58: use an item that needs no target (a right-click), such as Stacked Deck or an Orb of Regret.
-    // C→S 0x57 (sendResult: true) receives a companion S→C 0x0174 ItemUseResult reply.
+    // C→S 0x57 (sendResult: true) receives a companion S→C 0x0174 ItemUseResult slot flash for a surviving item.
     public static async Task UseItem(Player player,
         InstanceItems.UseItemRequest use, string hex, bool sendResult = false)
     {
-        bool ok = await UseItemCore(player, use, hex);
-        if (sendResult && !player.Closed && !player.LeavingArea)
-            await Send(player, InstanceItems.ItemUseResult(use.InventoryId, use.ItemId, ok ? (byte)1 : (byte)0),
-                $"0x0174 item use result inv=0x{use.InventoryId:x} item=0x{use.ItemId:x} ok={(ok ? 1 : 0)}");
+        var (ok, resultInvId, flashItemId) = await UseItemCore(player, use, hex);
+        // S→C 0x0174 (0x1402dfad0 -> 0x1402d4d10) looks up the item widget in the panel by itemId and leaves
+        // missing IDs queued indefinitely. Only emit when a live item widget exists in resultInvId.
+        if (sendResult && !player.Closed && !player.LeavingArea && flashItemId is uint targetId)
+            await Send(player, InstanceItems.ItemUseResult(resultInvId, targetId, ok ? (byte)1 : (byte)0),
+                $"0x0174 item use result inv=0x{resultInvId:x} item=0x{targetId:x} ok={(ok ? 1 : 0)}");
     }
 
     /// <summary>Whether this connection may use an item that lies in a stash tab: the panel it belongs to is open and, for
@@ -2110,34 +2099,43 @@ public static partial class Game
     public static bool StashItemsUsable(Player player) =>
         player.StashOpen || (player.GuildStashOpen && !player.Character.Ssf && GameEvents.CanManageGuildStash(player));
 
-    static async Task<bool> UseItemCore(Player player,
+    static async Task<(bool Ok, uint InventoryId, uint? FlashItemId)> UseItemCore(Player player,
         InstanceItems.UseItemRequest use, string hex)
     {
-        if (player.Closed || player.LeavingArea || player.PlayerLife == 0) return false;
+        (bool Ok, uint InventoryId, uint? FlashItemId) Fail() => (false, use.InventoryId, null);
+        (bool Ok, uint InventoryId, uint? FlashItemId) Refuse(uint invId) => (false, invId, use.ItemId);
+        (bool Ok, uint InventoryId, uint? FlashItemId) Result(bool ok, uint invId, uint? flashId) =>
+            (ok, invId, ok ? flashId : use.ItemId);
+
+        if (player.Closed || player.LeavingArea || player.PlayerLife == 0 || HardcoreProgressBlocked(player)) return Fail();
         const string Regret = "Metadata/Items/Currency/CurrencyPassiveRefund";
         var items = ItemsOf(player);
         bool stashAllowed = StashItemsUsable(player);
-        if (stashAllowed && StashOf(player) is { } stash && stash.TabOf(use.InventoryId) is int stashTab)
+        if (stashAllowed && StashOf(player) is { IsTrade: false } stash && stash.TabOf(use.InventoryId) is int stashTab)
         {
+            uint stashInvId = stash.InventoryOf(stashTab);
             if (stash.Inventory(stashTab).Items.FirstOrDefault(i => i.Id == use.ItemId) is not { } stashItem
                 || ItemsFor(player).ByHash(stashItem.Item.TypeHash) is not { } stashType)
             {
                 Console.WriteLine($"[gateway] {player.Connection.Remote} <= use item {use}: no such item in stash tab {stashTab}: {hex}");
-                return false;
+                return Fail();
             }
             if (stash.IsPublic(stashTab))
             {
                 Console.WriteLine($"[gateway] {player.Connection.Remote} <= use item {use}: refused, item is in public stash tab {stashTab}");
-                return false;
+                return Refuse(stashInvId);
             }
             if (IsStackedOpen(stashType))
-                return await UseStackedDecksFromStash(player, items, stash, stashTab, stashItem, stashType, use.Flag);
+            {
+                var (ok, leftId) = await UseStackedDecksFromStash(player, items, stash, stashTab, stashItem, stashType, use.Flag);
+                return Result(ok, stashInvId, leftId);
+            }
             if (stashType.Id == Regret)
-                return await UseOrbOfRegretFromStash(player, stash, stashTab, stashItem, stashType);
+                return Result(await UseOrbOfRegretFromStash(player, stash, stashTab, stashItem, stashType), stashInvId, use.ItemId);
             if (stashType.Id == CurrencyEffects.OrbOfUnmaking)
-                return await UseOrbOfUnmakingFromStash(player, stash, stashTab, stashItem, stashType);
+                return Result(await UseOrbOfUnmakingFromStash(player, stash, stashTab, stashItem, stashType), stashInvId, use.ItemId);
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= use item {use}: {stashType.Name} from stash tab {stashTab} is not handled: {hex}");
-            return false;
+            return Refuse(stashInvId);
         }
         byte? row = null;
         foreach (uint inventory in new[] { use.InventoryId, use.InventoryId + 1 })
@@ -2149,41 +2147,45 @@ public static partial class Game
         if (row is not byte r || items.Items(r).FirstOrDefault(i => i.Id == use.ItemId) is not { } item)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use item {use}: no such item: {hex}");
-            return false;
+            return Fail();
         }
-        if (item.Item.Stolen) return false;
+        uint rowInvId = PlayerInventories.InventoryId(r);
+        if (item.Item.Stolen) return Refuse(rowInvId);
         if (item.Item.MercenaryLocked || r == PlayerInventories.MercenaryTemporary)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use item {use}: refused, locked mercenary gear");
-            return false;
+            return Refuse(rowInvId);
         }
         if (GameEvents.HoldsItems(player, r))
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use item {use}: refused, row {r} keeps its items");
-            return false;
+            return Refuse(rowInvId);
         }
         if (ItemsFor(player).ByHash(item.Item.TypeHash) is not { } type)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use item {use}: unknown type 0x{item.Item.TypeHash:x8}: {hex}");
-            return false;
+            return Refuse(rowInvId);
         }
-        if (await GameEvents.AnyItemUse(player, r, item, type)) return true;
-        if (await TryUseItemisedCorpse(player, items, r, item, type)) return true;
+        if (await GameEvents.AnyItemUse(player, r, item, type)) return Result(true, rowInvId, use.ItemId);
+        if (await TryUseItemisedCorpse(player, items, r, item, type)) return Result(true, rowInvId, use.ItemId);
         if (BanditChoices.IsBookOfReform(type.Id))
-            return await BanditChoices.UseBookOfReform(player, items, r, item, type);
+            return Result(await BanditChoices.UseBookOfReform(player, items, r, item, type), rowInvId, use.ItemId);
         // A quest item with a use_flag (the quest books, Book of Regrets included): its flag, and QuestStaticRewards' points.
         if (type.Quest?.Use is not null)
-            return await UseQuestItem(player, items, r, item, type);
+            return Result(await UseQuestItem(player, items, r, item, type), rowInvId, use.ItemId);
         if (type.Name == SkillBook)
-            return await UseSkillBook(player, items, r, item, type);
+            return Result(await UseSkillBook(player, items, r, item, type), rowInvId, use.ItemId);
         if (type.Id == CurrencyEffects.OrbOfUnmaking)
-            return await UseOrbOfUnmaking(player, items, r, item, type);
+            return Result(await UseOrbOfUnmaking(player, items, r, item, type), rowInvId, use.ItemId);
         if (IsStackedOpen(type))
-            return await UseStackedDecks(player, items, r, item, type, use.Flag);
+        {
+            var (ok, leftId) = await UseStackedDecks(player, items, r, item, type, use.Flag);
+            return Result(ok, rowInvId, leftId);
+        }
         if (type.Id != Regret && type.Name != RegretBook)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use item {use}: {type.Name} is not handled: {hex}");
-            return false;
+            return Refuse(rowInvId);
         }
         bool unlocked = false;
         // Read the current balance inside the same transaction as consumption. An older area must not restore
@@ -2201,7 +2203,7 @@ public static partial class Game
         if (result.Taken is not { } taken)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name}: refund cap reached or item {use.ItemId} disappeared: {hex}");
-            return false;
+            return Fail();
         }
         ushort refunds = result.Points;
         player.Character.RefundPoints = refunds;
@@ -2218,7 +2220,7 @@ public static partial class Game
         if (type.Name == RegretBook) await SendSkillBookUseEffect(player);
         await SendPassives(player);
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name} ({use.ItemId}): {refunds} refund point(s)");
-        return true;
+        return Result(true, inventoryId, taken.Left?.Id);
     }
 
     // Orb of Unmaking (C→S 0x58, right-click; CurrencyItems Action atlas_skill_point_respec, "Grants an atlas passive
@@ -2347,10 +2349,43 @@ public static partial class Game
         return fallback is null ? null : ItemCatalog.Create(fallback) with { StackSize = 1 };
     }
 
-    // 3.27 Stacked Deck modifiers, by the C→S 0x57 flag byte (live 2026-11-30): each click still opens one deck, but
-    // Shift + right-click (flag 2) drops the drawn card on the ground by the player and Ctrl + right-click (flag 1) puts it
-    // in the main inventory instead of on the cursor and names it in chat. Flag 0 (a plain right-click) keeps the cursor-first behaviour.
+    // 3.27 Stacked Deck modifiers, by the C→S 0x57 flag byte (client 0x140312a40):
+    // 0 = plain right-click (cursor first, else main inventory);
+    // 1 = Ctrl + right-click (or Ctrl + Shift + right-click in a no-drop area): main inventory + chat name;
+    // 2 = Shift + right-click or Ctrl + Shift + right-click outside no-drop areas: drop on ground + chat name.
+    // While Ctrl + right-click (or Ctrl + Shift + right-click) is held on a Stacked Deck in inventory or personal
+    // stash, the client's AutoRepeatApplyHandler (0x141587a10 -> 0x141588000) fires at 0.3 s, 1.0 s, then every
+    // 0.15 s whenever the remaining stack receives a fresh item id (0x141588110 compares lastSentItemId != cellId).
     public const byte DeckOpenToGround = 2, DeckOpenToInventory = 1;
+
+    static bool DeckIsGroundFlag(byte flag) => (flag & DeckOpenToGround) != 0;
+
+    // Client 0x1400f26a0 no-drop area exclusions: WorldAreas IsTown, IsLabyrinthAirlock (0xfe2f), PvP arenas
+    // (PVPType != null && PVPType != 3), and Rogue Harbour (HeistHub 0xb5be, HeistHubEndless 0x3064). Hideouts are
+    // intentionally allowed so players can drop cards on their hideout floor as on retail.
+    static volatile HashSet<ushort>? _noGroundDropAreaHashes;
+
+    static HashSet<ushort> NoGroundDropAreaHashes()
+    {
+        if (_noGroundDropAreaHashes is { } cached) return cached;
+        HashSet<ushort> excluded = [StashCatalog.HeistHub, 0x3064, 0xfe2f];
+        if (GameServer.Core.ClientTables.TableOrNull("WorldAreas") is { } areas)
+        {
+            foreach (var r in areas)
+            {
+                if (r.IntOrNull("HASH16") is not (int h and > 0 and <= ushort.MaxValue)) continue;
+                bool noDrop = r.BoolOrNull("IsTown") == true
+                    || r.BoolOrNull("IsLabyrinthAirlock") == true
+                    || r.IntOrNull("PVPType") is int pvp && pvp != 3;
+                if (noDrop) excluded.Add((ushort)h);
+            }
+            _noGroundDropAreaHashes = excluded;
+        }
+        return excluded;
+    }
+
+    static bool CannotDropStackedCard(Player player) =>
+        InTown(player) || !GameEvents.AllowsLoot(player) || NoGroundDropAreaHashes().Contains(player.Layout.Hash);
 
     // ClientStrings row 8009 SpecificDivinationCardHasBeenDrawnFromDeck: "Card drawn from the deck: <divination>{{{0}}}";
     // 0x0018 takes the row + 1 (8009 alone showed row 8008 "Foulborn {0}").
@@ -2376,53 +2411,62 @@ public static partial class Game
         await SendGroundItem(player, id, ground, $"0x02bb stacked open drew {name} onto the ground at ({cell.X}, {cell.Y})", justDropped: true);
     }
 
-    static async Task<bool> UseStackedDecks(Player player,
+    static async Task<(bool Ok, uint? LeftId)> UseStackedDecks(Player player,
         PlayerInventories items, byte row, InventoryItem item, ItemCatalog.BaseType type, byte flag)
     {
-        if (flag == DeckOpenToInventory) return await UseStackedDeck(player, items, row, item, type, allowCursor: false, announce: true);
-        if (flag != DeckOpenToGround) return await UseStackedDeck(player, items, row, item, type);
-        if (InTown(player)) return false;
-        if (DrawStackedCard(player, type) is not { } card) return false;
-        if (Saves.Atomically(() => items.ConsumeOne(row, item.Id)) is not { } taken) return false;
+        if (flag == DeckOpenToInventory)
+            return await UseStackedDeckCore(player, items, row, item, type, allowCursor: false, announce: true);
+        if (!DeckIsGroundFlag(flag))
+            return await UseStackedDeckCore(player, items, row, item, type, allowCursor: true, announce: false);
+        if (CannotDropStackedCard(player)) return (false, null);
+        if (DrawStackedCard(player, type) is not { } card) return (false, null);
+        bool freshId = type.Id == StackedDeck;
+        if (Saves.Atomically(() => items.ConsumeOne(row, item.Id, freshId)) is not { } taken) return (false, null);
         uint inventoryId = PlayerInventories.InventoryId(row);
         await Send(player, InstanceItems.InventoryChange(inventoryId, items.NextRevision(row), [item.Id],
             taken.Left is { } left ? [left] : []), $"0x00bf inventory {inventoryId}: {type.Name} consumed");
         await Send(player, InstanceItems.ItemUsed(item.Item.TypeHash, inventoryId, item.Id), $"0x0263 {type.Name} used");
         await DropDrawnCard(player, card);
-        return true;
+        await SendCardDrawn(player, card);
+        return (true, taken.Left?.Id);
     }
 
-    static async Task<bool> UseStackedDecksFromStash(Player player,
+    static async Task<(bool Ok, uint? LeftId)> UseStackedDecksFromStash(Player player,
         PlayerInventories items, AccountStash stash, int tab, InventoryItem item, ItemCatalog.BaseType type, byte flag)
     {
-        if (flag == DeckOpenToInventory) return await UseStackedDeckFromStash(player, items, stash, tab, item, type, allowCursor: false, announce: true);
-        if (flag != DeckOpenToGround) return await UseStackedDeckFromStash(player, items, stash, tab, item, type);
-        if (InTown(player)) return false;
-        if (DrawStackedCard(player, type) is not { } card) return false;
+        if (flag == DeckOpenToInventory)
+            return await UseStackedDeckFromStashCore(player, items, stash, tab, item, type, allowCursor: false, announce: true);
+        if (!DeckIsGroundFlag(flag))
+            return await UseStackedDeckFromStashCore(player, items, stash, tab, item, type, allowCursor: true, announce: false);
+        if (CannotDropStackedCard(player)) return (false, null);
+        if (DrawStackedCard(player, type) is not { } card) return (false, null);
+        bool freshId = type.Id == StackedDeck;
         var taken = Saves.Atomically<(bool Ok, InventoryItem? Left)>(() =>
         {
-            if (stash.IsPublic(tab)) return (false, null);
+            if (stash.IsTrade || stash.IsPublic(tab)) return (false, null);
             if (stash.Inventory(tab).Items.FirstOrDefault(i => i.Id == item.Id) is not { } now) return (false, null);
             if (now.Item.StackSize <= 1) return (stash.Take(tab, item.Id) is not null, null);
-            return stash.Shrink(tab, item.Id, 1) is { } shrunk ? (true, shrunk) : (false, null);
+            return stash.Shrink(tab, item.Id, 1, freshId) is { } shrunk ? (true, shrunk) : (false, null);
         });
-        if (!taken.Ok) return false;
-        await SendTabChange(player, stash, tab, [taken.Left?.Id ?? item.Id], taken.Left is { } remaining ? [remaining] : [],
+        if (!taken.Ok) return (false, null);
+        await SendTabChange(player, stash, tab, [item.Id], taken.Left is { } remaining ? [remaining] : [],
             taken.Left is null ? $"0x00bf stash tab {tab}: {type.Name} emptied" : $"0x00bf stash tab {tab}: {type.Name} now {taken.Left.Item.StackSize}");
         await Send(player, InstanceItems.ItemUsed(item.Item.TypeHash, stash.InventoryOf(tab), item.Id), $"0x0263 {type.Name} used");
         await DropDrawnCard(player, card);
-        return true;
+        await SendCardDrawn(player, card);
+        return (true, taken.Left?.Id);
     }
 
-    static async Task<bool> UseStackedDeckFromStash(Player player,
+    static async Task<(bool Ok, uint? LeftId)> UseStackedDeckFromStashCore(Player player,
         PlayerInventories items, AccountStash stash, int tab, InventoryItem item, ItemCatalog.BaseType type, bool allowCursor = true, bool announce = false)
     {
-        if (DrawStackedCard(player, type) is not { } card) return false;
+        if (DrawStackedCard(player, type) is not { } card) return (false, null);
+        bool freshId = type.Id == StackedDeck;
         var drawn = Saves.Atomically<
             (InventoryItem? Left, byte DestRow, IReadOnlyList<uint> Removed, IReadOnlyList<InventoryItem> Added)?>
             (() =>
         {
-            if (stash.IsPublic(tab)) return null;
+            if (stash.IsTrade || stash.IsPublic(tab)) return null;
             if (stash.Inventory(tab).Items.FirstOrDefault(i => i.Id == item.Id) is not { } current) return null;
             bool toCursor = allowCursor && items.Items(PlayerInventories.Cursor).Count == 0;
             if (!toCursor && !items.Fits(PlayerInventories.MainInventory, card, ShapeOf)) return null;
@@ -2433,7 +2477,7 @@ public static partial class Game
             }
             else
             {
-                if (stash.Shrink(tab, item.Id, 1) is not { } shrunk) return null;
+                if (stash.Shrink(tab, item.Id, 1, freshId) is not { } shrunk) return null;
                 left = shrunk;
             }
             if (toCursor)
@@ -2447,9 +2491,9 @@ public static partial class Game
         if (drawn is not { } result)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= use {type.Name} from stash tab {tab}: no room for drawn card or item {item.Id} disappeared");
-            return false;
+            return (false, null);
         }
-        await SendTabChange(player, stash, tab, [result.Left?.Id ?? item.Id],
+        await SendTabChange(player, stash, tab, [item.Id],
             result.Left is { } remaining ? [remaining] : [],
             result.Left is null ? $"0x00bf stash tab {tab}: {type.Name} emptied" : $"0x00bf stash tab {tab}: {type.Name} now {result.Left.Item.StackSize}");
         uint destInvId = PlayerInventories.InventoryId(result.DestRow);
@@ -2460,7 +2504,7 @@ public static partial class Game
         string cardName = ItemsFor(player).ByHash(card.TypeHash)?.Name ?? $"0x{card.TypeHash:x8}";
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= use {type.Name} ({item.Id}) from stash tab {tab}: drew {cardName} -> row {result.DestRow}");
         if (announce) await SendCardDrawn(player, card);
-        return true;
+        return (true, result.Left?.Id);
     }
 
     // Stacked Deck (C->S 0x57 / 0x58, right-click; Metadata/Items/DivinationCards/DivinationCardDeck): consumes one Stacked Deck
@@ -2471,16 +2515,21 @@ public static partial class Game
         UseStackedDeck(player, items, row, item, type, allowCursor: true, announce: false);
 
     public static async Task<bool> UseStackedDeck(Player player,
+        PlayerInventories items, byte row, InventoryItem item, ItemCatalog.BaseType type, bool allowCursor, bool announce) =>
+        (await UseStackedDeckCore(player, items, row, item, type, allowCursor, announce)).Ok;
+
+    static async Task<(bool Ok, uint? LeftId)> UseStackedDeckCore(Player player,
         PlayerInventories items, byte row, InventoryItem item, ItemCatalog.BaseType type, bool allowCursor, bool announce)
     {
-        if (DrawStackedCard(player, type) is not { } card) return false;
+        if (DrawStackedCard(player, type) is not { } card) return (false, null);
+        bool freshId = type.Id == StackedDeck;
         var drawn = Saves.Atomically<
             (PlayerInventories.Consumption Taken, byte DestRow, IReadOnlyList<uint> Removed, IReadOnlyList<InventoryItem> Added)?>
             (() =>
         {
             bool toCursor = allowCursor && row != PlayerInventories.Cursor && items.Items(PlayerInventories.Cursor).Count == 0;
             if (!toCursor && !items.Fits(PlayerInventories.MainInventory, card, ShapeOf)) return null;
-            if (items.ConsumeOne(row, item.Id) is not { } consumed) return null;
+            if (items.ConsumeOne(row, item.Id, freshId) is not { } consumed) return null;
             if (toCursor)
             {
                 var onCursor = items.Add(PlayerInventories.Cursor, 0, 0, card);
@@ -2492,7 +2541,7 @@ public static partial class Game
         if (drawn is not { } result)
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name}: no room for drawn card or item {item.Id} disappeared");
-            return false;
+            return (false, null);
         }
         uint sourceInvId = PlayerInventories.InventoryId(row);
         if (result.DestRow == row)
@@ -2521,7 +2570,7 @@ public static partial class Game
         string cardName = ItemsFor(player).ByHash(card.TypeHash)?.Name ?? $"0x{card.TypeHash:x8}";
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name} ({item.Id}): drew {cardName} -> row {result.DestRow}");
         if (announce) await SendCardDrawn(player, card);
-        return true;
+        return (true, result.Taken.Left?.Id);
     }
 
     // MiscAnimated.dat row for SkillBookUseEffect (Metadata/Effects/misc/quest_hand_in/gold.ao, 3.29.3c row 984).
@@ -2571,7 +2620,8 @@ public static partial class Game
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name}: extra passive points are already at the maximum");
             return false;
         }
-        extra = (ushort)(player.Character.ExtraPassivePoints + 1);
+        int points = QuestStaticRewards.BookPoints(1);
+        extra = (ushort)Math.Min(ushort.MaxValue, player.Character.ExtraPassivePoints + points);
         // The book and the point are saved together.
         if (ItemMoves.UseForPassivePoint(items, CharacterName(player), row, item.Id, extra) is not { } taken) return false;
         player.Character.ExtraPassivePoints = extra;
@@ -2581,7 +2631,7 @@ public static partial class Game
         await Send(player, InstanceItems.ItemUsed(item.Item.TypeHash, inventoryId, item.Id), $"0x0263 {type.Name} used");
         await SendSkillBookUseEffect(player);
         await SendPassives(player);
-        Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name} ({item.Id}, {type.Id}): +1 passive point, {extra} extra in all");
+        Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0058 use {type.Name} ({item.Id}, {type.Id}): +{points} passive point(s), {extra} extra in all");
         return true;
     }
 
@@ -2694,6 +2744,11 @@ public static partial class Game
             _ when type is not null && InfluencedItems.ExaltedOrbs.TryGetValue(type.Id, out var exaltInfluence) =>
                 InfluencedItems.Exalt(ItemsFor(player), RollsFor(player), target, exaltInfluence, random),
             CurrencyEffects.TaintedMythicOrb => RollTaintedMythic(player, target, random),
+            CurrencyEffects.TaintedJewellersOrb => ItemsFor(player).ByHash(target.TypeHash) is { } taintedSocketType
+                && CurrencyEffects.MaximumSockets(target, taintedSocketType) is var taintedMax
+                && (taintedMax == 0 || target.Sockets.Count < taintedMax)
+                ? CurrencyEffects.Tainted(type.Id, target, taintedSocketType, RollsFor(player), random)
+                : null,
             _ when CurrencyEffects.TaintedIds.Contains(type!.Id) => ItemsFor(player).ByHash(target.TypeHash) is { } taintedType
                 ? CurrencyEffects.Tainted(type.Id, target, taintedType, RollsFor(player), random)
                 : null,
@@ -2732,6 +2787,12 @@ public static partial class Game
         if ((usedSpot.Tab is not null || targetSpot.Tab is not null) && !StashItemsUsable(player))
         {
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0071 use item on item {use}: refused, the stash is closed or the guild stash may not be used{where}");
+            return;
+        }
+        if ((usedSpot.Tab is int ut && !HasTabSent(player, stash, ut))
+            || (targetSpot.Tab is int tt2 && !HasTabSent(player, stash, tt2)))
+        {
+            Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0071 use item on item {use}: refused, stash tab not loaded{where}");
             return;
         }
         if (usedSpot.Tab is int pubTab && stash.IsPublic(pubTab))
@@ -2989,15 +3050,26 @@ public static partial class Game
                 || refusedAction is "reroll_socket_links" or "reroll_socket_numbers"
                     or "heist_weapon_enchant" or "heist_armour_enchant")
             {
-                if (target.Item.Sockets.Any(s => s.Gem is not null))
-                    await SendItemError(player, used.Item.TypeHash, use.InventoryId, use.ItemId, ItemErrorSocketsNotEmpty);
-                else if (type?.Id == CurrencyEffects.OrbOfFusing || refusedAction == "reroll_socket_links")
+                bool tainted = type?.Id == CurrencyEffects.TaintedJewellersOrb;
+                bool socketEligible = !target.Item.Mirrored && !target.Item.Vestigial
+                    && (tainted ? target.Item.Corrupted : !ItemModStats.IsLockedByCorruption(target.Item, ItemsFor(player).Mods));
+                if (socketEligible)
                 {
-                    int count = target.Item.Sockets.Count;
-                    int abyssCount = target.Item.Sockets.Count(s => s.Colour == SocketColour.Abyss);
-                    int groupCount = target.Item.Links?.Count ?? count;
-                    if (groupCount - abyssCount < 2 && (count >= 5 || count == 1))
-                        await SendItemError(player, used.Item.TypeHash, use.InventoryId, use.ItemId, ItemErrorItemAlreadyFullyLinked);
+                    if (target.Item.Sockets.Any(s => s.Gem is not null))
+                        await SendItemError(player, used.Item.TypeHash, use.InventoryId, use.ItemId, ItemErrorSocketsNotEmpty);
+                    else if (type?.Id == CurrencyEffects.OrbOfFusing || refusedAction == "reroll_socket_links")
+                    {
+                        int count = target.Item.Sockets.Count;
+                        int abyssCount = target.Item.Sockets.Count(s => s.Colour == SocketColour.Abyss);
+                        int groupCount = target.Item.Links?.Count ?? count;
+                        if (groupCount - abyssCount < 2 && (count >= 5 || count == 1))
+                            await SendItemError(player, used.Item.TypeHash, use.InventoryId, use.ItemId, ItemErrorItemAlreadyFullyLinked);
+                    }
+                    else if ((type?.Id == CurrencyEffects.JewellersOrb || refusedAction == "reroll_socket_numbers" || tainted)
+                        && ItemsFor(player).ByHash(target.Item.TypeHash) is { } socketType
+                        && CurrencyEffects.MaximumSockets(target.Item, socketType) is var max
+                        && max > 0 && target.Item.Sockets.Count >= max)
+                        await SendItemError(player, used.Item.TypeHash, use.InventoryId, use.ItemId, ItemErrorItemAlreadyFullSockets);
                 }
             }
             Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0071 use {type?.Name ?? $"0x{used.Item.TypeHash:x8}"} on item {use.TargetId}: " +
@@ -3059,11 +3131,15 @@ public static partial class Game
     }
 
     // Where an item named by (inventory id, item id) is: a stash tab when the inventory is one (decided by the inventory, not
-    // the item id: stash and character ids can be equal), otherwise the character inventory row holding the id.
+    // the item id: stash and character ids can be equal), otherwise the character inventory row named by inventoryId.
     public static (ItemMoves.Spot Spot, InventoryItem? Item) Locate(PlayerInventories items, AccountStash stash, uint inventoryId, uint itemId)
     {
         if (stash.TabOf(inventoryId) is int tab)
             return (new(tab, 0, itemId), stash.Inventory(tab).Items.FirstOrDefault(i => i.Id == itemId));
+        if (inventoryId != 0)
+            return PlayerInventories.Row(inventoryId) is byte expectedRow
+                ? (new(null, expectedRow, itemId), items.Items(expectedRow).FirstOrDefault(i => i.Id == itemId))
+                : (new(null, 0, itemId), null);
         return items.RowOf(itemId) is byte row ? (new(null, row, itemId), items.Items(row).FirstOrDefault(i => i.Id == itemId)) : (new(null, 0, itemId), null);
     }
 
@@ -3115,13 +3191,15 @@ public static partial class Game
     }
 
     // ClientStrings row 1211 ItemErrorTargetNotIdentified ("Target is not identified."), row 1229 ItemErrorSocketsNotEmpty
-    // ("Item's Sockets are not empty."), row 1230 ItemErrorItemAlreadyFullyLinked, row 1232 ItemErrorItemCannotIncreaseRarity,
+    // ("Item's Sockets are not empty."), row 1230 ItemErrorItemAlreadyFullyLinked, row 1231 ItemErrorItemAlreadyFullSockets
+    // ("Item already has the maximum number of Sockets."), row 1232 ItemErrorItemCannotIncreaseRarity,
     // row 1233 ItemErrorTargetNotNormal, row 1234 ItemErrorTargetNotMagic, row 1235 ItemErrorTargetNotRare,
     // row 1247 ItemErrorFailedToGenerateMod ("Could not generate Mod."), row 1264 ItemErrorItemTooManyMods,
     // row 1265 ItemErrorWrongBaseType, and row 6401 ItemErrorTargetUnmodifiable (the error code is row + 1).
     const ushort ItemErrorTargetNotIdentified = 0x04BC;
     const ushort ItemErrorSocketsNotEmpty = 0x04CE;
     const ushort ItemErrorItemAlreadyFullyLinked = 0x04CF;
+    const ushort ItemErrorItemAlreadyFullSockets = 0x04D0;
     const ushort ItemErrorItemCannotIncreaseRarity = 0x04D1;
     const ushort ItemErrorTargetNotNormal = 0x04D2;
     const ushort ItemErrorTargetNotMagic = 0x04D3;

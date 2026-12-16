@@ -155,9 +155,11 @@ public static partial class Game
             var hit = PlayerHitDamage.Resolve(hitRaw, HitStat, conversion,
                 spell: false, area: aura.EffectId != "HeraldOfThunder", secondary: true,
                 supportModifiers: modifiers, skillTypes: types, additionalIncreased: increased + target.HitIncrease);
+            if (aura.EffectId == "HeraldOfThunder") hit = ApplyRoilingTempest(hit, TargetStat);
             var rows = AilmentPanelStats.Compute(new("secondary", Spell: false) { CapturePoisonAgainstVines = true }, woven, conversion, TargetStat,
                 increased + target.AilmentIncrease);
             var ignite = IgniteSettingsFrom(rows, "secondary", TargetStat, player);
+            if (aura.EffectId == "HeraldOfThunder") ignite = VoraciousFlame(ignite, TargetStat);
             var poison = PoisonSettingsFrom(rows, "secondary", TargetStat, player: player);
             double hitMore = target.HitMore * (loneMessenger ? 2 : 1) * farewellMore;
             double ailmentMore = target.AilmentMore * (loneMessenger ? 1.5 : 1) * farewellMore;
@@ -294,6 +296,7 @@ public static partial class Game
         int Player(uint n) => GolemStat(playerStats, n);
         int Own(uint n) => GolemStat(skill.Stats, n);
         var penetration = thunder || tempest ? Penetration.Of(playerStats, Stats, attack: false, skill.Stats) : default;
+        HitResistances.Mods? tempestResistMods = tempest ? HitResistMods(playerStats, skill.Stats) : null;
         var leech = tempest ? HitLeechSources(playerStats, attack: false, skill.Stats) : default;
         var hitRolls = HitRollsFor(playerStats).ForSkill(Own, spell,
             elementalSkill: IsElementalSkill(player, aura.Effect), area: SkillsFor(player).IsArea(aura.Effect));
@@ -360,18 +363,30 @@ public static partial class Game
                     cannotPenetrateOrIgnore:
                         Math.Max(Player(Stat.CannotPenetrateOrIgnoreElementalResistances), Own(Stat.CannotPenetrateOrIgnoreElementalResistances)),
                     elementalUsesLowestResistance: Player(Stat.ElementalDamageResistedByLowestElementalResistance) != 0,
-                    invertElemental: invertElemental);
+                    invertElemental: invertElemental, hitMods: tempestResistMods, strike: new(Critical: tempest && critical, Attack: false));
                 int witheredElemental = WitheredElementalHitTaken(m, player.Id, now, playerStats);
                 var takenRules = new HitTakenRules(0, witheredElemental, false);
                 int damage = MonsterTakesMitigated(m, mitigated, spell, now, random: AreaRng(player),
                     additionalElementalTakenPct: witheredElemental);
                 int chaosDamage = MonsterHitChaosDamage(m, mitigated, spell, now, damage, takenRules);
                 uint lifeBefore = m.Life;
-                var cull = thunder || tempest ? Cull.Of(playerStats, skill.Stats, critical, spell) : default;
+                var cull = thunder || tempest ? Cull.Of(playerStats, skill.Stats, critical, spell)
+                    : new Cull(0, 0, CannotKill: playerStats.GetValueOrDefault(Stat.HitsCannotKillEnemies) != 0)
+                    { OnlyKillsFrozen = playerStats.GetValueOrDefault(Stat.HitsCanOnlyKillFrozenEnemies) > 0 };
                 if (blockedPct > 0)
                 {
-                    ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, cannotKill: cull.CannotKill, skillStats: skill.Stats);
+                    ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, cannotKill: cull.PreventsKill(m, now), skillStats: skill.Stats);
                     continue;
+                }
+                // Before the hit is applied: its stun can give it Culling Strike.
+                StunHit? stun = thunder ? OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false,
+                        spell: false, critical, playerStats, skill.Stats, localStunReduction: 0, weaponClass: "")
+                    : tempest ? OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false, spell: true,
+                        critical, playerStats, skill.Stats) : null;
+                if (stun is { } rolledStun)
+                {
+                    cull = StunCullsLocked(ref rolledStun, cull, m, playerStats, skill.Stats, now, AreaRng(player));
+                    stun = rolledStun;
                 }
                 var counterLeech = thunder ? thunderLeech : tempest ? leech : null;
                 Action? onAccepted = counterLeech is { } sources && damage > 0
@@ -380,8 +395,6 @@ public static partial class Game
                     : null;
                 if (ApplyMonsterHitCoreLocked(player, m, damage, null, null, null, cull, playerStats, chaosDamage,
                         critical: critical, onAccepted: onAccepted, breakdown: mitigated) is not { } hit) continue;
-                StunHit? stun = thunder ? OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false,
-                    spell: false, critical, playerStats, skill.Stats, lifeBefore, localStunReduction: 0, weaponClass: "") : null;
                 if (thunder)
                 {
                     if (damage > 0) ReservationHitLocked(player, m);
@@ -402,8 +415,6 @@ public static partial class Game
                 {
                     ArcaneSurgeOnSpellHitLocked(player, playerStats, m);
                     player.RecentEvents.RecordCriticalOutcome(now, critical);
-                    stun = OwnerStun(player, skill.Effect, m, damage, mitigated, melee: false, spell: true,
-                        critical, playerStats, skill.Stats, lifeBefore);
                     CrueltyOnHitLocked(player, aura.SkillId, damage, lifeBefore, m.MaxLife, skill.Stats, now);
                     PhantasmsOnHitLocked(player, m, aura.SkillId, now, AreaRng(player), skill: skill.Stats);
                     ChargesOnHit(player, m, critical, spell: true, skill.Effect, skill.Level, skill.Quality,
@@ -561,6 +572,7 @@ public static partial class Game
                 TickBootGroundsLocked(player, now);
                 TickPlayerShockedGroundsLocked(player, now);
             }
+            TickNearbyBootScorchLocked(player, now);
             SpiderAspectTickLocked(player, now);
             ManiaReconcileLocked(player, now, player.Madness.Active);
             MadnessExplosionsLocked(player, now);

@@ -31,13 +31,15 @@ public static partial class Game
         public readonly StormbindSource Source = source;
         public readonly int Generation = generation, Action = action, Interruption = interruption, Epoch = epoch;
         public readonly bool Blast = blast, Teleports = teleports;
+        public readonly double TeleportCooldown = StormbindRuneBlastTeleportCooldown(source.Gem.Stats);
         public readonly uint InitialMana = initialMana;
         public readonly double StartedAt = startedAt;
         public (int X, int Y) Aim = aim;
         public (int X, int Y)? Landing;
     }
 
-    sealed class StormbindRune(ProjectileSession owner, StormbindSource source, (int X, int Y) cell, double expires, double more, Action remove, Action<uint> animate)
+    sealed class StormbindRune(ProjectileSession owner, StormbindSource source, (int X, int Y) cell, double expires, double more,
+        HinderModifiers modifiers, Action remove, Action<uint> animate)
     {
         public readonly StormbindSource Source = source;
         public readonly ProjectileSession Owner = owner;
@@ -46,6 +48,7 @@ public static partial class Game
         public readonly Action RemoveArt = remove;
         public readonly Action<uint> Animate = animate;
         public readonly int Hinder = -source.Gem.Stats.GetValueOrDefault(Stat.BaseMovementVelocityPlusPct);
+        public readonly HinderModifiers Modifiers = modifiers;
         public readonly int UpgradeCost = source.Gem.Stats.GetValueOrDefault(Stat.RunePaintManaSpendPerRuneUpgrade);
         public readonly int MaxLevel = source.Gem.Stats.GetValueOrDefault(Stat.RunePaintMaxRuneLevel);
         public int Level;
@@ -108,7 +111,8 @@ public static partial class Game
         bool releases = channel.Blast && StormbindChannelCurrent(player, channel) && !PlayerActionBlocked(player, at, at);
         RetireStormbind(player, channel.Generation);
         if (releases && player.ProjectileRuntime is ProjectileSession { Active: true } session)
-            channel.Landing = session.DetonateStormbindRunes(channel.Aim, channel.Teleports, at);
+            channel.Landing = session.DetonateStormbindRunes(channel.Aim, channel.Teleports, at,
+                teleportCooldown: channel.TeleportCooldown);
         return channel.Landing;
     }
 
@@ -136,6 +140,16 @@ public static partial class Game
         int strongest = 0;
         foreach (var rune in runes)
             if (at < rune.Expires && rune.Owner.Active) strongest = Math.Max(strongest, rune.Hinder);
+        return strongest;
+    }
+
+    static HinderModifiers StormbindHinderModifiers(GameArea area, SpawnedMonster monster, double at)
+    {
+        HinderModifiers strongest = default;
+        if (!StormbindFields.TryGetValue(area, out var grid) || grid.Count == 0 || !monster.Hostile
+            || !grid.TryGetValue(StormbindCell(monster.Walk.Position(at)), out var runes)) return strongest;
+        foreach (var rune in runes)
+            if (rune.Hinder > 0 && at < rune.Expires && rune.Owner.Active) strongest = strongest.Strongest(rune.Modifiers);
         return strongest;
     }
 
@@ -181,8 +195,9 @@ public static partial class Game
             }
 
             var stats = source.Gem.Stats;
+            var caster = CharacterPlayerStats(Player);
             double duration = SkillDurationModifiers.Seconds(stats.GetValueOrDefault(Stat.BaseSkillEffectDuration),
-                CharacterPlayerStats(Player).GetValueOrDefault, stats.GetValueOrDefault);
+                caster.GetValueOrDefault, stats.GetValueOrDefault);
             if (duration <= 0) return;
             var at = StormbindPoint(cell);
             Action? remove = null;
@@ -192,7 +207,7 @@ public static partial class Game
             long artLifetime = Math.Max(0, expiresAt - Runtime.Now);
             Effect(at.X, at.Y, StormbindArt + "rune/rig.ao", artLifetime, endClip: (0, ProjectileRuntime.Time(.8)),
                 captureRemoval: action => remove = action, captureAnimation: action => animate = action);
-            var rune = new StormbindRune(this, source, cell, now + duration, more, remove!, animate!);
+            var rune = new StormbindRune(this, source, cell, now + duration, more, HinderModifiers.Of(caster, stats), remove!, animate!);
             runes.Add(cell, rune);
             var area = stormbindArea ??= Player.Area;
             var field = StormbindFields.GetOrCreateValue(area);
@@ -277,7 +292,7 @@ public static partial class Game
             && rune.Source.Current(Player) && StormbindLine(Player, originOverride ?? Player.Walk.Position(now), StormbindPoint(rune.Cell)) ? rune : null;
 
         internal (int X, int Y)? DetonateStormbindRunes((int X, int Y) aim, bool teleports, double now,
-            (int X, int Y)? originOverride = null)
+            (int X, int Y)? originOverride = null, double? teleportCooldown = null)
         {
             if (stormbindArea is not { } area || StormbindAt(aim, now, originOverride) is not { } first) return null;
             var pending = new Queue<(StormbindRune Rune, int Wave)>();
@@ -307,7 +322,8 @@ public static partial class Game
                 }
             }
 
-            bool canTeleport = CanStormbindRuneBlastTeleport(now, lastStormbindDetonation, teleports);
+            bool canTeleport = CanStormbindRuneBlastTeleport(now, lastStormbindDetonation, teleports,
+                teleportCooldown ?? StormbindRuneBlastTeleportCooldownSeconds);
             lastStormbindDetonation = now;
             var landing = StormbindPoint(first.Cell);
             if (!teleports || !canTeleport || !StormbindWalkable(landing)

@@ -168,6 +168,7 @@ public static class StatConditions
     static readonly string[] StateSuffixes =
     [
         "_while_on_full_energy_shield", "_while_es_full", "_on_full_energy_shield", "_while_no_energy_shield",
+        "_when_currently_has_no_energy_shield", "_while_dead",
         "_while_on_full_life", "_while_on_low_life",
         "_while_not_low_life", "_while_not_on_low_life",
         "_while_on_full_mana", "_while_on_low_mana", "_while_not_low_mana", "_while_not_on_low_mana",
@@ -911,6 +912,7 @@ public static class StatConditions
             Volatile.Write(ref _baseConditions, new(compiled));
             RebuildExtraWindowsLocked();
             Volatile.Write(ref _globalConditions, null);
+            _leagueConditions.Clear();
             Interlocked.Increment(ref _tableRevision);
         }
     }
@@ -947,26 +949,31 @@ public static class StatConditions
 
     /// <summary>Adds mod-provided <c>fx_modifiers</c> rows overriding base rows; disposing removes them cleanly.</summary>
     public static IDisposable AddOverlay(IReadOnlyList<GameServer.Storage.GameDataStore.FxModifierRow> rows) =>
-        AddOverlay("", rows);
+        AddOverlay("", rows, ownHandle: true);
 
     /// <summary>Adds mod-provided <c>fx_modifiers</c> rows scoped to <paramref name="owner"/> via <see cref="GameEventOwners.Own"/>.</summary>
-    public static IDisposable AddOverlay(string owner, IReadOnlyList<GameServer.Storage.GameDataStore.FxModifierRow> rows)
+    public static IDisposable AddOverlay(string owner, IReadOnlyList<GameServer.Storage.GameDataStore.FxModifierRow> rows) =>
+        AddOverlay(owner, rows, ownHandle: true);
+
+    /// <summary>Adds mod-provided <c>fx_modifiers</c> rows with explicit lifetime ownership control.</summary>
+    public static IDisposable AddOverlay(string owner, IReadOnlyList<GameServer.Storage.GameDataStore.FxModifierRow> rows, bool ownHandle)
     {
         if (rows.Count == 0) return EmptyDisposable.Instance;
         var snapshot = rows.ToArray();
         var overlayWindows = new List<(string Key, double Seconds)>();
-        _ = CompileTable([snapshot], strict: false, collectWindows: overlayWindows);
+        _ = CompileTable([snapshot], strict: true, collectWindows: overlayWindows);
         var entry = new OverlayEntry(string.IsNullOrWhiteSpace(owner) ? null : owner, snapshot, [.. overlayWindows]);
         lock (TableGate)
         {
             _overlays.Add(entry);
             RebuildExtraWindowsLocked();
             Volatile.Write(ref _globalConditions, null);
+            _leagueConditions.Clear();
             Interlocked.Increment(ref _tableRevision);
             Volatile.Write(ref _hasOverlays, 1);
         }
         var handle = new OverlayHandle(entry);
-        if (!string.IsNullOrWhiteSpace(owner)) GameEventOwners.Own(owner, handle);
+        if (ownHandle && !string.IsNullOrWhiteSpace(owner)) GameEventOwners.Own(owner, handle);
         return handle;
     }
 
@@ -988,6 +995,7 @@ public static class StatConditions
                 {
                     RebuildExtraWindowsLocked();
                     Volatile.Write(ref _globalConditions, null);
+                    _leagueConditions.Clear();
                     Interlocked.Increment(ref _tableRevision);
                     Volatile.Write(ref _hasOverlays, _overlays.Count > 0 ? 1 : 0);
                 }
@@ -1172,7 +1180,8 @@ public static class StatConditions
         // Evil Eye tests the recipient of the curse; the caster need not be cursed.
         if (statId == "enemies_damage_taken_+%_while_cursed") return static _ => State.None;
         // Suppression reads this coefficient at hit time because an earlier hit can empty the shield in the same frame.
-        if (statId == FullShieldSuppression || IsRecipientRule(statId)) return static _ => State.None;
+        if (statId is FullShieldSuppression or "spell_and_attack_block_chance_is_lucky_if_blocked_recently"
+            || IsRecipientRule(statId)) return static _ => State.None;
         // Numbing Elixir shares an internal suffix, but per 3.29 stat_descriptions curse effect gates on any Mana Flask
         // and non-damaging ailment effect gates on any Life Flask.
         if (statId == "curse_effect_on_self_+%_while_under_effect_of_life_or_mana_flask")

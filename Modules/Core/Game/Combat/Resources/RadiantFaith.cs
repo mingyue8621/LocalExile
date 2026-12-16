@@ -228,36 +228,31 @@ public static partial class Game
     static IReadOnlyDictionary<uint, int> MinionOwnerBaseSources(Player player) =>
         player.StatSourcesCache?.Sources ?? CharacterStatSources(player).Stats;
 
-    internal static void ApplyMinionRadiantFaith(Player owner, GolemState.Golem minion, double now)
+    static (int Armour, int EnergyShield) RadiantFaithForAlly(Player owner, (int X, int Y) at, double now)
+    {
+        bool active = !owner.Closed && !owner.LeavingArea && owner.PlayerLife > 0 && !InTown(owner);
+        int armour = 0, shield = 0;
+        if (active && Dist(at, owner.Walk.Position(now)) <= AuraCatalog.BaseRadius)
+        {
+            if (RadiantFaithStates.TryGetValue(owner, out var state))
+                (armour, shield) = (state.SelfArmour, state.SelfEnergyShield);
+            else if (HasRadiantFaithSource(MinionOwnerBaseSources(owner)))
+                (armour, shield) = ComputeOwnRadiantFaith(owner, MinionOwnerBaseSources(owner), owner.Pools);
+        }
+        return NearbyPeerRadiantFaith(owner, at, now, active, armour, shield);
+    }
+
+    internal static void ApplyMinionRadiantFaith(Player owner, GolemState.Golem minion, double now, (int X, int Y)? spawnAt = null)
     {
         IReadOnlyDictionary<uint, int>? playerStats = null;
-        ApplyMinionRadiantFaithCore(owner, minion, now, refreshIfChanged: false, ref playerStats);
+        ApplyMinionRadiantFaithCore(owner, minion, now, refreshIfChanged: false, ref playerStats, spawnAt);
     }
 
     static void ApplyMinionRadiantFaithCore(Player owner, GolemState.Golem minion, double now,
-        bool refreshIfChanged, ref IReadOnlyDictionary<uint, int>? playerStats)
+        bool refreshIfChanged, ref IReadOnlyDictionary<uint, int>? playerStats, (int X, int Y)? spawnAt = null)
     {
-        bool ownerActive = !owner.Closed && !owner.LeavingArea && owner.PlayerLife > 0 && !InTown(owner);
-        int ownerArmour = 0, ownerEs = 0;
-        var ownerAt = owner.Walk.Position(now);
-        var minionAt = minion.Monster?.Walk.Position(now) ?? ownerAt;
-
-        if (ownerActive && (minion.Monster is null || Dist(minionAt, ownerAt) <= AuraCatalog.BaseRadius))
-        {
-            if (RadiantFaithStates.TryGetValue(owner, out var ownerState))
-            {
-                ownerArmour = ownerState.SelfArmour;
-                ownerEs = ownerState.SelfEnergyShield;
-            }
-            else if (HasRadiantFaithSource(MinionOwnerBaseSources(owner)))
-            {
-                (ownerArmour, ownerEs) = ComputeOwnRadiantFaith(owner, MinionOwnerBaseSources(owner), owner.Pools);
-            }
-        }
-
-        var (targetArmour, targetEs) = NearbyPeerRadiantFaith(owner, minionAt, now,
-            selfCandidate: ownerActive, ownerArmour, ownerEs);
-
+        var at = spawnAt ?? minion.Monster?.Walk.Position(now) ?? owner.Walk.Position(now);
+        var (targetArmour, targetEs) = RadiantFaithForAlly(owner, at, now);
         bool hadBefore = MinionRadiantFaithStates.TryGetValue(minion, out var applied);
         if (!hadBefore && targetArmour == 0 && targetEs == 0) return;
 

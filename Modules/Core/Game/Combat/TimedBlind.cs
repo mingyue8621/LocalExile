@@ -19,6 +19,14 @@ public sealed class TimedBlind
         return false;
     }
 
+    internal double? LatestOwnedEnd(double now)
+    {
+        double latest = double.NegativeInfinity;
+        foreach (var e in effects)
+            if (e.Owned && e.From <= now && now < e.Until && e.Until > latest) latest = e.Until;
+        return double.IsFinite(latest) ? latest : null;
+    }
+
     internal bool Inflict(double now, double seconds, int effectPercent, bool immune, bool owned)
     {
         if (immune || seconds <= 0) return false;
@@ -29,6 +37,16 @@ public sealed class TimedBlind
         effects.Add((now, now + Math.Min(seconds, 86400), less, owned));
         return true;
     }
+    internal void Retime(double now, double oldRate, double rate)
+    {
+        for (int i = 0; i < effects.Count; i++)
+        {
+            var effect = effects[i];
+            effect.Until = RecipientEffectTime.RetimedDeadline(effect.Until, now, oldRate, rate);
+            effects[i] = effect;
+        }
+    }
+
     /// <summary>When the first effect ends; null without one.</summary>
     public double? NextEnd
     {

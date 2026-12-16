@@ -47,6 +47,104 @@ public static partial class Game
         }, source: CombatLifetime);
     }
 
+    static readonly RuleTable<TotemState.Totem, MapThornsWindow> TotemMapThornsReceived = new();
+
+    static void TotemElementalMapThornsOnHitLocked(Player player, TotemState.Totem totem, uint enemy,
+        SpawnedMonster monster, DamagePacket hit, Func<uint, int> stats, bool critical, double now)
+    {
+        int basis = monster.Effects[Stat.ElementalThornsBaseDamage];
+        if (monster.Rarity != MonsterRarity.Rare || basis <= 0 || MapThornsElement(hit) is not { } type) return;
+        var activated = MapThornsActivated.GetOrCreateValue(monster);
+        var received = TotemMapThornsReceived.GetOrCreateValue(totem);
+        if (!MapThornsActiveLocked(player, enemy, monster, 2760, now, ref activated.ElementalAt, received.ElementalAt)
+            || !totem.Alive(now) || stats(Stat.DamageCannotBeReflected) != 0 || stats(Stat.ElementalDamageCannotBeReflected) != 0
+            || critical && stats(Stat.CriticalStrikeDamageCannotBeReflected) != 0) return;
+        var snapshot = player.Instance?.PlayersSnapshot;
+        var defences = HasAnyDefensiveSharedAura(player, snapshot)
+            ? TotemDefensiveAuras(player, totem.At, now, snapshot) : default;
+        var ownerStats = CharacterPlayerStats(player);
+        int eleResBonus = ActorScale.Saturate((long)TotemElementalResistanceBonus(ownerStats) + totem.SkillElementalResistancePct);
+        int resistance = TotemUncappedResistance(Monsters.Find(totem.VarietyId), totem.Level, type, eleResBonus);
+        var (added, maximum) = type switch
+        {
+            DamageType.Fire => (defences.FireResistance, defences.FireMaxResistance),
+            DamageType.Cold => (defences.ColdResistance, defences.ColdMaxResistance),
+            DamageType.Lightning => (defences.LightningResistance, defences.LightningMaxResistance),
+            _ => (0, 0),
+        };
+        int damage = (int)Math.Round(basis * .2 * (1 - DamageModel.Capped(resistance + added, DamageModel.DefaultMaxResistance + maximum) / 100d));
+        if (damage <= 0) return;
+        received.ElementalAt = now;
+        int lifeDamage = damage;
+        if (defences.MaxEnergyShield > 0 || TotemVitality.TryGetValue(totem, out _))
+        {
+            var vitality = TotemVitality.GetOrCreateValue(totem);
+            SyncTotemShieldMaximum(vitality, defences.MaxEnergyShield, refill: false);
+            if (vitality.Shield.Maximum > 0)
+                lifeDamage = vitality.Shield.Damage(damage, bypass: false, now);
+        }
+        totem.Life = (uint)Math.Max(0, (long)totem.Life - lifeDamage);
+        if (totem.Life != 0) return;
+        TotemVitality.Remove(totem);
+        totem.DiedAt = now;
+        TotemsDiedLocked(player, now, ownerStats);
+    }
+
+    static void CompanionMapThornsOnHitLocked(Player player, ActiveCompanion companion, uint enemy,
+        SpawnedMonster monster, DamagePacket hit, bool critical, double now)
+    {
+        if (monster.Rarity != MonsterRarity.Rare) return;
+        int physical = monster.Effects[Stat.PhysicalThornsBaseDamage];
+        int elemental = monster.Effects[Stat.ElementalThornsBaseDamage];
+        if (physical <= 0 && elemental <= 0) return;
+        var activated = MapThornsActivated.GetOrCreateValue(monster);
+        var received = MapThornsReceived.GetOrCreateValue(companion.Monster);
+        if (physical > 0 && hit[DamageType.Physical].Min > 0)
+            Reflect(DamageType.Physical, physical, 2759, ref activated.PhysicalAt, ref received.PhysicalAt);
+        if (elemental > 0 && MapThornsElement(hit) is { } type)
+            Reflect(type, elemental, 2760, ref activated.ElementalAt, ref received.ElementalAt);
+
+        void Reflect(DamageType type, int basis, ushort row, ref double at, ref double receivedAt)
+        {
+            if (!MapThornsActiveLocked(player, enemy, monster, row, now, ref at, receivedAt)
+                || !CompanionAliveInArea(player, companion)) return;
+            var body = companion.Monster;
+            var effects = body.Effects;
+            bool phys = type == DamageType.Physical;
+            if (body.Invulnerable || effects.IsImmuneTo(type) || effects[Stat.BaseCannotBeDamaged] != 0 || effects[Stat.ImmuneToReflectedDamage] != 0
+                || effects[Stat.DamageCannotBeReflected] != 0 || critical && effects[Stat.CriticalStrikeDamageCannotBeReflected] != 0
+                || effects[phys ? Stat.CannotTakeReflectedPhysicalDamage : Stat.CannotTakeReflectedElementalDamage] != 0) return;
+            int reacted;
+            int armour = (int)Math.Clamp(Math.Round(CompanionArmourAt(companion, now)), 0, int.MaxValue);
+            int share = PlayerHitMitigation.ArmourPercent(type, key => effects[key], false);
+            if (phys)
+            {
+                int physReduction = effects[Stat.NoPhysicalDamageReduction] != 0 ? 0
+                    : effects.PhysicalReduction
+                        + (body.Walk.Moving(now) ? 0 : effects[Stat.PhysicalDamageReductionRatingPctWhileNotMoving])
+                        - CrushReduction(body, now);
+                reacted = PlayerHitMitigation.AfterResistance(type, basis, physReduction, 0, armour, share,
+                    effects[Stat.KeystoneSacredBastion] != 0, overwhelm: 0);
+            }
+            else
+            {
+                var resistance = CompanionHitResistance(body, type, now);
+                bool ignoreResistance = type == DamageType.Lightning
+                    && effects[Stat.LightningResistanceDoesNotApplyToLightingDamage] != 0;
+                reacted = (int)Math.Round(ignoreResistance ? basis
+                    : basis * (100d - DamageModel.Capped(resistance.Value, resistance.Maximum)) / 100d);
+                reacted = PlayerHitMitigation.AfterResistance(type, reacted, 0, CompanionElementalReduction(body, now),
+                    armour, share, effects[Stat.KeystoneSacredBastion] != 0, overwhelm: 0);
+            }
+            int taken = ActorScale.Saturate((long)effects[Stat.ReflectDamageTakenPlusPct]
+                + effects[phys ? Stat.PhysicalReflectDamageTakenPlusPct : Stat.ElementalReflectDamageTakenPlusPct]);
+            int damage = (int)Math.Clamp(Math.Round(reacted * DamageFactor(taken)), 0, int.MaxValue);
+            if (damage == 0 || companion.ApplyDamageLocked is not { } apply) return;
+            receivedAt = now;
+            apply(player, companion.Ward.Damage(damage, now, key => effects[key]), now);
+        }
+    }
+
     static void MinionMapThornsOnHitLocked(Player player, GolemState.Golem minion, GolemState.Ability action,
         uint enemy, SpawnedMonster monster, DamagePacket hit, bool critical, double now)
     {
@@ -91,7 +189,7 @@ public static partial class Game
             double mitigated = basis;
             if (phys)
             {
-                double armour = GolemArmour(minion);
+                double armour = GolemArmour(minion, now);
                 mitigated *= 1 - Math.Clamp(armour / (armour + 5 * basis)
                     + (effects.PhysicalReduction - CrushReduction(body, now)) / 100d, 0, .9);
             }

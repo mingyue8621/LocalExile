@@ -342,7 +342,7 @@ public static class CurrencyEffects
         !item.Components.Contains("Armour") || !item.Components.Contains("Mods")
             || (mods is null ? item.Corrupted : ItemModStats.IsLockedByCorruption(item, mods)) || item.Mirrored
             || defences is not { HasVariableRange: true } ? null
-            : item with { DefenceBaseRoll = (byte)random.Next(Item.MaximumDefenceBaseRoll + 1) };
+            : item with { DefenceBaseRoll = ItemCatalog.RollDefence(random) };
 
     static int QualityGain(Item item, Random random)
     {
@@ -862,7 +862,7 @@ public static class CurrencyEffects
         return item with { Sockets = sockets, Links = links };
     }
 
-    internal static SocketColour NewSocketColour(Item item, ItemCatalog catalog, ItemCatalog.BaseType type, Random random) =>
+    public static SocketColour NewSocketColour(Item item, ItemCatalog catalog, ItemCatalog.BaseType type, Random random) =>
         item.Rarity == ItemRarity.Unique && ItemModStats.Local(item, catalog.Mods).GetValueOrDefault(Stat.LocalSocketsCannotBeWhite) > 0
             ? AllowedColour(item, catalog.Mods, catalog.Requirements(type), random) : SocketColour.White;
 
@@ -892,7 +892,7 @@ public static class CurrencyEffects
 
     /// <summary>A Chromatic Orb roll for a socket that is not forced to a colour: white, or one of the item's allowed
     /// RGB colours drawn deterministically.</summary>
-    internal static SocketColour RollAllowed(Item item, ModCatalog mods, (int Str, int Dex, int Int) requirements, Random random)
+    public static SocketColour RollAllowed(Item item, ModCatalog mods, (int Str, int Dex, int Int) requirements, Random random)
     {
         bool noWhite = item.Rarity == ItemRarity.Unique
             && ItemModStats.LocalValue(item, mods, Stat.LocalSocketsCannotBeWhite) > 0;

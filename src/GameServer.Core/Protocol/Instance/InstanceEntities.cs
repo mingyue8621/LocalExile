@@ -92,6 +92,26 @@ public static class InstanceEntities
 
     public static byte[] AtlasWindowReply() => [0x00, 0x91, 0x00];
 
+    /// <summary>One map-device tracker row: a name and four little-endian u16 counters (the four ledger columns in
+    /// order; old kill-rarity devices sum Normal/Magic/Rare/Unique kills, newer leaderboard devices map the same four
+    /// columns to their <c>LeaderboardMapDeviceLabel</c> rows).</summary>
+    public sealed record MapDeviceStatEntry(string Name, ushort Normal, ushort Magic, ushort Rare, ushort Unique);
+
+    /// <summary>S→C 0x91 with map-device tracker rows: CompactUInt count, then each (WStr, 4 raw little-endian u16).
+    /// An empty list is <see cref="AtlasWindowReply"/>.</summary>
+    public static byte[] MapDeviceStatsReply(IReadOnlyList<MapDeviceStatEntry> entries)
+    {
+        var w = new LoginWriter().U16(AtlasWindowReplyId);
+        InstanceProtocol.CompactUInt(w, (uint)entries.Count);
+        foreach (var e in entries)
+        {
+            w.WStr(e.Name ?? "");
+            w.RawU32(e.Normal | ((uint)e.Magic << 16));
+            w.RawU32(e.Rare | ((uint)e.Unique << 16));
+        }
+        return w.ToArray();
+    }
+
     /// <summary>
     /// C→S 0x3e (7 bytes): the Atlas tree's allocate click. u8 preset index (0..2), u32 BE PassiveSkillGraphId. The
     /// client's active preset is at Atlas tree +0xc2f0 (sender 0x1403cc9a0).
@@ -349,18 +369,27 @@ public static class InstanceEntities
     /// (big-endian here, unlike the creation blob's task list), blob16 the task's own data. Entity 0 adds a task to the
     /// world; an id the client has no factory for is fatal ("Unrecognised task serialised by server").
     /// </summary>
-    public static byte[] AddTask(uint entityId, ushort task, byte[] data) => TaskMessage(AddTaskId, entityId, task, data);
+    public static byte[] AddTask(uint entityId, ushort task, byte[] data) =>
+        AddTask(entityId, task, data, 0, 0);
+
+    /// <summary>S→C 0x2c2 with explicit header ordering fields.</summary>
+    public static byte[] AddTask(uint entityId, ushort task, byte[] data, uint orderKey, ushort checkpoint = 0) =>
+        TaskMessage(AddTaskId, entityId, task, data, orderKey, checkpoint);
 
     /// <summary>S→C 0x2c3: the same layout as 0x2c2; replaces a running task's data (an unknown one logs "Client task not
     /// found for server task update").</summary>
-    public static byte[] UpdateTask(uint entityId, ushort task, byte[] data) => TaskMessage(UpdateTaskId, entityId, task, data);
+    public static byte[] UpdateTask(uint entityId, ushort task, byte[] data) => TaskMessage(UpdateTaskId, entityId, task, data, 0, 0);
 
     /// <summary>S→C 0x2c5: world header and the u16 task id (the message holds nothing else; byte order as 0x2c2's, M).</summary>
     public static byte[] RemoveTask(uint entityId, ushort task) =>
-        new LoginWriter().U16(RemoveTaskId).U32(entityId).U32(0).U16(0).U16(task).ToArray();
+        RemoveTask(entityId, task, 0, 0);
 
-    static byte[] TaskMessage(ushort id, uint entityId, ushort task, byte[] data) =>
-        new LoginWriter().U16(id).U32(entityId).U32(0).U16(0).U16(task).Blob(data).ToArray();
+    /// <summary>S→C 0x2c5 with explicit header ordering fields.</summary>
+    public static byte[] RemoveTask(uint entityId, ushort task, uint orderKey, ushort checkpoint = 0) =>
+        new LoginWriter().U16(RemoveTaskId).U32(entityId).U32(orderKey).U16(checkpoint).U16(task).ToArray();
+
+    static byte[] TaskMessage(ushort id, uint entityId, ushort task, byte[] data, uint orderKey, ushort checkpoint) =>
+        new LoginWriter().U16(id).U32(entityId).U32(orderKey).U16(checkpoint).U16(task).Blob(data).ToArray();
 
     /// <summary>S→C 0x2bc to an object's StateMachine (reader 0x141e42a90): all its shared states and timers again
     /// (<see cref="StateMachineData.Write"/>); the client runs the events of every state whose value changed.</summary>
@@ -2043,6 +2072,10 @@ public sealed record PlayerObject(string Name, byte ClassIndex, int GridX, int G
     IReadOnlyCollection<int>? LeagueQuestFlags = null,
     ushort Portrait = 0, IReadOnlyList<VaalSoulBudget>? Souls = null, ushort PortraitFrame = 0)
 {
+    // The positional reserved fields are flat points. The client adds ceil(max * bp / 10000).
+    public ushort LifeReservedBp { get; init; }
+    public ushort ManaReservedBp { get; init; }
+
     // The connection keeps its player's record: its lists are the record's own (Owned).
     public IReadOnlyList<GrantedSkill>? Skills { get; init => field = Owned.List(value); } = Owned.List(Skills);
     public IReadOnlyList<(uint Key, int Value)>? Stats { get; init => field = Owned.List(value); } = Owned.List(Stats);
@@ -2130,7 +2163,9 @@ public sealed record PlayerObject(string Name, byte ClassIndex, int GridX, int G
         // comp3 = Buffs (0x141e14b30): u16 entry count (active buffs are published via AreaBuffs so instance ids stay owned).
         w.U16(0);
         // Life (0x141e72890): life, mana and energy shield pools (0x141e72410), then a flags byte (0x141e72810).
-        Pool(w, Life, LifeReserved); Pool(w, Mana, ManaReserved); Pool(w, EnergyShield);
+        Pool(w, Life, LifeReserved, LifeReservedBp);
+        Pool(w, Mana, ManaReserved, ManaReservedBp);
+        Pool(w, EnergyShield);
         w.U8(LifeFlags);
         // Animated (0x141e5afd0): flags. Bit0 + !bit1: u32 char count + UTF-16LE animated-object path; the client loads it
         // when it differs from the current one or none is set (+0x260 null), creating the 0x308-byte AO instance.
@@ -2283,9 +2318,9 @@ public sealed record PlayerObject(string Name, byte ClassIndex, int GridX, int G
     /// the client computes it from stats (Witch level 1: life 50, mana 40). Live 2026-10-16: sending 50 in both u32 showed
     /// "Life 50/50 Reserved 50" and "Mana 50/40 Reserved 40", i.e. +0x30 is current and +0x10 a reserve clamped to the
     /// maximum.</summary>
-    private static void Pool(BlobWriter w, uint current, uint reserved = 0, short reservedPermyriad = 0,
+    private static void Pool(BlobWriter w, uint current, uint reserved = 0, ushort reservedPermyriad = 0,
         float rechargeDelay = 0) =>
-        w.U32(current).U32(reserved).U16(unchecked((ushort)reservedPermyriad)).U32(0).F32(rechargeDelay);
+        w.U32(current).U32(reserved).U16(reservedPermyriad).U32(0).F32(rechargeDelay);
 }
 
 /// <summary>

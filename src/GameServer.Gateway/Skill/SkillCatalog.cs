@@ -241,6 +241,9 @@ public sealed class SkillCatalog
         if (IsNova(effectRow)) Put(Stat.SkillIsNovaSkill, 1);
         // ActiveSkillType Brand's FlagStat is skill_is_brand_skill. It belongs to this selected skill, not the actor.
         Put(Stat.SkillIsBrandSkill, IsBrand(effectRow) ? 1 : 0);
+        // ActiveSkillType Minion's FlagStat is skill_is_minion_skill (0x18c3). The client's corpse predicate
+        // (0x141e72bb0) requires it when targeting an itemised corpse carrying is_spectre_corpse (0x51f1).
+        if (_skillTypes.Minion.Contains(effectRow)) Put(Stat.SkillIsMinionSkill, 1);
         if (gepl >= 0 && t.Cooldowns[gepl] is { Ms: > 0, Uses: > 0 } cooldown)
         {
             Put(Stat.BaseCooldownCount, cooldown.Uses);
@@ -352,10 +355,19 @@ public sealed class SkillCatalog
 
     /// <summary>The two independent GESSPL coefficients in permyriad. Missing metadata is identity;
     /// an explicit -10000 offset resolves to zero, not the missing-data fallback.</summary>
-    public (int Base, int Added) DamageCoefficients(int effectRow, int level)
+    public (int Base, int Added) DamageCoefficients(int effectRow, int level) =>
+        DamageCoefficients(effectRow, level, -1);
+
+    public (int Base, int Added) DamageCoefficients(int effectRow, int level, int additionalStatSet)
     {
         if (_tables is not { } t || effectRow < 0 || effectRow >= t.StatSets.Count) return (10000, 10000);
-        int row = PickLevel(t.StatSetsPerLevel, t.StatSets[effectRow], level);
+        int set = t.StatSets[effectRow];
+        if (additionalStatSet >= 0)
+        {
+            if (!_extraSets.TryGetValue(effectRow, out var sets) || additionalStatSet >= sets.Length) return (10000, 10000);
+            set = sets[additionalStatSet];
+        }
+        int row = PickLevel(t.StatSetsPerLevel, set, level);
         return row >= 0 && row < t.DamageCoefficients.Count ? t.DamageCoefficients[row] : (10000, 10000);
     }
 
@@ -660,6 +672,11 @@ public sealed class SkillCatalog
         _activeSkillOfEffect.TryGetValue(effectRow, out int active) && _reservationInputs.TryGetValue(active, out uint input)
             ? input : null;
 
+    /// <summary>The skill-specific increased reservation input, independent of reservation efficiency.</summary>
+    public uint? ReservationIncreaseInput(int effectRow) =>
+        _activeSkillOfEffect.TryGetValue(effectRow, out int active) && _reservationIncreases.TryGetValue(active, out uint input)
+            ? input : null;
+
     // Unmodified mana and life costs from GrantedEffectsPerLevel. Percentage costs use whole percentage points.
     public (int ManaFlat, int ManaPercent, int LifeFlat, int LifePercent) BaseResourceCosts(int effectRow, int level)
     {
@@ -914,7 +931,7 @@ public sealed class SkillCatalog
             }
             Instant = Of("Instant"); Movement = Of("Movement"); Attack = Of("Attack"); Melee = Of("Melee");
             Spell = Of("Spell"); Projectile = Of("Projectile"); Warcry = Of("Warcry"); Aura = Of("Aura");
-            Curse = Of("AppliesCurse"); AddedAura = Of("Aura", added: true); Brand = Of("Brand");
+            Curse = Of("AppliesCurse"); AddedAura = Of("Aura", added: true); Brand = Of("Brand"); Minion = Of("Minion");
             Travel = Of("Travel"); Guard = Of("Guard"); Channel = Of("Channel"); Blink = Of("Blink");
             Strike = Of("MeleeSingleTarget"); Vaal = Of("Vaal"); Nova = Of("Nova"); RequiresShield = Of("RequiresShield");
             SelfTargeted = EffectsOfTargetType(folder, 4, 10);
@@ -932,6 +949,7 @@ public sealed class SkillCatalog
         public HashSet<int> Curse { get; }
         public HashSet<int> AddedAura { get; }
         public HashSet<int> Brand { get; }
+        public HashSet<int> Minion { get; }
         public HashSet<int> Travel { get; }
         public HashSet<int> Blink { get; }
         public HashSet<int> Channel { get; }
@@ -1184,6 +1202,7 @@ public sealed class SkillCatalog
     /// <summary>An ActiveSkills row by its Id, or nothing when the tables are missing.</summary>
     private readonly Dictionary<string, int> _activeSkillRows = new(StringComparer.Ordinal);
     private readonly Dictionary<int, uint> _reservationInputs = [];
+    private readonly Dictionary<int, uint> _reservationIncreases = [];
 
     void LoadActiveSkillRows()
     {
@@ -1192,10 +1211,15 @@ public sealed class SkillCatalog
         foreach (var skill in active)
         {
             if (skill.Text("Id") is { } id) _activeSkillRows.TryAdd(id, skill.Index);
-            int slot = Array.IndexOf(skill.Ints("Output_StatKeys"), (int)Stat.BaseSkillNoReservation - 1);
-            if (slot < 0) continue;
+            int[] outputs = skill.Ints("Output_StatKeys");
+            int exempt = Array.IndexOf(outputs, (int)Stat.BaseSkillNoReservation - 1);
+            int increase = Array.IndexOf(outputs, (int)Stat.BaseReservationPlusPct - 1);
+            if (exempt < 0 && increase < 0) continue;
             int[] inputs = skill.Ints("Input_StatKeys");
-            if (slot < inputs.Length && inputs[slot] >= 0) _reservationInputs.Add(skill.Index, (uint)inputs[slot] + 1);
+            if ((uint)exempt < inputs.Length && inputs[exempt] >= 0)
+                _reservationInputs.Add(skill.Index, (uint)inputs[exempt] + 1);
+            if ((uint)increase < inputs.Length && inputs[increase] >= 0)
+                _reservationIncreases.Add(skill.Index, (uint)inputs[increase] + 1);
         }
     }
 

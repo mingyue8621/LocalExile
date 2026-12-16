@@ -145,6 +145,8 @@
   Atlas passive gold respec (C→S 0x3f gold flag and 0x40 Refund All via Kirac's Atlas Respecialisation), preset
   renaming (C→S 0x2a7 / S→C 0x3c), free resets (0x3d bit 0 / C→S 0x41) and 0x129 → 0x91/0x12a replies are wired.
   Scrying Orbs carry their source map into the Atlas. Applying one changes the destination map’s divination-card pool. An Orb of Scouring clears the link.
+  Scrying Orbs drop only from the final map boss on completing a Tier 14+ normal map with Altered Prophecy
+  allocated (4%, none in Ruthless); they are not global drops.
   Incremental Voidstone deltas (0x1a5),
   Primordial Altar HUD ruleset 99 (0x1f/0x2c9), and 0x18/0x1d5 Atlas notifications are wired (live check pending).
   Map device activations forward eligible primordial boss options (C→S 0xd8 index) to `map_atlas_primordial_boss_influence`
@@ -243,6 +245,8 @@
   box affixes, Essence corruption/skills/balance and other dedicated engines remain incomplete and log diagnostics (#505).
 - Ultimatum: four paid objectives, choice time stop, independent party votes/rewards, ten player debuffs and four Lightning Rune tiers; [limits](../docs/game/league-encounters.md#ultimatum).
 - Ultimatum: trials, hazards and Inscription; [calibration](../docs/game/league-encounters.md#ultimatum).
+- World/hideout hydration, 0x008f header/shuffle, HideoutRules 17, wake keys, Brequel 0x2eb4 (live check pending).
+- Legion alert, Betrayal board and Ultimatum HUD state sync ([encounters](../docs/game/league-encounters.md)).
 - Abyssal Depths uses interactive ladders in both directions. A live return to Park showed one entrance on re-entry.
   Dedicated boss arenas filter guaranteed Atlas strongboxes and spirits. Mirage projectile kills now
   reach effects that accept kills by the player's proxies.
@@ -275,6 +279,7 @@
   (Black Knight, Admiral Valerius, Sasan), SQLite persistence (`settlers_village.sql`), and Waypoint tunables
   (`settings.json`, retail `1.0` defaults); see [30](../docs/protocol/30-settlers-kingsmarch.md).
   The recombinator keeps fractured mods only from the base item and clears intangibility.
+  Reward claims check page and item, Rog tracks the full queue, and each map device keeps its own funded time.
   Production finishes input boundaries, preserves unprocessed time across saves, and suppresses unchanged snapshots.
   Worker, farm and treasury commands settle older production in bounded batches before applying their changes.
   Ctrl+click moves items into and out of Rog's disenchanting (`0x0109`) and the map devices (`0x010a`); `VillageRules`
@@ -309,12 +314,40 @@
 - Smuggler's Caches in maps: area modifiers can add caches, scale Rogue Markers and Blueprint chances as caches open,
   and drop fully revealed Blueprints. Guarded caches open after their Heist patrol is defeated. Open caches stay open
   on re-entry.
+  Every cache drops at least one regular contract; Atlas and league scaling only add more (not checked live).
+  From level 50 each of those contracts can be a blueprint instead, not beside it (the 15% chance is ESTIMATED).
+  ESTIMATED: below level 48 (Act 6 caches at 45-47) the contract is a Bunker or Underbelly at the area's level.
+- Heist quest contracts (not checked live): after the Trial Run each cache drops one open quest contract (not one
+  held or completed). A finished chain's unique finale drops from caches as a
+  separate low roll beside it, never inside a heist. The 4% finale rate per cache is ESTIMATED, as are equal weights
+  between open chains.
+- Rogue Harbour: NPCs and stashes at room cells. Heist screens open (0x34–0x36). A Rogue's Marker opens a portal;
+  the dock Gondolier is its waypoint (World panel on click; waypoint arrivals land beside him). Leaving a heist
+  through its exit (retail's Heist portal) lands outside the mission portal.
 - Rogue Harbour supports rogue recruitment, equipment, blueprint reveals and crew planning. Adiyah charges
-  once on entry. Faustus buys secured targets. The Catch unlocks the trinket slot in a Grand Heist.
-  Adiyah sells six level-scaled regular contracts per character and refreshes them on level-up.
+  once on entry. A taken target falls beside its case as contraband to pick up (not checked live). Faustus buys
+  secured targets. The Catch unlocks the trinket slot in a Grand Heist.
+  Rogue gear drops from mission monsters at an ESTIMATED 5% of the currency drop rate (no published figure).
+  Whakano sells ten regular contracts and nothing else, at the character's level up to 83, refreshed on level-up.
+  Ctrl + click (C→S `0x00fa`) moves a contract into Adiyah's empty contract slot and back (not checked live).
+  Offline checks cover Heist planning packets, wing stats, lockdown timing and extraction dialogue.
   Two 3.29.3d clients completed contracts and Grand Heists in Standard and Ruthless. Reward rooms matched
   each mode. After a reload, extracted gear kept its sockets and links and both players received separate XP.
   A cracked case survived a guest-first return and the leader extracted one reward without paying again.
+- Heist wings (not checked live): tile doors stand closed with their state machine and block their model's Hull.
+  A click opens a plain door; a job door needs its hired rogue. Opened doors keep their leaves solid from the open
+  animation's remove_blocking event on, stay open on re-entry, and escape-route security doors close at lockdown.
+  The rogue walks to the job, plays its HeistLockPick-action skill under the client's progress bar, and a hit sets
+  the job back 2 s. A room's job walls (Demolition, Brute Force, Engineering bridge) block their model's Hull until
+  the job is done. Chests raise the alert by HeistChests.Weight as the client previews it.
+  The escape route ladder shows its minimap icon. The harbour mission portal plays its opening and closing animation
+  and can be re-entered; a Rogue's Marker portal closes once used.
+  Signing takes the contract and its Markers; the portal stays across leaving the harbour and a relog.
+  A wing starts with its map revealed. The alert bar keeps its level at the entrance and is hidden outside wings.
+  Chests open in place and drop their loot at their model's drop_loot event.
+  Chest item counts, unidentified gear, gem quality and essence/oil stacks: Estimated from retail samples
+  (not checked live).
+  Rogues sit at their max job levels (3.27+); contracts grant no rogue job XP and send no 0x0277 line.
 - Tier 17 Marked for Death follows rare/unique kills; monster impales detonate on the fifth stack (checked offline).
 - Map Delirium Mirror: native fog, reward bars, extra Atlas completion reward types, all five scarabs, Mania
   depth/counter growth, Paranoia types, Neuroses bosses/kill types, Delusions found-map enchants, shared reload/reentry
@@ -393,6 +426,7 @@
   Vault (`ForgottenReliquaryCosmic`) drops one foil unique (item level 75) from world.db `voidborn_reliquary_outcomes`
   (poewiki's trade-observed list, weighted by entries x `unique_weights`). Not checked live; the other reliquary keys'
   vaults stay empty.
+- Divination Scarab of Pilfering: default bosses steal cards, gain per card, heal, and return them stacked and doubled.
 - Named scarabs: Multitude adds Atlas packs and Evolution promotes normal packs during map population.
   Adversaries' paired rares, Domination/Cloister, Ambush, Essence and Terrors use retained population.
   Bestiary's additional red beasts/family lures/Shadowed Crow/capture copies and Sulphite's owner yield/Fumes.
@@ -452,7 +486,7 @@
   spawning packs and bosses (K'Tash, Ghorr, Beidat) and shutting down further portals once a boss spawns.
   Tainted currency drops, all five Beyond scarabs (Resurgence, Invasion, Haemophilia, Corruption, base), Atlas passives
   (Endless Tide, Demonic Power map-instance boss buffs, faction notables, Torn Veil, Fiendish Opulence) and Idols read from
-  `Game.MapModsOf`.
+  `Game.MapModsOf`. Beyond never activates in Map Device recipe boss arenas such as the Hive Colony.
   Not yet: specialised Beyond boss spell kits and Ghorr's Debilitate on hit.
 
 - Ventor's Strongbox in the Gambling District now shows its native unique model, price and remaining reopens.
@@ -470,6 +504,7 @@
   hits once instead of zapping as it flies, The Beachhead unique map portal encounter and Harbinger unique piece
   assembly.
 
+- Map owners can collect and deploy a [buried Sentinel](../docs/game/league-encounters.md#buried-sentinels).
 - Expedition in maps, Acts 6-10 and Logbooks supports explosive placement/undo (`0x02ca` `0x02`), detonation,
   biome remnants, all four wild faction leaders, co-op artifact sharing, Astrolabe/Ruthless scaling, and Locker sync
   ([league encounters](../docs/game/league-encounters.md#expedition-incursion-betrayal-and-pandemonium-scarabs)).
@@ -497,6 +532,7 @@
   Alva stays interactive at spent sites. The kill bar clears on return, death or area transfer.
   Players can leave through the return portal by the landing. The last player to use it ends the timed room.
 - All four Betrayal map missions use the member choice flow ([league encounters](../docs/game/league-encounters.md)).
+  Choices left in an area that is gone, after a Gateway restart or its expiry, are made at Jun in a town or hideout.
   Act 9 requests a fort with breakable walls, turrets and healing totems. Siege, convoy and assassination
   reinforcements use level-based groups. A party death during a field ambush, destroyed evidence
   or a convoy's escape fails the mission. Carts stop when the last defender falls. In Dunes,
@@ -562,14 +598,15 @@
 
 - Blight: pump, lanes, Fast-Forward (`0x0264`), the 20 s build countdown (`0x0163` Generic mission timer; estimated for
   3.29.3d), Blight HUD (`0x0266`–`0x0269`, decoded from 3.29.3d readers), all 30
-  towers, themed waves/bosses, the pump's loot explosion (lane monsters' drops burst from it on win or loss; the bank
-  survives a module reload in the instance snapshot and is lost on Gateway restart),
+  towers, themed waves/bosses, the pump's loot explosion (lane monsters' drops, summons included, burst stacked from it
+  on win or loss; the bank survives a module reload in the instance snapshot and is lost on Gateway restart),
   Blighted/Blight-ravaged maps (`AtlasNode 144` `0xf0bc`), all 9 Scarabs, Atlas passives, a Blighted map without a
   layout is given one when put in the map device or when its window opens,
   Cassia (`NpcUsesLeagueFlags`, completion-gated anointing), anointing (`0x007b` `0x28`/`0x00f4`/`0x026b`), Oil
   Extractor, and spores (live-verified on 3.29.3d for Blighted/Blight-ravaged maps, regular map + Scarab, towers, waves,
   chests, Cassia anointing, and Oil Extractor; HUD live check pending).
-  Towers resolve lane counters, timed control and shocked ground; Cassia's Pride distinguishes damage sources.
+  Towers deal their skills' damage at the area level and resolve lane counters, timed control and shocked ground;
+  Cassia's Pride distinguishes damage sources.
   Docs: [Blight](../docs/game/blight.md).
 
 - Simulacrum: five arenas and a 15-wave controller; opening and the wave-start prompt checked in the client.
@@ -811,6 +848,7 @@
   entry capsule, the Bathysphere's staged descent, extraction to the deck's CollectionChest, Dredge) are in
   `Modules/Core/Content/Deepwater`, with its guesses marked G there ([03](../docs/protocol/03-area-and-world.md) §8,
   [12](../docs/protocol/12-quests.md) §5).
+  In co-op, a lantern dropped in darkness moves near a light when possible. Chat explains how to take control.
   Verified live (3.29.3d, 2026-11-19): a Chart's six lanterns, its collapse and ride up, a Voyage's Bathysphere called
   from a capsule and its three-stage descent, the haul on the deck and in the inventory on The Sovereign after a relog,
   the corpses without a GEAL error.

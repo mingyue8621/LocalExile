@@ -26,6 +26,9 @@ public static partial class Game
     internal static double WarcryWaveDelay((int X, int Y) at, (int X, int Y) target, int radius) =>
         radius <= 0 ? 0 : Math.Clamp((double)Dist(at, target) / radius, 0, 1) * WarcryWaveSeconds;
 
+    const ushort InspiringCryBuffRow = 399;
+
+
     public const ushort RallyingCryBuffRow = 1538, SeismicCryBuffRow = 1544, AncestralCryBuffRow = 1545,
         InfernalCryBuffRow = 1540, EnduringCryBuffRow = 1541, BattlemagesCryBuffRow = 1866, VengefulCryBuffRow = 2476;
 
@@ -129,7 +132,7 @@ public static partial class Game
         if (grants is null) return;
         AddWarcryStats(grants, area, now, stats, stats.GetValueOrDefault(Stat.BuffEffectOnSelfPlusPct));
         foreach (var grant in grants)
-            if (grant.Row is VengefulCryBuffRow or EnduringCryBuffRow && grant.Area == area && grant.Until > now)
+            if (grant.Row is VengefulCryBuffRow or EnduringCryBuffRow or InspiringCryBuffRow && grant.Area == area && grant.Until > now)
                 StatsChangeIn(grant.Until - now);
         AddEscalation(grants, area, now, stats);
     }
@@ -172,7 +175,7 @@ public static partial class Game
         grants.RemoveAll(g => g.Until <= now || g.Row == gift.Row && g.Source == gift.Source);
         grants.Add(gift with { ContinuousSince = since });
         double seconds = gift.Until - now;
-        if (gift.Row == VengefulCryBuffRow)
+        if (gift.Row is VengefulCryBuffRow or InspiringCryBuffRow)
         {
             area.Buffs.Set(entity, BuffRows.Spec(gift.Row, gift.Source,
                 gift.Values.ToDictionary(v => v.Key, v => v.Value), seconds));
@@ -180,6 +183,23 @@ public static partial class Game
         }
         uint[]? values = gift.Row == RallyingCryBuffRow ? [.. gift.Values.Select(v => (uint)v.Value)] : null;
         area.Buffs.Set(entity, new Buff(gift.Row, gift.Source, Values: values, U68: Buff.Seconds(seconds)));
+    }
+
+    public static void GrantInspiringCryLocked(Player owner, uint source, IReadOnlyDictionary<uint, int> stats,
+        (int X, int Y) at, int radius, double now, double duration)
+    {
+        if (duration <= 0) return;
+        var gift = new WarcryGrant(owner.Area, InspiringCryBuffRow, source, now + duration,
+            [(Stat.DamagePlusPct, stats.GetValueOrDefault(Stat.DamagePlusPct)),
+             (Stat.BaseManaRegenerationRatePerMinute, stats.GetValueOrDefault(Stat.BaseManaRegenerationRatePerMinute))]);
+        foreach (var recipient in (owner.Instance?.PlayersExcept(owner.Id) ?? []).Prepend(owner))
+        {
+            if (recipient.Area != owner.Area || recipient.Closed || recipient.LeavingArea || recipient.PlayerLife == 0
+                || Dist(recipient.Walk.Position(now), at) > radius) continue;
+            ReceiveWarcry(owner.Area, recipient.Id, WarcryGrants.GetOrCreateValue(recipient), gift, now);
+            MarkPlayerStats(recipient, PlayerStatStep.Sources);
+            UpdateWarcryStats(recipient);
+        }
     }
 
     static WarcryGrant? ActiveSelfEnduringCry(Player player, double now) =>
@@ -329,8 +349,10 @@ public static partial class Game
         if (rallying)
         {
             if (WeaponIn(player, ActiveMainHand(player)) is not { LocalDamage: { } weapon }) return affectedAllies;
+            double increased = (double)playerStats.GetValueOrDefault(Stat.RallyingCryBuffEffectPlusPct)
+                + own.GetValueOrDefault(Stat.RallyingCryBuffEffectPlusPct);
             double fraction = Math.Clamp(power, 0, 30) / 5 * own.GetValueOrDefault(Stat.RallyingCryWeaponDamagePctForAlliesPer5MonsterPower)
-                * Math.Max(0, buffEffect + playerStats.GetValueOrDefault(Stat.RallyingCryBuffEffectPlusPct) / 100d) / 100d;
+                * Math.Max(0, buffEffect + increased / 100d) / 100d;
             if (fraction <= 0) return affectedAllies;
             var values = RallyingCryDamage(weapon, fraction);
             gift = new(player.Area, row, player.Id, now + duration, values, values.Sum(v => (long)v.Value));
@@ -418,6 +440,17 @@ public static partial class Game
         return Math.Max(minimum, ActorScale.Saturate(nearby * (100L + Get(Stat.WarcryMonsterPowerPlusPct)) / 100));
     }
 
+    static void TriggerWarcryTrapsLocked(Player player, (int X, int Y) at, int radius, double now)
+    {
+        foreach (var trap in player.Placed.All.Values)
+        {
+            if (trap.Mine || now < trap.Armed || now < trap.TrapRearmAt || now >= trap.Until
+                || !trap.Landed && now < trap.LandAt || now >= trap.DetonateAt) continue;
+            if (trap.Own.GetValueOrDefault(Stat.TrapCanBeTriggeredByWarcries) != 0 && Dist(trap.At, at) <= radius)
+                trap.DetonateAt = now;
+        }
+    }
+
     public static Task WarcryReleased(Player player, (int X, int Y) at, int radius, int epoch) =>
         WarcryReleased(player, at, radius, epoch, "");
 
@@ -432,6 +465,7 @@ public static partial class Game
             double now = ProjectileWorldTime(player);
             player.RecentEvents.RecordAmount(StatConditions.UsedWarcry, now);
             TriggerEarthshatterSpikesLocked(player, at, radius, now);
+            TriggerWarcryTrapsLocked(player, at, radius, now);
             stats = AreaPlayerStats(player);
             OnWarcryReleasedLocked(player, at, radius, now, effectId, stats);
             GainValourLocked(player, stats, stats.GetValueOrDefault(Stat.BannerGainXResourcesOnWarcry));
@@ -458,7 +492,7 @@ public static partial class Game
                     if (!enemy.Hostile || enemy.Dead || enemy.Life == 0 || enemy.Invulnerable
                         || Dist(enemy.Walk.Position(now), at) > radius) continue;
                     if (debilitate) ApplyDebilitateLocked(player, id, enemy, now, 1);
-                    double until = now + ashMs / 1000d;
+                    double until = now + ashMs / 1000d / enemy.RecipientDebuffRate;
                     if (ashMs <= 0 || enemy.CoveredInAshUntil >= until) continue;
                     enemy.CoveredInAshUntil = until;
                     enemy.PresentationChanged?.Invoke();
@@ -494,7 +528,10 @@ public static partial class Game
                     if (!ReferenceEquals(owner, player) && Dist(owner.Walk.Position(now), at) <= radius
                         && KillOnslaughtOf(owner).Gain(now, nearbyOnslaught) && Marked(owner, PlayerStatStep.Onslaught))
                         (onslaught ??= []).Add(owner);
-                    foreach (var fighter in owner.Summons.Fighters.Values)
+                    if (owner.Companion is { IsPermanent: true } companion && CompanionAliveInArea(owner, companion)
+                        && Dist(companion.Monster.Walk.Position(now), at) <= radius)
+                        companion.WarcryOnslaughtUntil = Math.Max(companion.WarcryOnslaughtUntil, now + nearbyOnslaught);
+                    foreach (var fighter in owner.Summons.Fighters.Values.Concat(owner.Golems.All.Values))
                         if (!fighter.Monster.Hostile && !fighter.Monster.Dead && fighter.Monster.Life > 0
                             && Dist(fighter.Monster.Walk.Position(now), at) <= radius && GolemCurrent(owner, fighter))
                             GainMinionOnslaughtLocked(owner, fighter, now, nearbyOnslaught);
@@ -739,24 +776,25 @@ public static partial class Game
                     var resisted = MitigateMonsterHit(m, contact, now, PenetrationAgainst(player, targetId, now, penetration),
                         cannotPenetrate, lowestElemental, invertElemental: invert);
                     int witheredElemental = WitheredElementalHitTaken(m, player.Id, now, witherElementalPerStack);
-                    uint lifeBefore = m.Life;
                     int damage = MonsterTakesMitigated(m, resisted, false, now, random: rng, additionalElementalTakenPct: witheredElemental);
                     int criticalMultiplier = 100;
                     if (critical)
                     {
                         int multiplier = CriticalHitMultiplier(DamageModel.BaseCriticalStrikeMultiplier
                             + (long)Get(Stat.BaseCriticalStrikeMultiplierPlus), stats, null);
-                        criticalMultiplier = CriticalMultiplierOn(m, multiplier, now, stats, null);
+                        criticalMultiplier = CriticalMultiplierOn(m, multiplier, now, stats, null, player);
                         damage = DamageModel.CriticalDamage(damage, criticalMultiplier);
                     }
                     var taken = new HitTakenRules(0, witheredElemental, false);
                     int chaosDamage = MonsterHitChaosDamage(m, resisted, false, now, damage, taken);
                     void LeechFromExplosion() => LeechOnHitTargetLocked(player, m,
                         MonsterTakenComponents(m, resisted, spell: false, now, taken), damage, leech!, targetId, critical: critical);
-                    var cull = Cull.Of(stats, null, critical, spell: false, weaponHit: false);
+                    var rolledStun = SecondaryExplosionStun(player, -1, m, damage, resisted, critical, stats, null, true);
+                    var cull = StunCullsLocked(ref rolledStun, Cull.Of(stats, null, critical, spell: false, weaponHit: false),
+                        m, stats, null, now, rng);
                     if (ApplyTypedMonsterHitLocked(player, m, damage, chaosDamage, playerStats: stats, cull: cull, critical: critical,
                         onAccepted: leech is null ? null : LeechFromExplosion, breakdown: resisted) is not { } applied) continue;
-                    StunHit? stun = null;
+                    StunHit? stun = damage > 0 ? rolledStun : null;
                     if (applied.Life > 0 && damage > 0)
                     {
                         var poisonOnTarget = default(MonsterPoisons.Settings);
@@ -770,7 +808,6 @@ public static partial class Game
                         ApplySecondaryExplosionOnHitLocked(player, targetId, m, resisted, critical, criticalMultiplier,
                             stats, null, -1, true, centreNow, now, rng, poisonOnTarget, blind);
                         SecondaryExplosionIgnite(player, targetId, m, igniteOnTarget, contact, critical, now, stats, null, true);
-                        stun = SecondaryExplosionStun(player, -1, m, damage, resisted, critical, stats, null, lifeBefore, true);
                     }
                     if (applied.StageStarts)
                     {

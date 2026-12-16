@@ -7,6 +7,8 @@ public sealed partial class Player
     // "Gain Physical Damage Immunity for X seconds on Rampage" and "Phasing for X seconds on Rampage" thresholds.
     public double PhysicalImmunityUntil;
     public double PhasingUntil;
+    public double WitheringStepPhasingUntil;
+    public double TimedPhasingUntil => Math.Max(PhasingUntil, WitheringStepPhasingUntil);
     // Elusive: the buff starts at 100% + elusive effect and loses 20% of base effect per second; it cannot be
     // refreshed while running.
     public double ElusiveStart;
@@ -19,7 +21,8 @@ public sealed partial class Player
     public int ElusiveEffectPercent = -1;
     public bool IsElusive => ElusiveUntil > Clock.Elapsed.TotalSeconds;
     public bool SourcePhasing;
-    public bool IsPhasing => SourcePhasing || Phasing || (PhasingUntil > 0 && PhasingUntil > Clock.Elapsed.TotalSeconds) || Reservations.CatPhasing;
+    public bool IsPhasing => IsPhasingAt(Clock.Elapsed.TotalSeconds);
+    public bool IsPhasingAt(double now) => SourcePhasing || Phasing || (TimedPhasingUntil > 0 && TimedPhasingUntil > now) || Reservations.CatPhasing;
     public ITransientCombatState? OwnedCombatState;
     public ConnectionWorker OwnedCombatWorker { get; } = new("owned-combat");
     public HashSet<uint> RetiredCombatObjects { get; } = [];
@@ -28,6 +31,9 @@ public sealed partial class Player
     // while current_rampage_stacks (every kill) goes as one partial stat update.
     public (int Active, int Damage, int Movement, int Rarity, int Area, int AttackSpeed)? SentRampageStat;
     public int SentRampageStacks;
+    // The streak microtransactions show (Killstreak.cs), and the state the client was sent last.
+    public RampageState Killstreak { get; } = new([]);
+    public RampageState.Value SentKillstreak;
     // Explosion art budget: a burst of kill explosions should not create an effect object for every corpse.
     public double ExplosionArtWindow;
     public int ExplosionArtCount;
@@ -68,6 +74,7 @@ public sealed partial class Player
         // The buffs the Buffs component shows on the player end with it (each system states its own again).
         Frames.Area?.Buffs.ClearAll(Id);
         SourcePhasing = false;
+        WitheringStepPhasingUntil = 0;
         VaalUseState = null;
         // Winter Orb's orb ends with the area, the death or the load that retires the connection's combat work.
         WinterOrbState = null;
@@ -82,6 +89,7 @@ public sealed partial class Player
         SentRampage = default;
         SentRampageStat = null;
         SentRampageStacks = 0;
+        Killstreak.Clear();
         ExplosionArtWindow = 0;
         ExplosionArtCount = 0;
         // Soul Eater's souls end with the area (a new one starts empty) and at death (its buff is CancelOnDeath).

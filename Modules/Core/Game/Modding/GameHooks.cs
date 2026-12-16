@@ -7,6 +7,9 @@ using GameServer.Core.Protocol.Instance;
 /// </summary>
 public static class GameHooks
 {
+    /// <summary>Presentation accompanying an ActorOnKill record, including nonlethal releases.</summary>
+    public static readonly GameEvent<Action<Game.KillPresentation>> ActorKill = new();
+
     /// <summary>Authorise a server-held crafting currency for this specific source slot. The returned callback
     /// runs only after the spend commits, including a use that destroys the target. Null keeps the slot sealed.</summary>
     public static readonly GameEvent<Func<Player, ItemMoves.Spot, InventoryItem, Func<Task>?>> HeldCurrency = new();
@@ -156,5 +159,27 @@ public static class GameHooks
         var runtime = ServerLeagues.Resolve(null, league, GameServer.Core.Accounts.LeagueCatalog.Startup);
         foreach (var (owner, run) in MapAtlas.Subscribers(runtime))
             GameEventOwners.Guard(owner, nameof(MapAtlas), () => run(league, map, nodes, atlas));
+    }
+
+    /// <summary>How far from the player, in cells (10 cells = 1 m), gold on the ground is picked up by itself: receives
+    /// the radius (<see cref="SystemSettings.GoldAutoLootRadius"/>) and returns the one to use, 0 to 1000; several
+    /// subscribers chain.</summary>
+    public static readonly GameEvent<Func<Player, double, double>> GoldAutoLootRadius = new();
+
+    internal const double MaxGoldAutoLootRadius = 1000;
+
+    internal static double ResolveGoldAutoLootRadius(Player player) =>
+        GoldAutoLootRadius.Any ? ResolveGoldAutoLootRadiusCore(player, SystemSettings.Default.GoldAutoLootRadius)
+            : SystemSettings.Default.GoldAutoLootRadius;
+
+    static double ResolveGoldAutoLootRadiusCore(Player player, double radius)
+    {
+        foreach (var (owner, run) in GoldAutoLootRadius.Subscribers(player))
+            GameEventOwners.Guard(owner, nameof(GoldAutoLootRadius), () =>
+            {
+                double next = run(player, radius);
+                if (double.IsFinite(next)) radius = Math.Clamp(next, 0, MaxGoldAutoLootRadius);
+            });
+        return Math.Clamp(radius, 0, MaxGoldAutoLootRadius);
     }
 }

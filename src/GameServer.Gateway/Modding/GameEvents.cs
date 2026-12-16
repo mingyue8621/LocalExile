@@ -401,6 +401,17 @@ public static class GameEvents
     /// <summary>The player changed a cosmetic slot or skill-gem cosmetic.</summary>
     public static readonly GameEvent<Func<CosmeticChange, Task>> CosmeticChanged = new();
 
+    /// <summary>Tracked microtransaction statistics changed for the player's account: the owned MTX record ids whose
+    /// displayed counter values should be sent again. Runs on the kill/pickup path, so subscribers only mark work.</summary>
+    public static readonly GameEvent<Action<Player, IReadOnlyList<uint>>> TrackerStatsChanged = new();
+
+    public static void RunTrackerStatsChanged(Player player, IReadOnlyList<uint> recordIds)
+    {
+        if (!TrackerStatsChanged.Any || recordIds.Count == 0) return;
+        foreach (var (owner, run) in TrackerStatsChanged.Subscribers(player))
+            GameEventOwners.Guard(owner, nameof(TrackerStatsChanged), () => run(player, recordIds));
+    }
+
     /// <summary>A new character was created on Auth, before S→C 0x15 / 0x13 and first area assignment.
     /// Subscribers may override <see cref="CharacterCreatedContext.StartingAreaId"/>, <see cref="CharacterCreatedContext.StartingLevel"/>,
     /// or <see cref="CharacterCreatedContext.SuppressStartKit"/>.</summary>
@@ -653,10 +664,38 @@ public static class GameEvents
         return item;
     }
 
+    /// <summary>A newly dropped ground item (a monster's or container's, not one a player dropped): true when a subscriber
+    /// consumes it, so it never lies on the ground. The first subscriber that answers decides. Runs once per drop, so keep
+    /// it cheap.</summary>
+    public static readonly GameEvent<Func<Player, WorldItemObject, bool>> GroundItemClaiming = new();
+
+    public static bool ClaimGroundItem(Player player, WorldItemObject item)
+    {
+        if (!GroundItemClaiming.Any) return false;
+        foreach (var (owner, run) in GroundItemClaiming.Subscribers(player))
+        {
+            bool claimed = false;
+            if (GameEventOwners.Guard(owner, nameof(GroundItemClaiming), () => claimed = run(player, item)) && claimed)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>A newly dropped ground item (a monster's or container's, not one a player dropped): the player it is allocated
     /// to for a while, and for how long, or null to leave it free for all. The first subscriber that answers decides.
     /// Runs once per drop, so keep it cheap.</summary>
     public static readonly GameEvent<Func<Player, WorldItemObject, GroundAllocation?>> GroundItemAllocating = new();
+
+    /// <summary>A ground item or gold pile was picked up: the item and how many units went into the player's inventory.
+    /// Raised after the pickup commits; listeners must not block the pickup.</summary>
+    public static readonly GameEvent<Func<Player, Item, int, Task>> GroundItemPicked = new();
+
+    public static async Task RunGroundItemPicked(Player player, Item item, int quantity)
+    {
+        if (!GroundItemPicked.Any) return;
+        foreach (var (owner, run) in GroundItemPicked.Subscribers(player))
+            await GameEventOwners.Guard(owner, nameof(GroundItemPicked), () => run(player, item, quantity));
+    }
 
     public static GroundAllocation? AllocateGroundItem(Player player, WorldItemObject item)
     {
@@ -1288,8 +1327,19 @@ public static class GameEvents
     /// <summary>Whether an NPC opts into NPCTalk league quest flag filtering, automatic conversation matching, and
     /// league-flag updates (<c>__col15/__col16/__col17/__col18</c>); false leaves other NPCs untouched.</summary>
     public static readonly GameEvent<Func<Player, NpcCatalog.Npc, bool>> NpcUsesLeagueFlags = new();
+    /// <summary>The content data (<see cref="Item.ContentData"/>) a new item of this base starts with, for a base that is
+    /// nothing without it; null when the base is not this subscriber's. <see cref="ItemCatalog.Create"/> has no
+    /// connection, so every subscriber is asked and the first answer is used.</summary>
+    public static readonly GameEvent<Func<ItemCatalog.BaseType, Random, IReadOnlyDictionary<string, string>?>> NewItemContent = new();
+    /// <summary>A new item of a base whose typed component the client cannot read empty (a Heist Blueprint's wings),
+    /// completed with that data; null when the base is not this subscriber's. Asked by <see cref="ItemCatalog.Create"/>
+    /// like <see cref="NewItemContent"/>; the first answer is used.</summary>
+    public static readonly GameEvent<Func<ItemCatalog.BaseType, Item, Random, Item?>> NewItemCompleted = new();
     /// <summary>A read of client messages was handled.</summary>
     public static readonly GameEvent<Func<Player, IReadOnlyList<ushort>, Task>> MessagesHandled = new();
+    /// <summary>C→S 0x31: the player clicked the level-up "+" of the gem in that socket. Runs after the server handled the
+    /// click, whether or not the gem levelled.</summary>
+    public static readonly GameEvent<Func<Player, InstanceItems.SocketGem, Task>> GemLevelUpClicked = new();
     public static readonly GameEvent<Func<Player, InstanceItems.PickUpItem, Task<bool>>> InventoryPick = new();
     public static readonly GameEvent<Func<Player, InstanceItems.PlaceItem, Task<bool>>> InventoryPlace = new();
     /// <summary>C→S 0x00e1 with tab 0xffff: stores an inventory item directly into the league locker matching the affinity
@@ -1341,6 +1391,24 @@ public static class GameEvents
     public static readonly GameEvent<Func<Player, string?, ushort, (int X, int Y), Func<bool>, bool?>> SkillCast = new();
     /// <summary>A currency used; true when it was this module's.</summary>
     public static readonly GameEvent<Func<Player, byte, InventoryItem, ItemCatalog.BaseType, Task<bool>>> ItemUse = new();
+    /// <summary>How many of an item type one cell of a slotted stash tab holds (the currency, essence, fragment, delve,
+    /// blight, delirium, ultimatum… tabs): the StashType row, the item type's HASH32 and the limit so far
+    /// (CurrencyItems.CurrencyTab_StackSize, else <see cref="StashRules.SlotStack"/>). A subscriber returns the limit it
+    /// wants, at most 65,535 (the item's stack size is a u16 on the wire). A stash belongs to an account, not a
+    /// connection: every subscriber runs, whatever its leagues. Stacks saved above a lowered limit stay as they are.
+    /// It may run while the stash is locked, so a subscriber only computes the limit.</summary>
+    public static readonly GameEvent<Func<byte, uint, ushort, ushort>> StashStackLimit = new();
+    /// <summary>A stash tab type's grid: the StashType row and its size so far (<see cref="AccountStash.Types"/>). The
+    /// client is sent the grid with the tab (S→C 0xc0), and an item outside it is moved to a normal tab when the stash
+    /// loads. Only for tabs without a slot per item type (the Flask and Gem tabs): a slotted tab's slots are cells of its
+    /// grid. Every subscriber runs, whatever its leagues; a change applies from the next time a tab's grid is read.
+    /// It may run while the stash is locked, so a subscriber only computes the grid.</summary>
+    public static readonly GameEvent<Func<byte, (byte Width, byte Height), (byte Width, byte Height)>> StashTabGrid = new();
+    /// <summary>Tabs a Ctrl + click deposit tries first for an item, before the tab the client chose: the affinity tab it
+    /// named (C→S 0xe1) or the tab shown (0xe0). The player, the stash it goes into and the item; a subscriber returns the
+    /// tabs, each with the StashTabAffinityId row it matched (the client is told it in S→C 0xd5), or null for none. The
+    /// tabs of every subscriber are tried in turn; one without room is passed over, and the client's choice comes last.</summary>
+    public static readonly GameEvent<Func<Player, AccountStash, Item, IReadOnlyList<(int Tab, byte Affinity)>?>> StashDepositTabs = new();
     /// <summary>A warcry with open_nearby_chests_on_warcry went off: a module opens its chests within the radius (cells).</summary>
     public static readonly GameEvent<Func<Player, (int X, int Y), int, Task>> ChestsOpened = new();
     /// <summary>A player's skill hit or projectile landed at a point: the breakables (barrels, pots, urns) within the
@@ -1616,6 +1684,27 @@ public static class GameEvents
         return sources;
     }
 
+    /// <summary>A slotted stash tab's stack limit after <see cref="StashStackLimit"/>'s subscribers, at least 1.</summary>
+    public static ushort WithStashStackLimit(byte tabType, uint itemType, ushort limit)
+    {
+        foreach (var subscriber in StashStackLimit.Snapshot)
+            GameEventOwners.Guard(subscriber.Owner, nameof(StashStackLimit), () =>
+                limit = Math.Max((ushort)1, subscriber.Run(tabType, itemType, limit)));
+        return Math.Max((ushort)1, limit);
+    }
+
+    /// <summary>A stash tab type's grid after <see cref="StashTabGrid"/>'s subscribers, at least 1 × 1.</summary>
+    public static (byte Width, byte Height) WithStashTabGrid(byte tabType, (byte Width, byte Height) grid)
+    {
+        foreach (var subscriber in StashTabGrid.Snapshot)
+            GameEventOwners.Guard(subscriber.Owner, nameof(StashTabGrid), () =>
+            {
+                var next = subscriber.Run(tabType, grid);
+                grid = (Math.Max((byte)1, next.Width), Math.Max((byte)1, next.Height));
+            });
+        return (Math.Max((byte)1, grid.Width), Math.Max((byte)1, grid.Height));
+    }
+
     public static DamagePacket WithAttackHit(DamagePacket hit, Func<uint, int> get)
     {
         foreach (var subscriber in AttackHit.Snapshot) hit = subscriber.Run(hit, get);
@@ -1689,6 +1778,28 @@ public static class GameEvents
             await GameEventOwners.Guard(owner, nameof(MapCompleted), () => run(player));
     }
 
+    public static Item CompleteNewItem(ItemCatalog.BaseType type, Item item, Random random)
+    {
+        foreach (var subscriber in NewItemCompleted.Snapshot)
+        {
+            Item? answer = null;
+            GameEventOwners.Guard(subscriber.Owner, nameof(NewItemCompleted), () => answer = subscriber.Run(type, item, random));
+            if (answer is not null) return answer;
+        }
+        return item;
+    }
+
+    public static IReadOnlyDictionary<string, string>? ContentOfNewItem(ItemCatalog.BaseType type, Random random)
+    {
+        foreach (var subscriber in NewItemContent.Snapshot)
+        {
+            IReadOnlyDictionary<string, string>? answer = null;
+            GameEventOwners.Guard(subscriber.Owner, nameof(NewItemContent), () => answer = subscriber.Run(type, random));
+            if (answer is not null) return answer;
+        }
+        return null;
+    }
+
     public static bool UsesNpcLeagueFlags(Player player, NpcCatalog.Npc npc)
     {
         foreach (var (owner, run) in NpcUsesLeagueFlags.Subscribers(player))
@@ -1698,6 +1809,17 @@ public static class GameEvents
             if (answer) return true;
         }
         return false;
+    }
+
+    public static Task RunGemLevelUpClicked(Player player, InstanceItems.SocketGem gem) =>
+        !GemLevelUpClicked.Any || player.Closed || player.LeavingArea
+            ? Task.CompletedTask
+            : RunGemLevelUpClickedCore(player, gem);
+
+    static async Task RunGemLevelUpClickedCore(Player player, InstanceItems.SocketGem gem)
+    {
+        foreach (var (owner, run) in GemLevelUpClicked.Subscribers(player))
+            await GameEventOwners.Guard(owner, nameof(GemLevelUpClicked), () => run(player, gem));
     }
 
     public static async Task RunMessagesHandled(Player player, IReadOnlyList<ushort> ids)
@@ -2130,7 +2252,7 @@ public static class GameEvents
         public ItemLeagueScope(Player player)
         {
             if (ItemExtraMods.Any || ItemModsWire.Any || GemLevelStats.Any || Quantities.HasOverrides
-                || GameData.HasFxOverlays || StatConditions.HasOverlays)
+                || GameData.HasFxOverlays || StatConditions.HasOverlays || ChargeEffects.HasOverlays)
             {
                 var current = CurrentLeague();
                 if (current is null || !ReferenceEquals(current, Program.LeagueFor(player)))
@@ -2336,6 +2458,20 @@ public static class GameEvents
                 return answer;
         }
         return "";
+    }
+
+    /// <summary>The tabs <see cref="StashDepositTabs"/>'s subscribers put first for this deposit, in order.</summary>
+    public static IReadOnlyList<(int Tab, byte Affinity)> DepositTabsFor(Player player, AccountStash stash, Item item)
+    {
+        if (!StashDepositTabs.Any) return [];
+        List<(int Tab, byte Affinity)>? tabs = null;
+        foreach (var (owner, run) in StashDepositTabs.Subscribers(player))
+        {
+            IReadOnlyList<(int Tab, byte Affinity)>? some = null;
+            if (GameEventOwners.Guard(owner, nameof(StashDepositTabs), () => some = run(player, stash, item)) && some is { Count: > 0 })
+                (tabs ??= []).AddRange(some);
+        }
+        return tabs ?? [];
     }
 
     public static bool CanManageGuildStash(Player player)

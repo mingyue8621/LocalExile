@@ -253,7 +253,7 @@ public static partial class Game
         if (durationMs <= 0) durationMs = 3000;
         double duration = Math.Max(0.5, durationMs / 1000.0);
         double damageFactor = TawhoaDamageFactor(playerStats, own);
-        double attackSeconds = Math.Max(0.15, SupportedAttackSeconds(player, skillId));
+        double attackSeconds = Math.Max(0.15, SupportedAttackSecondsFor(player, skillId, null, selfUsed: false));
         double contact = GemAttackContactDelay(player, gem.Effect, attackSeconds, out _, out _);
 
         var spawnAt = player.Layout.WalkableFor(from.X, from.Y, 0) ? from : player.Walk.Position(AreaTime(player));
@@ -348,7 +348,7 @@ public static partial class Game
                 var accuracy = SupportedAccuracy(player, skillId, AttackHand.Main);
                 var pen = Penetration.Of(playerStats, Stats, attack: true, skillStats, local);
                 var ailmentStats = WithWeaponAilmentStats(skillStats, local);
-                var resMods = HitResistMods(playerStats, skillStats);
+                var resMods = HitResistMods(playerStats, skillStats, local);
                 int critMult = SupportedCriticalMultiplier(player, skillId);
                 var impale = WeaponImpaleRules(playerStats, Stats, attack: true, skillStats, weapon);
                 var critImpale = WeaponImpaleRules(playerStats, Stats, attack: true, skillStats, weapon, critical: true);
@@ -439,7 +439,7 @@ public static partial class Game
                     rolled = targetRoll.CompleteCriticalMultiplier(rolled, AreaRng(player), critical, criticalDoubleDamage, lightningLuck);
                     rolled = HitRollModifiers.ApplyStrikeDamage(rolled, critical, playerStats);
                     int sourceMultiplier = CriticalMultiplierWithWeapon(critMult, m, local);
-                    int multiplier = CriticalMultiplierOn(m, sourceMultiplier, now, playerStats, skillStats);
+                    int multiplier = CriticalMultiplierOn(m, sourceMultiplier, now, playerStats, skillStats, player, local);
                     var (damage, _, mitigated, takenRules) = ResolveMonsterHit(m, rolled, critical, attack: true, now, resMods, pen,
                         targetRoll.InvertsResistance(AreaRng(player)), AreaRng(player));
                     if (critical) damage = DamageModel.CriticalDamage(damage, multiplier);
@@ -449,13 +449,13 @@ public static partial class Game
                     if (blockedPct > 0)
                     {
                         ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now, allyAt: origin,
-                            cannotKill: Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).CannotKill,
+                            cannotKill: Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).PreventsKill(m, now),
                             byMinion: true, skillStats: skillStats);
                         continue;
                     }
                     int directDamage = damage;
                     var impaleResult = WithImpaleHitLocked(player, m, damage, rolled, critical,
-                        sourceMultiplier + LifeCriticalMultiplier(m, playerStats, skillStats), critical ? critImpale : impale, splashScale);
+                        sourceMultiplier + ImpaleCriticalBonus(m, playerStats, skillStats, now, player), critical ? critImpale : impale, splashScale);
                     damage = impaleResult.Damage;
                     ulong impaleToken = impaleResult.Applied ? m.Impale.LastStoredToken : 0;
                     var stun = OwnerStun(player, gem.Effect, m, damage, mitigated, melee: true, spell: false, critical, playerStats, skillStats);

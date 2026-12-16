@@ -105,6 +105,8 @@ public static class GatewayProjectileSkillProfiles
                 ContactAreaOnForceWall = clustering,
                 ContactArea = new("kinetic-blast", 0, count, Multiplier: Math.Max(0, multiplier))
                     { SectorPlacement = true, RespectTerrain = true, ExcludeContactTarget = true,
+                        NativePlacementRandom = KineticBlastPlacementRandom, IncludeTargetSize = true, RequireOpenAreaEndpoint = true,
+                        CentreOnContactTargetBelowSize = 5,
                         Delay = ProjectileRuntime.Time(ClusterDelaySeconds),
                         Interval = ProjectileRuntime.Time(ClusterIntervalSeconds),
                         UpdateTimer = true, PlacementAttempts = ClusterPlacementAttempts,
@@ -307,7 +309,7 @@ public static class GatewayProjectileSkillProfiles
 
         // Arrow Nova's payload and circular volley. The child count keeps this stage's base count; the shared modifier
         // pass below adds the skill's and the support's extra arrows to it.
-        if (get(Stat.ProjectilesRain) != 0 || get(Stat.SkillIsRainSkill) != 0) p = ArrowNovaChildren(p);
+        if (get(Stat.ProjectilesRain) != 0 || get(Stat.SkillIsRainSkill) != 0) p = ArrowNovaChildren(p, effect == "TornadoShotAltX");
 
         // These player stats belong to a particular active skill, including its transfigured variants.
         int extraProjectiles = effect switch
@@ -319,6 +321,8 @@ public static class GatewayProjectileSkillProfiles
             "BlazingSalvo" or "BlazingSalvoRoyale" => get(Stat.BlazingSalvoNumberOfAdditionalProjectiles),
             "ForbiddenRite" or "ForbiddenRiteAltX" => get(Stat.ForbiddenRiteNumberOfAdditionalProjectiles),
             "SoulrendAltY" => Math.Max(0, get(Stat.BaseNumberOfProjectilesInSpiralNova) - 1),
+            "VaalFireball" when get(Stat.ModifiersToNumberOfProjectilesInsteadApplyToSplitting) != 0
+                => Math.Max(0, get(Stat.BaseNumberOfProjectilesInSpiralNova) - 1),
             // The Split Arrow helmet enchant is a named active-skill input: the ordinary and Vaal gems add arrows;
             // Split Arrow of Splitting converts the same count into split targets through the pass below.
             "SplitArrow" or "SplitArrowAltX" or "SplitArrowAltY" or "VaalSplitArrow"
@@ -327,7 +331,9 @@ public static class GatewayProjectileSkillProfiles
                 => get(Stat.SparkNumOfAdditionalProjectiles),
             _ => 0
         };
-        int pierce = IsIceShot(effect) ? get(Stat.IceShotPiercePlus) : 0;
+        int pierce = IsIceShot(effect) ? get(Stat.IceShotPiercePlus)
+            : effect is "LancingSteel" or "LancingSteelAltX" ? get(Stat.PrimaryProjectileBaseTargetsToPiercePlus)
+            : 0;
         bool nova = effect switch
         {
             "Spark" or "SparkAltX" or "SparkAltY" or "VaalSpark" => get(Stat.SparkProjectilesNova) != 0,
@@ -485,13 +491,13 @@ public static class GatewayProjectileSkillProfiles
             Pierce = parent.Pierce, Fork = parent.Fork, Chain = parent.Chain, Split = 0,
             ForkExtraProjectileChancePercent = parent.ForkExtraProjectileChancePercent,
             CannotPierce = parent.CannotPierce, CannotFork = parent.CannotFork, CannotChain = parent.CannotChain,
-            CannotSplit = true,
+            CannotSplit = parent.CannotSplit,
             Returns = false, ReturnChancePercent = 0, ReturnRolls = null, CannotReturn = true,
             EndEmission = null, TravelEmission = null, Pulse = null,
             EndArea = null, EndAreaReasons = null, EndAreaOnReturnTurnaround = false, ContactArea = null,
             ContactTargets = null, Lobbed = false, Legs = null, LegLeash = 0, GroundChains = 0,
             FormChange = null, SplitForm = null, SplitOnTerrain = false,
-            HideVisual = true
+            HideVisual = true, SkipDeniedContacts = true, RememberMissedContacts = true
         };
         return parent with
         {
@@ -516,8 +522,15 @@ public static class GatewayProjectileSkillProfiles
     }
 
     static ProjectileVector TornadoShotBaseDirection(ProjectileEntity parent) =>
-        TornadoShotBaseDirection(parent.Use.Sequence, (uint)(2 + parent.VolleyIndex), parent.Use.Owner.Id,
+        TornadoShotBaseDirection(parent.Use.Sequence, (uint)(2 + parent.ContinuationIndex), parent.Use.Owner.Id,
             parent.Use.RepeatsLeft);
+
+    static Func<float> KineticBlastPlacementRandom(ProjectileEntity source, int index)
+    {
+        var random = new AnimationVariantSelector.NativeRandom([source.Use.Sequence, (byte)(index + 2),
+            source.Use.Owner.Id, source.Use.RepeatsLeft, 0, 0, 0, 0]);
+        return () => TornadoBounded(ref random, 2001) / 2000f;
+    }
 
     // The native bounded draw (0x1404d0990): reject the incomplete top bucket, then take the remainder.
     static uint TornadoBounded(ref AnimationVariantSelector.NativeRandom random, uint exclusiveMax)
@@ -534,7 +547,7 @@ public static class GatewayProjectileSkillProfiles
     // that lands at the aim and releases the skill's whole volley in a circle from there. Frida 2026-11-04 (Split
     // Arrow, 18 arrows): all children started on one cell and the directions were exactly 20 degrees apart, the first
     // on the aim ray; the client drew both the payload and the children, and the payload dealt no damage.
-    static ProjectileProfile ArrowNovaChildren(ProjectileProfile parent)
+    static ProjectileProfile ArrowNovaChildren(ProjectileProfile parent, bool cloudburst)
     {
         var child = parent with
         {
@@ -562,7 +575,7 @@ public static class GatewayProjectileSkillProfiles
             // The first ray is the aim direction. Keep the circular release inside one server tick.
             EndEmission = new(child, Radial: true)
             {
-                Delay = ProjectileRuntime.Time(0.221),
+                Delay = ProjectileRuntime.Time(cloudburst ? 0.250 : 0.221),
                 LaunchWindow = ProjectileRuntime.TickQuanta,
             }
         };

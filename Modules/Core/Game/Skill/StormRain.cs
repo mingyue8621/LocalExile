@@ -40,7 +40,8 @@ public static partial class Game
         int Radius(int basis) => SkillArea.Radius(basis, area.GetValueOrDefault, spell: false);
         int radius = Radius(10);
         int halfWidth = Radius(6);
-        int speed = RainOfArrowsFallSpeed(player, skill, playerStats, own, shot.FromTotem);
+        int speed = RainOfArrowsFallSpeed(player, skill, playerStats, own, shot.FromTotem,
+            selfUsed: !shot.Mirage && !shot.FromTotem && !shot.FromTrapOrMine);
         double fallTime = 100d / (100 + Math.Max(-99, speed));
         long now = session.Runtime.Now;
         // 3.29.3c PrismaticRain uses a .30 s delay before the first arrow falls, a .25 s fall
@@ -82,10 +83,12 @@ public static partial class Game
         foreach (var (point, step) in StormRainLandings(use, count, spread, Clear))
         {
             var landing = session.StormRainArrowNear(point) ? Separate(point, shift.Range(0, MathF.Tau)) : point;
-            session.Runtime.Schedule(landAt + step * spacing, () =>
+            long due = landAt + step * spacing;
+            var queued = session.PrepareLanding(use, landing, radius, step, due);
+            session.Runtime.Schedule(due, () =>
             {
+                session.Land(use, landing, new("Storm Rain landing", radius), queued);
                 if (!session.Active || player.PlayerLife == 0) return;
-                session.RainImpact(use, landing, new("Storm Rain landing", radius));
                 if (shot.Mirage || shot.FromTrapOrMine || shot.FromTotem)
                     session.RainArt(landing, Art.Animated("storm_rain_impact", 0), .75, radius);
                 session.PlantStormRain(landing, (float)facing, use, plan);

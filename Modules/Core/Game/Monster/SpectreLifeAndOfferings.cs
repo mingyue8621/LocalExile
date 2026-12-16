@@ -4,7 +4,40 @@ using GameServer.Core.World;
 public static partial class Game
 {
     const int SpectreFireOffering = 5543, SpectreChaosOffering = 5545, JudgementSkeletonAura = 6860;
-    const int SpectreAidRadius = 60;
+    const int SpectreAidRadius = 60, SpectreInfernomageBuff = 6824;
+
+    static bool TryReserveSpectreInfernomageBuffLocked(Player player, GolemState.Golem spectre, (int X, int Y) at, double now)
+    {
+        if (spectre.Abilities.FirstOrDefault(a => a.Effect == SpectreInfernomageBuff && GolemReady(spectre, a, now)) is not { } spell)
+            return false;
+        var target = AreaPlayers(player).SelectMany(owner => UtilityFighters(owner)
+                .Where(ally => InfernomageBuffTarget(player, spectre, owner, ally, at, now)))
+            .OrderBy(ally => Dist(at, ally.Monster.Walk.Position(now))).ThenBy(ally => ally.Id).FirstOrDefault();
+        if (target is null) return false;
+        GolemReserveLocked(player, spectre, spell, target.Id, target.Monster, target.Monster.Walk.Position(now), now);
+        return true;
+    }
+
+    static bool InfernomageBuffTarget(Player player, GolemState.Golem spectre, Player owner,
+        GolemState.Golem ally, (int X, int Y) at, double now) =>
+        ReferenceEquals(owner.Area, player.Area) && !ReferenceEquals(ally, spectre)
+        && !ally.Monster.Hostile && !ally.Monster.Dead && ally.Monster.Life > 0 && !ally.Monster.EntranceGrace
+        && owner.PlayerLife > 0 && GolemCurrent(owner, ally)
+        && Dist(at, ally.Monster.Walk.Position(now)) <= MonsterSkills.MonsterAllyBuffRange;
+
+    static void ReleaseSpectreInfernomageBuffLocked(Player player, GolemState.Golem spectre, GolemState.Action action, double now)
+    {
+        if (MonsterSkills.UseOf(SkillsFor(player), SpectreInfernomageBuff, spectre.Monster.Level) is not { BuffRow: > 0 } buff)
+            return;
+        var at = spectre.Monster.Walk.Position(now);
+        foreach (var owner in AreaPlayers(player))
+        {
+            if (OwnedFighter(owner, action.Target) is not { } ally || !ReferenceEquals(ally.Monster, action.Victim)
+                || !InfernomageBuffTarget(player, spectre, owner, ally, at, now)) continue;
+            AddMinionStatBuff(owner, ally, spectre, buff.BuffRow, spectre.Id, buff.Stats, buff.Seconds);
+            return;
+        }
+    }
     // ItemisedCorpse specifies the 20% exhaustion threshold and the share healed. Spell cost and recovery rate are
     // modelled estimates until the native AI values can be measured.
     const int SanguimancerSpellLifeCostPct = 10, SanguimancerExhaustedLifePct = 20, SanguimancerRecoveryPctPerSecond = 20;
@@ -37,7 +70,8 @@ public static partial class Game
             void Heal(Player recipient)
             {
                 if (recipient.PlayerLife > 0 && recipient.PlayerLife < recipient.PlayerUnreservedLife
-                    && Dist(recipient.Walk.Position(now), at) <= SpectreAidRadius)
+                    && Dist(recipient.Walk.Position(now), at) <= SpectreAidRadius
+                && !LifeRecovery.NonLeechBlocked(PlayerStatValues(recipient).GetValueOrDefault))
                 {
                     double carry = 0;
                     recipient.PlayerLife = PetrifiedBlood.RecoverLife(recipient, recipient.PlayerLife, healing, ref carry);
@@ -115,9 +149,14 @@ public static partial class Game
         Stat.AttackMinimumAddedChaosDamage, Stat.AttackMaximumAddedChaosDamage,
     ];
 
-    static void AddSpectreSkeletonDamage(Player player, GolemState.Golem recipient, Dictionary<uint, int> stats, double now)
+    const int SpiderMatriarchBuff = 6862;
+    const int SpiderMatriarchRadius = 80;
+    static readonly uint[] SpiderMatriarchAttackDamage = [Stat.AttackMinimumAddedChaosDamage, Stat.AttackMaximumAddedChaosDamage];
+
+    static void AddSpectreFamilyDamage(Player player, GolemState.Golem recipient, Dictionary<uint, int> stats,
+        double now, int effect, int variety, int perfectVariety, int radius, uint[] damageStats, bool eligible)
     {
-        if (recipient.Definition.Kind is not ("Skeleton" or "VaalSkeleton" or "SpectreSkeleton")) return;
+        if (!eligible) return;
         var at = recipient.Monster.Walk.Position(now);
         GolemState.Ability? strongest = null;
         int largest = 0;
@@ -125,17 +164,18 @@ public static partial class Game
         foreach (var peer in player.Instance.PlayersExcept(player.Id))
             if (ReferenceEquals(peer.Area, player.Area)) Include(peer);
         if (strongest is null) return;
-        foreach (var key in JudgementAttackDamage)
+        foreach (var key in damageStats)
             stats[key] = ActorScale.Saturate((long)stats.GetValueOrDefault(key) + GolemStat(strongest.Stats, key));
 
         void Include(Player owner)
         {
             foreach (var spirit in owner.Summons.Fighters.Values)
             {
-                if (spirit.Monster?.Variety?.Row is not (10241 or 10242) || spirit.Monster.Dead || spirit.Monster.Life == 0 || owner.PlayerLife == 0
-                    || !GolemCurrent(owner, spirit) || Dist(spirit.Monster.Walk.Position(now), at) > SpectreAidRadius
-                    || spirit.Abilities.FirstOrDefault(a => a.Effect == JudgementSkeletonAura) is not { } aura) continue;
-                int strength = JudgementAttackDamage.Sum(key => GolemStat(aura.Stats, key));
+                if (spirit.Id == recipient.Id || spirit.Monster?.Variety?.Row is not int row || row != variety && row != perfectVariety
+                    || spirit.Monster.Dead || spirit.Monster.Life == 0 || owner.PlayerLife == 0
+                    || !GolemCurrent(owner, spirit) || Dist(spirit.Monster.Walk.Position(now), at) > radius
+                    || spirit.Abilities.FirstOrDefault(a => a.Effect == effect) is not { } aura) continue;
+                int strength = damageStats.Sum(key => GolemStat(aura.Stats, key));
                 if (strength > largest) (strongest, largest) = (aura, strength);
             }
         }

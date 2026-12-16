@@ -14,7 +14,7 @@ public static partial class Game
     // Call in the admitted contact transaction, before any network await. There is no deferred Game kill closure.
     static void CommitMinionHitLocked(Player player, uint id, SpawnedMonster monster, MonsterHit hit, int damage,
         double now, string by, StunHit? stun = null, SpawnedMonster? source = null, IReadOnlyDictionary<uint, int>? skill = null,
-        GolemState.Golem? fighter = null, bool damageOverTime = false, bool secondary = false)
+        GolemState.Golem? fighter = null, bool damageOverTime = false, bool secondary = false, uint slayer = 0, bool destroyCorpse = false)
     {
         OwnedKillLocked(monster, hit.Life);
         int minionGearIiq = 0, minionGearIir = 0;
@@ -23,24 +23,44 @@ public static partial class Game
             if (!damageOverTime) CurseCharges(player, monster, death: false, now, fighter);
             if (hit.Life == 0)
             {
-                RecoverMinionLifeLocked(player, fighter, monster.Curses[Stat.LifeGrantedWhenKilled]);
+                RecoverMinionLifeLocked(player, fighter, (monster.CurseStatsAtDeath ?? monster.ExistingCurses?.StatsAt(now))
+                    ?.GetValueOrDefault(Stat.LifeGrantedWhenKilled) ?? 0);
                 minionGearIiq = Math.Max(0, fighter.Monster.Effects[Stat.BaseItemFoundQuantityPlusPct]);
-                minionGearIir = Math.Max(0, fighter.Monster.Effects[Stat.BaseItemFoundRarityPlusPct]);
+                var effects = fighter.Monster.Effects;
+                long rarity = effects[Stat.BaseItemFoundRarityPlusPct];
+                if (!damageOverTime && !secondary && fighter.Definition.Kind == "Clone")
+                {
+                    if (monster.ShockedAtDeath ?? monster.Ailments.ShockedAtDeath(now))
+                        rarity += effects[Stat.KilledMonsterDroppedItemRarityPlusPctWhenShocked];
+                    if (monster.FrozenAtDeath ?? monster.Ailments.FrozenAtDeath(now))
+                        rarity += effects[Stat.KilledMonsterDroppedItemRarityPlusPctWhenFrozen];
+                }
+                minionGearIir = Math.Max(0, ActorScale.Saturate(rarity));
                 if (fighter.Definition.Kind == "AnimatedGuardian")
                     DirectGuardianKills.AddOrUpdate(monster, fighter);
                 ApplyMinionOnKillLocked(player, fighter, monster, monster.Walk.Position(now), now);
             }
         }
-        if (!damageOverTime && monster.Hostile && source is not null)
+        if (!damageOverTime && monster.Hostile && source is not null
+            && (ReferenceEquals(source, fighter?.Monster) || player.Minions.Owns(source.ObjectId, source)))
             LeechFromMinionDamageLocked(player, monster, damage, now, fighter?.Player,
                 fighter is { Definition.Kind: "Zombie" } && ReferenceEquals(source, fighter.Monster));
         CommitAcceptedHitLocked(player, id, monster, hit, damage, now, by, playerKill: false, stun: stun, skill: skill,
-            extraKillIiq: minionGearIiq, extraKillIir: minionGearIir, killerId: fighter?.Id ?? 0);
+            damageOverTime: damageOverTime,
+            extraKillIiq: minionGearIiq, extraKillIir: minionGearIir, killerId: slayer != 0 ? slayer : fighter?.Id ?? source?.ObjectId ?? 0, destroyCorpse: destroyCorpse);
         if (!damageOverTime && monster.Hostile && fighter is not null && ReferenceEquals(source, fighter.Monster))
             ReleaseIntuitiveLinkLocked(player, fighter, monster.Walk.Position(now), now);
-        if (hit.Life == 0 && !damageOverTime && !secondary && monster.Hostile && fighter is { Definition.Kind: "Zombie" }
-            && ReferenceEquals(source, fighter.Monster))
-            ResolveZombieKillExplosionLocked(player, id, monster, fighter, now);
+        if (hit.Life == 0 && !secondary && monster.Hostile && fighter is not null && ReferenceEquals(source, fighter.Monster))
+        {
+            if (!damageOverTime && fighter.Definition.Kind == "Zombie")
+                ResolveZombieKillExplosionLocked(player, id, monster, fighter, now);
+            if (fighter.Definition.Kind == "AnimatedGuardian" && (monster.ShockedAtDeath ?? monster.Ailments.ShockedAtDeath(now)))
+            {
+                int percent = fighter.Monster.Effects[Stat.ShockedEnemiesExplodeForPctLifeAsLightningDamage];
+                ResolveOwnedKillExplosionLocked(player, id, monster, fighter, now, DamageType.Lightning, percent,
+                    LightningExplosionAo, "guardian lightning kill explosion", KillExplosionRadius);
+            }
+        }
         if (hit.Life == 0 && source is not null) ResolveCursedMinionKillLocked(player, id, monster, source, skill, now);
         if (hit.Life == 0 && !damageOverTime && monster.Hostile && fighter is not null && ReferenceEquals(source, fighter.Monster))
         {
@@ -55,23 +75,81 @@ public static partial class Game
         (int X, int Y) at, double now)
     {
         CurseCharges(player, victim, death: true, now, fighter);
-        if (fighter.Definition.Kind == "AnimatedGuardian" && fighter.Monster.Effects[Stat.AddEnduranceChargeOnKill] != 0)
-            GrantMinionChargeLocked(player, fighter, ChargeType.Endurance, 1, now);
+        if (fighter.Definition.Kind == "AnimatedGuardian")
+        {
+            if (fighter.Monster.Effects[Stat.AddEnduranceChargeOnKill] != 0)
+                GrantMinionChargeLocked(player, fighter, ChargeType.Endurance, 1, now);
+            ApplyGuardianDeathsOathLocked(player, fighter, now);
+        }
+        if (fighter.Definition.Kind == "RagingSpirit" && (victim.Ignites.DiedBurning || victim.Ignites.IgnitedAt(now))
+            && PlayerStatValues(player).GetValueOrDefault(Stat.RagingSpiritsRefreshDurationWhenTheyKillIgnitedEnemy) != 0
+            && player.Summons.Definitions.TryGetValue(fighter.Id, out var spirit) && spirit.Family == "RagingSpirit")
+            RefreshSummonDuration(player, fighter, spirit, now);
         MinionOnslaughtOnKillLocked(player, fighter, now);
         MinionUnholyMightOnKillLocked(player, fighter, now);
-        MinionRecoversFromPoisonedKillLocked(player, fighter, victim, now);
-        RecoverMinionLifeLocked(player, fighter, fighter.Monster.Effects[Stat.BaseLifeGainedOnEnemyDeath]);
+        RecoverMinionOnKillLocked(player, fighter, victim, now);
+        var effects = fighter.Monster.Effects;
+        if ((effects[Stat.MinimumAddedLightningDamagePerShockedEnemyKilledRecently] != 0
+                || effects[Stat.MaximumAddedLightningDamagePerShockedEnemyKilledRecently] != 0)
+            && (victim.ShockedAtDeath == true || victim.Ailments.ShockedAtDeath(now)))
+            (fighter.RecentShockedKills ??= []).Enqueue(now);
+        if (effects[Stat.EnemyShockOnKill] != 0 && !victim.Ailments.Shattered && !victim.CorpseConsumed)
+        {
+            int Get(uint stat) => effects[stat];
+            victim.Ailments.ShockOnKill(now, Get, name => victim.Effects[name],
+                AilmentArea(Get, _ => 0, spell: false), MonsterShockRules(Get));
+        }
         MinionGrantsNearbyChargesOnKillLocked(player, fighter, now);
         QueueGuardianWeaponOnKillLocked(player, fighter, at, now);
     }
 
-    static void MinionRecoversFromPoisonedKillLocked(Player player, GolemState.Golem fighter, SpawnedMonster victim, double now)
+    static void RecoverMinionOnKillLocked(Player player, GolemState.Golem fighter, SpawnedMonster victim, double now)
     {
         var body = fighter.Monster;
-        int percent = GolemStat(fighter.Player, Stat.MinionsRecoverPctMaximumLifeOnKillingPoisonedEnemy)
-            + body.Effects[Stat.RecoverPctMaximumLifeOnKillingPoisonedEnemy];
-        if (percent > 0 && victim.Poisons.Stacks(now) > 0)
-            RecoverMinionLifeLocked(player, fighter, (long)body.MaxLife * percent / 100);
+        if (body.Dead || body.Life == 0 || !GolemCurrent(player, fighter)) return;
+        var effects = body.Effects;
+        if (body.Life < body.MaxLife && effects[Stat.CannotRecoverLife] == 0 && effects[Stat.KeystoneVaalPact] == 0)
+        {
+            long flat = effects[Stat.BaseLifeGainedOnEnemyDeath] + (long)effects[Stat.LifeGainedOnEnemyDeathPerLevel] * body.Level;
+            long pct = effects[Stat.RecoverPctMaximumLifeOnKill];
+            if (victim.Ignites.DiedBurning || victim.Ignites.IgnitedAt(now))
+                flat += effects[Stat.LifeGainedOnKillingIgnitedEnemies];
+            if (victim.ChilledAtDeath ?? victim.Ailments.Magnitude(MonsterElementalAilments.Kind.Chill, now) > 0)
+                pct += effects[Stat.RecoverPctMaximumLifeOnKillingChilledEnemy];
+            if (victim.CursedAtDeath) pct += effects[Stat.RecoverPctMaximumLifeOnKillingCursedEnemy];
+            pct += (long)victim.WitherStacksAtDeath * effects[Stat.LifeGainedOnKillPerWitherStackOnSlainEnemyPct];
+            long poisoned = (long)GolemStat(fighter.Player, Stat.MinionsRecoverPctMaximumLifeOnKillingPoisonedEnemy)
+                + effects[Stat.RecoverPctMaximumLifeOnKillingPoisonedEnemy];
+            int perPoison = effects[Stat.RecoverPermyriadMaximumLifePerPoisonOnEnemyOnKill];
+            int stacks = poisoned != 0 || perPoison != 0 ? victim.Poisons.StacksAtDeath(now) : 0;
+            if (stacks > 0) pct += poisoned;
+            if (effects[Stat.RecoverMaximumLifeOnEnemyKilledChancePct] is > 0 and var chance
+                && GameServer.Core.World.RandomRolls.Chance(chance, 100, AreaRng(player)))
+                pct = Math.Max(100, pct);
+            double amount = flat + body.MaxLife * (pct * 100d + stacks * (double)perPoison) / 10000;
+            if (amount > 0) RecoverMinionLifeLocked(player, fighter, (long)Math.Min(body.MaxLife, amount));
+        }
+
+        if (fighter.ShieldPool.Full || fighter.MaximumShield == 0
+            || effects[Stat.CannotRecoverEnergyShield] != 0 || effects[Stat.NoEnergyShieldRecovery] != 0) return;
+        long shield = effects[Stat.BaseEnergyShieldGainedOnEnemyDeath] + (long)effects[Stat.EnergyShieldGainedOnEnemyDeathPerLevel] * body.Level;
+        if (victim.ShockedAtDeath ?? victim.Ailments.ShockedAtDeath(now)) shield += effects[Stat.GainXEnergyShieldOnKillingShockedEnemy];
+        long shieldPct = effects[Stat.RecoverEnergyShieldPctOnKill];
+        if (victim.CursedAtDeath) shieldPct += effects[Stat.RecoverPctMaximumEnergyShieldOnKillingCursedEnemy];
+        double gain = shield + fighter.MaximumShield * (double)shieldPct / 100;
+        RecoverMinionShieldLocked(player, fighter, gain, now);
+    }
+
+    static void RecoverMinionShieldLocked(Player player, GolemState.Golem fighter, double gain, double now)
+    {
+        var body = fighter.Monster;
+        if (gain < 1 || fighter.ShieldPool.Full || fighter.MaximumShield == 0 || body.Dead || body.Life == 0
+            || body.Effects[Stat.CannotRecoverEnergyShield] != 0 || body.Effects[Stat.NoEnergyShieldRecovery] != 0) return;
+        fighter.ShieldPool.Recover((uint)Math.Min(fighter.MaximumShield, gain),
+            MonsterRecoveryCeiling(body, fighter.Shield, fighter.MaximumShield));
+        if (fighter.ShieldPool.Full && MinionShieldLeeches.TryGetValue(fighter, out var leech))
+            TrimFullMinionShieldLeech(fighter, leech, now);
+        PublishEnergyShieldLocked(player, fighter);
     }
 
     static void RecoverMinionLifeLocked(Player player, GolemState.Golem fighter, long life)
@@ -79,8 +157,10 @@ public static partial class Game
         var body = fighter.Monster;
         if (life <= 0 || body.Dead || body.Life == 0 || body.Life >= body.MaxLife || !GolemCurrent(player, fighter)
             || LifeRecovery.NonLeechBlocked(key => body.Effects[key])) return;
-        body.Life = (uint)Math.Min(body.MaxLife, body.Life + life);
-        if (body.Life == body.MaxLife) MinionLifeLeeches.Remove(fighter);
+        uint ceiling = MonsterRecoveryCeiling(body, body.Life, body.MaxLife);
+        if (body.Life >= ceiling) return;
+        body.Life = (uint)Math.Min(ceiling, body.Life + life);
+        if (body.Life == body.MaxLife) ClearMinionLifeLeechOnFullLocked(player, fighter, AreaTime(player));
         player.Minions.OutputQueue.Add(new([], null, fighter.Id, body, PlayerMinions.OutputKind.Life));
     }
 
@@ -103,6 +183,16 @@ public static partial class Game
     static void MinionUnholyMightOnKillLocked(Player player, GolemState.Golem fighter, double now)
     {
         int chance = fighter.Monster.Effects[Stat.ChanceToGainUnholyMightOnKillFor4SecondsPct];
+        TryGrantMinionUnholyMightLocked(player, fighter, chance, now);
+    }
+
+    static void MinionUnholyMightOnSpellHitLocked(Player player, GolemState.Golem fighter, bool spell, int chance, double now)
+    {
+        if (spell) TryGrantMinionUnholyMightLocked(player, fighter, chance, now);
+    }
+
+    static void TryGrantMinionUnholyMightLocked(Player player, GolemState.Golem fighter, int chance, double now)
+    {
         if (chance <= 0 || fighter.Monster.Dead || !GolemCurrent(player, fighter)
             || !GameServer.Core.World.RandomRolls.Chance(chance, 100, AreaRng(player))) return;
         if (fighter.UnholyMightUntil >= now + 4) return;
@@ -112,7 +202,7 @@ public static partial class Game
 
     static void CommitAcceptedHitLocked(Player player, uint id, SpawnedMonster monster, MonsterHit hit, int damage,
         double now, string by, bool playerKill, bool deferKill = false, StunHit? stun = null, bool damageOverTime = false,
-        IReadOnlyDictionary<uint, int>? skill = null, int extraKillIiq = 0, int extraKillIir = 0, uint killerId = 0)
+        IReadOnlyDictionary<uint, int>? skill = null, int extraKillIiq = 0, int extraKillIir = 0, uint killerId = 0, bool destroyCorpse = false)
     {
         var state = player.Minions;
         if (hit.Life == 0)
@@ -129,13 +219,13 @@ public static partial class Game
                 PlayerMinions.OutputKind.Flinch, monster.FlinchUntil, monster.ActionGeneration));
         state.OutputQueue.Add(new([], $"0x01b1 monster 0x{id:x} hit by {by} for {damage}, life {hit.Life}/{monster.MaxLife}{(hit.Life == 0 ? " (dies)" : "")}",
             id, monster, PlayerMinions.OutputKind.Life));
-        if (hit.Life == 0 && !deferKill) CommitAcceptedKillLocked(player, id, monster, now, playerKill, chargeBatch: null, killerId: killerId);
+        if (hit.Life == 0 && !deferKill) CommitAcceptedKillLocked(player, id, monster, now, playerKill, chargeBatch: null, killerId: killerId, destroyCorpse: destroyCorpse);
     }
 
     public static void CommitAcceptedKillLocked(Player player, uint victimId, SpawnedMonster monster, double now, bool playerKill, List<PlayerMinions.AcceptedCharges>? chargeBatch = null) =>
         CommitAcceptedKillLocked(player, victimId, monster, now, playerKill, chargeBatch, killerId: 0);
 
-    internal static void CommitAcceptedKillLocked(Player player, uint victimId, SpawnedMonster monster, double now, bool playerKill, List<PlayerMinions.AcceptedCharges>? chargeBatch, uint killerId)
+    internal static void CommitAcceptedKillLocked(Player player, uint victimId, SpawnedMonster monster, double now, bool playerKill, List<PlayerMinions.AcceptedCharges>? chargeBatch, uint killerId, bool destroyCorpse = false)
     {
         playerKill = CountsAsPlayerKill(player, monster, playerKill);
         SetStats(player, victimId, [(Stat.HideMiniLifeBar, 1), (Stat.IsDead, 1)]);
@@ -155,18 +245,30 @@ public static partial class Game
         var at = monster.Walk.Position(now);
         QueueDeathBurst(player, victimId, monster, at);
         if (!state.Rewarded.Add(monster) || HardcoreProgressBlocked(player) || monster.Variety is not { } variety || !monster.Hostile) return;
+        bool corpseDestroyed = destroyCorpse && DestroyHitKillCorpseLocked(player, victimId, monster);
+        if (corpseDestroyed)
+            ProjectilesFor(player).EnqueueLater(async () =>
+            {
+                await SendDestroyedCorpseArt(player, at);
+                await SendWorldRemoval(player, victimId, $"0x02bd corpse 0x{victimId:x} destroyed on mercenary hit kill");
+            });
         bool creditedByGravebind = !playerKill && GravebindCreditsKill(player, at, now);
         if (playerKill) RecordVaalDeathFortification(player, monster);
         playerKill |= creditedByGravebind;
-        uint creditedId = playerKill ? player.Id : killerId;
-        if (!KingInMists.IsFetish(variety) && TryBuildActorOnKill(player, victimId, monster, creditedId) is { } onKill)
-            state.OutputQueue.Add(new(onKill, $"0x0261 actor on kill killer=0x{creditedId:x} victim=0x{victimId:x}", WorldId: creditedId));
+        uint slayer = killerId != 0 ? killerId : playerKill ? player.Id : 0;
+        if (!KingInMists.IsFetish(variety) && TryBuildActorOnKill(player, victimId, monster, player.Id, slayer,
+                KillOrder(player, slayer != 0 ? slayer : player.Id), out var effects) is { } onKill)
+        {
+            state.OutputQueue.Add(new(onKill, null, WorldId: player.Id));
+            if (effects != null)
+                foreach (var effect in effects) state.OutputQueue.Add(new(effect, null, WorldId: player.Id));
+        }
         var partyShares = PartyExperienceShares(player, at);
         ShareKill(player, victimId, monster, variety, at, partyShares, now);
         SoulEaterSoul(player, victimId, at);
         MinionSoulEaterSoulLocked(player, monster, at, now);
         MonsterKits.GrantKinDeathChargesLocked(player.Area, victimId, monster, now, player);
-        ProjectilesFor(player).EnqueueLater(() => MonsterKits.ExecuteDeathSkills(player, victimId, monster, at));
+        if (!corpseDestroyed) ProjectilesFor(player).EnqueueLater(() => MonsterKits.ExecuteDeathSkills(player, victimId, monster, at));
         var killer = PlayerOf(player); var modMonster = ModMonster(monster, at);
         // An admitted player kill retains its mod notification and charge event; owned kills do not acquire either.
         if (playerKill)
@@ -191,7 +293,7 @@ public static partial class Game
             if (chargeBatch is not null) chargeBatch.Add(charge);
             else killEvent = CommitAcceptedChargeBatchLocked(player, [charge], CharacterPlayerStats(player), afterKillRecovery: false);
             if (monster.TauntedAtDeath) RecordTauntedKillLocked(player, now);
-            if (OnslaughtOnKill(player, now, monster.TauntedAtDeath))
+            if (OnslaughtOnKill(player, now, monster.TauntedAtDeath, monster))
                 ProjectilesFor(player).EnqueueLater(() => SendKillOnslaught(player));
             GainChaoticMightOnKill(player, now);
             if (GrantKillBuffsLocked(player, monster, meleeKill: false, now, AreaRng(player)))
@@ -280,8 +382,9 @@ public static partial class Game
             var (x, y) = ScatterDropPosition(player, at, rng);
             var ground = new WorldItemObject(x, y, drop.Item);
             uint id = player.Instance.Ground.Add(ground, player);
-            state.OutputQueue.Add(new([], $"world item 0x{id:x} {drop.Type.Name} dropped by {monster.Label} at ({x}, {y})",
-                TargetId: id, Kind: PlayerMinions.OutputKind.GroundItem));
+            if (id != 0)
+                state.OutputQueue.Add(new([], $"world item 0x{id:x} {drop.Type.Name} dropped by {monster.Label} at ({x}, {y})",
+                    TargetId: id, Kind: PlayerMinions.OutputKind.GroundItem));
         }
     }
 

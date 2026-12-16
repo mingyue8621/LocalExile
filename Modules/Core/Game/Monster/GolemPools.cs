@@ -1,3 +1,5 @@
+using GameServer.Core.World;
+
 public static partial class Game
 {
     public static class GolemPools
@@ -21,6 +23,13 @@ public static partial class Game
         int Own(uint name) => GolemStat(golem.Own, name);
         int Player(uint name) => GolemStat(player, name);
 
+        // Pools use the summon snapshot, before any enemy debuffs or temporary exposure.
+        int Resistance(DamageType type) => MonsterResistanceIsZero(effects, type) ? 0
+            : ScaleMonsterResistance(effects, type, ActorScale.Saturate(
+                (long)HitMitigation.Resistance(monsters, variety, level, type).Value + effects.Resistance(type)));
+        int Maximum(DamageType type, uint typed) => (int)Math.Clamp(
+            (long)effects.MaximumResistance(type) + effects[typed], 0L, DamageModel.MaxResistCap);
+
         var inherited = golem.InheritedMods.Effects;
         double rawBaseLife = (golem.BaseLifeOverride ?? monsters.BaseLife(variety, level) ?? 100)
             + effects[Stat.BaseMaximumLife]
@@ -32,13 +41,12 @@ public static partial class Game
             "RagingSpirit" => Player(Stat.MinionRagingSpiritMaximumLifePlusPct),
             _ => 0,
         };
-        double lifeIncreased = (long)effects[Stat.MaximumLifePlusPct] + familyLife;
+        int jointPools = effects[Stat.MaximumLifeManaAndEnergyShieldPlusPct];
+        double lifeIncreased = (long)effects[Stat.MaximumLifePlusPct] + jointPools + familyLife;
         if (Player(Stat.MinionLifeIncreasedByOvercappedFireResistance) != 0)
         {
-            const GameServer.Core.World.DamageType fire = GameServer.Core.World.DamageType.Fire;
-            long resistance = (long)HitMitigation.Resistance(monsters, variety, level, fire).Value + effects.Resistance(fire);
-            int maximum = Math.Min(GameServer.Core.World.DamageModel.MaxResistCap, effects.MaximumResistance(fire));
-            lifeIncreased += Math.Max(0, resistance - maximum);
+            int maximum = Maximum(DamageType.Fire, Stat.BaseMaximumFireDamageResistancePct);
+            lifeIncreased += Math.Max(0L, (long)Resistance(DamageType.Fire) - maximum);
         }
         double lifeMore = Math.Max(0, 1 + Own(Stat.ActiveSkillMinionLifePlusPctFinal) / 100.0)
             * Math.Max(0, 1 + Own(Stat.SupportMinionMaximumLifePlusPctFinal) / 100.0)
@@ -55,12 +63,8 @@ public static partial class Game
             * Math.Max(0, 1 + inherited[MonsterModCatalog.RarityTableLifeStat] / 100d)
             * Math.Max(0, 1 + inherited[MonsterModCatalog.MapHiddenLifeStat] / 100d);
 
-        int chaosMaximum = (int)Math.Clamp((long)MonsterModEffects.MaxResistance
-            + effects[Stat.BaseMaximumChaosDamageResistancePct], 0L, GameServer.Core.World.DamageModel.MaxResistCap);
-        int uncappedChaos = (int)Math.Clamp(
-            (long)HitMitigation.Resistance(monsters, variety, level, GameServer.Core.World.DamageType.Chaos).Value
-            + effects.Resistance(GameServer.Core.World.DamageType.Chaos), int.MinValue, int.MaxValue);
-        int chaosResistance = GameServer.Core.World.DamageModel.Capped(uncappedChaos, chaosMaximum);
+        int chaosResistance = DamageModel.Capped(Resistance(DamageType.Chaos),
+            Maximum(DamageType.Chaos, Stat.BaseMaximumChaosDamageResistancePct));
         long conversionBasis = effects[Stat.MaximumLifePctToConvertToMaximumEnergyShield] + (long)effects[
             Stat.MaximumLifePctToConvertToMaximumEnergyShieldPer1PctChaosResistance]
             * Math.Max(0, chaosResistance);
@@ -71,18 +75,24 @@ public static partial class Game
         uint maximumLife = fatal ? 0
             : (uint)Math.Clamp(Math.Floor(remainingLife), 1, int.MaxValue);
 
-        double energyShieldIncreased = effects[Stat.MaximumEnergyShieldPlusPct];
-        double defencesIncreased = effects[Stat.GlobalDefencesPlusPct];
-        double joint = Math.Max(0, 1 + ((double)lifeIncreased + energyShieldIncreased + defencesIncreased) / 100);
+        double energyShieldIncreased = (long)effects[Stat.MaximumEnergyShieldPlusPct] + jointPools;
+        double defencesIncreased = (long)effects[Stat.GlobalDefencesPlusPct] + effects[Stat.CombinedGlobalDefencesPlusPct];
+        double joint = Math.Max(0, 1 + ((double)lifeIncreased + energyShieldIncreased - jointPools + defencesIncreased) / 100);
         double energyShieldMore = Math.Max(0, 1 + Own(Stat.ActiveSkillMinionEnergyShieldPlusPctFinal) / 100.0)
             * Math.Max(0, 1 + effects[Stat.EnergyShieldPlusPctFinalForMinion] / 100.0);
         double gained = rawBaseLife * Math.Max(0, effects[Stat.MaximumLifePctToAddAsMaximumEnergyShield]
             + conversion) / 100d * joint * lifeMore * energyShieldMore;
-        double flat = effects[Stat.BaseMaximumEnergyShield]
+        long shieldFromStrength = (long)(Math.Max(0, effects[Stat.Strength]) / 5) * effects[Stat.MaximumEnergyShieldPlusPer5Strength];
+        double flat = (effects[Stat.BaseMaximumEnergyShield] + shieldFromStrength)
             * Math.Max(0, 1 + (energyShieldIncreased + defencesIncreased) / 100d)
             * energyShieldMore;
-        bool noEnergyShield = effects[Stat.MinionsHaveNoArmourOrEnergyShield] != 0;
-        double maximumEnergyShield = fatal || noEnergyShield ? 0 : Math.Max(0, gained + flat);
+        bool noEnergyShield = effects[Stat.MinionsHaveNoArmourOrEnergyShield] != 0 || effects[Stat.NoEnergyShield] != 0
+            || effects[Stat.YouHaveNoArmourOrEnergyShield] != 0 || effects[Stat.KeystoneMiracleOfThaumaturgy] != 0
+            || effects[Stat.KeystoneVoranasAdaption] != 0;
+        int shieldFromLife = effects[Stat.MaximumEnergyShieldIsXPctOfMaximumLife];
+        double maximumEnergyShield = fatal || noEnergyShield ? 0
+            : shieldFromLife > 0 ? Math.Min(int.MaxValue, (long)maximumLife * shieldFromLife / 100)
+            : Math.Max(0, gained + flat);
 
         return new(rawBaseLife, lifeIncreased, lifeMore, energyShieldIncreased, defencesIncreased,
             energyShieldMore, conversion, maximumEnergyShield, maximumLife, fatal, chaosResistance);

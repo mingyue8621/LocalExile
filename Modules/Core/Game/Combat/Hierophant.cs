@@ -26,9 +26,12 @@ public static class Hierophant
     public const int ManaPerAreaStep = 50, AreaCap = 100;
 
     /// <summary>Divine Guidance: converts the sum of additive maximum mana modifiers to increased damage.</summary>
-    public static int DamageFromMana(Func<uint, int> get) =>
+    public static int DamageFromMana(Func<uint, int> get) => DamageFromMana(get, 0);
+
+    /// <summary>Divine Guidance: converts the sum of additive maximum mana modifiers (including overcapped resistance bonuses) to increased damage.</summary>
+    public static int DamageFromMana(Func<uint, int> get, int lightningOvercapManaPct) =>
         get(ManaModifiersToDamage) == 0 ? 0 : (int)(((long)get(Stat.MaximumManaPlusPct)
-            + get(Stat.MaximumLifeManaAndEnergyShieldPlusPct)) * ManaToDamagePct / 100);
+            + get(Stat.MaximumLifeManaAndEnergyShieldPlusPct) + lightningOvercapManaPct) * ManaToDamagePct / 100);
 
     /// <summary>Sanctuary of Thought: X% per whole 50 unreserved maximum mana, the product capped at 100.</summary>
     public static int AreaFromMana(int perStep, int unreservedMana) =>
@@ -38,9 +41,6 @@ public static class Hierophant
     {
         // What the stat sum adds now (PlayerStats); only the tick changes them, so pools and client switch together.
         public int Totems, ManaArea;
-        /// <summary>The ancestral totems' gifts, summed over the ones standing: % Attack Speed, % Melee Damage and % of
-        /// Physical Damage added as Fire (Ancestral Protector / Warchief / Blademaster's own per-level stats).</summary>
-        public int AncestorAttackSpeed, AncestorMeleeDamage, AncestorPhysAsFire;
         public long Revision;
         public double LastTick = double.NaN;
     }
@@ -72,10 +72,8 @@ public static class Hierophant
         Add(Stat.DamagePlusPct, DamageFromMana(Get));
         if (!States.TryGetValue(player, out var state)) return stats;
         Add(ActiveTotems, state.Totems);
-        // An ancestral totem standing: your attack speed, your melee damage, or your physical damage as extra fire.
-        Add(Stat.AttackSpeedPlusPct, state.AncestorAttackSpeed);
-        Add(Stat.MeleeDamagePlusPct, state.AncestorMeleeDamage);
-        Add(Stat.PhysicalDamagePctToAddAsFire, state.AncestorPhysAsFire);
+        Add(Stat.TotemElementalResistancePct, (long)Get(Stat.TotemsResistAllElementsPlusPctPerActiveTotem) * state.Totems);
+        Add(Stat.TotemSkillCastSpeedPlusPct, (long)Get(Stat.TotemsSpellsCastSpeedPlusPctPerActiveTotem) * state.Totems);
         Add(Stat.LifeRegenerationRatePerMinutePct, (long)Get(LifeRegenPerTotem) * state.Totems);
         Add(Stat.ManaRegenerationRatePerMinutePct, (long)Get(ManaRegenPerTotem) * state.Totems);
         // Joins the base form, which the panel's total and every skill read (as Impact's and Rampage's do).
@@ -96,12 +94,11 @@ public static class Hierophant
         state.LastTick = now;
         bool alive = player.PlayerLife > 0;
         int lifePerTotem = Raw(player, LifeRegenPerTotem);
-        int ownRegen = Raw(player, Stat.TotemsRegeneratePctLifePerMinute);
         // Counted for everyone: the client reads number_of_active_totems for its own per-totem stats (the skill
         // tooltip's damage), as Slayer's nearby enemies.
         int totems = alive ? player.Totems.Living(now).Count() : 0;
         // "You and your Totems Regenerate 1% of Life per second for each Summoned Totem": the totems' part.
-        long regeneration = (long)lifePerTotem * totems + ownRegen;
+        long regeneration = (long)lifePerTotem * totems;
         if (totems > 0 && regeneration > 0 && elapsed > 0)
             foreach (var totem in player.Totems.Living(now))
             {
@@ -115,17 +112,8 @@ public static class Hierophant
             }
         int perStep = Raw(player, AreaPerUnreservedMana);
         int area = alive && perStep != 0 ? AreaFromMana(perStep, UnreservedMana(player)) : 0;
-        // The ancestral totems' gifts: their skill's own per-level value while they stand.
-        int speed = 0, melee = 0, fire = 0;
-        if (alive)
-            foreach (var totem in player.Totems.Living(now))
-            {
-                speed += totem.OwnerAttackSpeed; melee += totem.OwnerMeleeDamage; fire += totem.OwnerPhysAsFire;
-            }
-        changed = (totems, area, speed, melee, fire) != (state.Totems, state.ManaArea,
-            state.AncestorAttackSpeed, state.AncestorMeleeDamage, state.AncestorPhysAsFire);
+        changed = (totems, area) != (state.Totems, state.ManaArea);
         (state.Totems, state.ManaArea) = (totems, area);
-        (state.AncestorAttackSpeed, state.AncestorMeleeDamage, state.AncestorPhysAsFire) = (speed, melee, fire);
         if (changed)
         {
             state.Revision++; MarkPlayerStats(player, PlayerStatStep.Sources);

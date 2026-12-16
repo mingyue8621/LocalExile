@@ -1,37 +1,17 @@
-﻿using System.Net.Sockets;
+using System.Net.Sockets;
+using GameServer.Core;
 using GameServer.Core.Protocol.Instance;
 using GameServer.Core.Protocol.Login;
 
 public static partial class Game
 {
-    // A water idler drawn on dry ground. The Mud Flats' Nessa is authored to tread water there — her .ot's
-    // create_untransitioned plays water_idle and her Timer dives after 18 s — and with no water in our terrain she draws
-    // with her body under the floor, shoulders and head only (live 2026-11-11). The same model .ao
-    // (Metadata/NPC/Act6/Nessa.ao) has a rock_idle twin with an identical component set, so the wire type is the twin
-    // while the quest keeps her own id: dialogue, the a6q1 transition and the minimap entry stay NessaMudFlats. She is the
-    // only type in the client data whose untransitioned state plays water_idle.
-    static readonly Dictionary<string, string> DryGroundTwin = new(StringComparer.Ordinal)
-    {
-        ["Metadata/NPC/Act6/NessaMudFlats"] = "Metadata/NPC/Act6/NessaPrisonersGate",
-    };
-    public static string WireTypeOf(string npcId) => DryGroundTwin.GetValueOrDefault(npcId, npcId);
-
-    /// <summary>The type whose six components every NPC type reads (object_types: Positioned, Animated, BaseEvents,
-    /// InteractionAction, NPC, MinimapIcon): what an NPC whose own type reads more is sent as, with its model
-    /// (<see cref="NpcCatalog.Npc.AsPlain"/>).</summary>
-    public const string PlainNpcType = "Metadata/NPC/NPC";
-
-    /// <summary>Our own record that Helena has spoken (a11q1's first step). QuestFlags has no row of this name, so it
-    /// stays on the server: the client is never sent a bit for it. See <see cref="TalkToNpc"/>.</summary>
-    public const string HelenaTalkedFlag = "a11q1-HelenaTalked";
-
     // Creates one NPC (0x2bb, its NPCs.dat Id is an .ot type) and puts it in the wake zone; kept for clicks and /npcs.
     public static async Task<uint> SpawnNpc(Player player, NpcCatalog.Npc npc,
-        int x, int y, float rotation, string? wireType = null)
+        int x, int y, float rotation)
     {
         uint id = player.TakeObjectId();
         var obj = new NpcObject(x, y, npc.Components!, rotation, npc.StateMachine, npc.TransitionState, npc.Model, npc.Height);
-        uint type = InstanceEntities.ObjectTypeHash(wireType ?? npc.Id);
+        uint type = InstanceEntities.ObjectTypeHash(npc.Id);
         string log = $"0x02bb create npc 0x{id:x} {npc} type=0x{type:x8} at ({x}, {y}) rotation {rotation:0.##}, components {string.Join(", ", npc.Components!)}";
         // An NPC is the player's quest view: their quest state chose it, so it is theirs alone to see (AreaDelta's private entities).
         if (InAreaFrame(player))
@@ -59,15 +39,6 @@ public static partial class Game
     // The town's NPCs (NpcCatalog.In) at their cells.
     public static async Task SpawnTownNpcs(Player player)
     {
-        // Oriath sets Visited-11_town on every entry (WorldAreas StartQuestFlags), which would put a11q1's "Talk to
-        // Helena" back in the tracker after Helena has spoken: take it back again each time.
-        if (player.Layout.Id == "2_11_endgame_town" && player.Character.EarnedQuestFlag(HelenaTalkedFlag) && player.Character.EarnedQuestFlag("Visited-11_town"))
-            await SetQuestFlags(player, ["Visited-11_town"], on: false);
-        // heist_intro "The Rogue Harbour" is the same shape: its step Order 8 ("Enter the Portal") waits for
-        // UsedHeistCoin and every later step carries no flag at all, so the client could never finish it. Reaching the
-        // harbour is that step's end in the real game, where the contract line (heist) takes over.
-        if (player.Layout.Id == "HeistHub" && player.Character.EarnedQuestFlag("UsedHeistCoin"))
-            await SetQuestFlags(player, ["UsedHeistCoin"], on: false);
         var notes = new List<string>();
         var furniture = HideoutFurniture(player);
         var placements = furniture?.Npcs ?? NpcCatalog.In(player.Layout.Hash, player.Seed, notes, player.Layout.Level?.Rooms);
@@ -102,24 +73,11 @@ public static partial class Game
                     : player.Character.LeagueQuestFlags.Contains(reqLqf);
                 if (!hasFlag) continue;
             }
-            if (Npcs.Place(p) is not { } placed) { Console.WriteLine($"[gateway] {player.Connection.Remote} npc {p.Id}: not in NPCs.dat"); continue; }
-            // Several NPC types read components the server does not write (Kingsmarch's villagers: StateMachine,
-            // ControlZone, Functions, Brackets). Rather than dropping them — which left the town empty — send the plain
-            // type with the villager's own model: the six components every NPC has, and the model the type names.
-            // Only that fallback needs a model: a supported type draws its own (2026-11-14, when this test was applied to
-            // every NPC, the hideout's Nessa, Kirac, Helena and the rest all vanished).
-            var npc = placed.Supported ? placed : placed.AsPlain();
-            if (!placed.Supported && npc.Model is null)
-            {
-                Console.WriteLine($"[gateway] {player.Connection.Remote} npc {p.Id}: unknown or unsupported components ({string.Join(", ", placed.Components ?? [])}) and no model to send with the plain type");
-                continue;
-            }
-            if (!placed.Supported)
-                Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Name}: type reads {string.Join(", ", placed.Components ?? [])}; sent as Metadata/NPC/NPC with {npc.Model}");
+            if (Npcs.Place(p) is not { Supported: true } npc) { Console.WriteLine($"[gateway] {player.Connection.Remote} npc {p.Id}: unknown or unsupported components"); continue; }
             var at = furniture is null ? TownNpcCell(player.Layout, p) : (p.X, p.Y);
             if (at != (p.X, p.Y))
                 Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Name}: blocked cell ({p.X}, {p.Y}), placed at {at}");
-            await SpawnNpc(player, npc, at.Item1, at.Item2, p.Rotation, placed.Supported ? null : PlainNpcType);
+            await SpawnNpc(player, npc, at.Item1, at.Item2, p.Rotation);
         }
     }
 
@@ -178,18 +136,6 @@ public static partial class Game
                 }
             }
         }
-        // The terminal's opening task, a11q1 "A Call to Arms": its QuestStates carry no flags on any step after Order 7
-        // ("Talk to Helena"), and Order 7 waits for Visited-11_town alone — which Oriath sets on every entry. So the
-        // tracker could never leave that step (live 2026-11-14). In the real game the entry simply leaves the tracker
-        // once she has spoken. Doing that here: our own a11q1-HelenaTalked (QuestFlags has no such row, so the client
-        // never sees it) remembers the talk, and Oriath takes Visited-11_town back from then on (SpawnTownNpcs).
-        if (npc.Npc.Id.Contains("/Helena", StringComparison.Ordinal) && !player.Character.EarnedQuestFlag(HelenaTalkedFlag))
-        {
-            await SetQuestFlags(player, [HelenaTalkedFlag]);
-            if (player.Character.EarnedQuestFlag("Visited-11_town"))
-                await SetQuestFlags(player, ["Visited-11_town"], on: false);
-            Console.WriteLine($"[gateway] {player.Connection.Remote} a11q1: Helena has spoken; the \"Talk to Helena\" tracker entry leaves the log");
-        }
         player.StashOpen = false;
         player.GuildStashOpen = false;
         player.TradeStashOpen = false;
@@ -198,11 +144,8 @@ public static partial class Game
         player.ModuleWindowAnchor = null;
         await RefreshBenchBalance(player, clear: true);
         player.AutomaticNpcTalkRows.Clear();
+        ClearNpcDialogueState(player);
         player.TalkingTo = id;
-        player.InNpcTalk = false;
-        player.NpcFinishFlag = null;
-        player.NpcFinishLeagueFlag = null;
-        player.NpcRewardOffer = null;
         await CharacterVoiceLines.OnNpcTalked(player, npc.Npc.Id);
         if (await GameEvents.AnyNpcTalk(player, id, npc)) return;
         if (await ContinueQuestConversation(player, id, onClick: true)) return;
@@ -227,16 +170,19 @@ public static partial class Game
     }
 
     // C→S 0x85: the dialogue window was closed or, while a talk plays, Continue was pressed. The client stays in its dialogue
-    // state (and the player cannot move) until the server answers: back to the option list (0x84 0xff) after a talk, else
-    // 0x84 with object 0, which ends the dialogue.
+    // state (and the player cannot move) until the server answers: back to the option list (0x84 0xff) after a talk or a
+    // window picked from that list, else 0x84 with object 0, which ends the dialogue.
     public static async Task CloseNpcDialogue(Player player)
     {
         if (await GameEvents.AnyRewardClosing(player)) return;
+        if (NpcListReturning(player)) return;   // the same window's second close: its list is on the way
+        bool hasList = NpcWindowHasList(player);
         await GameEvents.RunNpcDialogueClosing(player);
         uint id = player.TalkingTo;
         if (id != 0 && player.InNpcTalk && !IsWoundedExile())
         {
             player.InNpcTalk = false;
+            player.NpcListReturn = null;
             if (player.NpcFinishFlag is { } finish)
             {
                 player.NpcFinishFlag = null;
@@ -270,12 +216,19 @@ public static partial class Game
             player.NpcFinishLeagueFlag = null;
             if (!player.Character.LeagueQuestFlags.Contains(pendingFinishLeague)) await SetLeagueQuestFlags(player, [pendingFinishLeague]);
         }
-        player.TalkingTo = 0;
+        player.NpcWindowOpen = false;
         player.InNpcTalk = false;
         player.NpcFinishFlag = null;
         player.NpcFinishLeagueFlag = null;
         player.NpcTalkScript = null;
         player.NpcRewardOffer = null;
+        player.NpcRewardItems.Clear();
+        if (hasList && id != 0 && player.TalkingTo == id && !player.Closed && !player.LeavingArea && player.PlayerLife > 0)
+        {
+            ReturnToNpcList(player, id, NpcWindowCloseSeconds);
+            return;
+        }
+        ClearNpcDialogueState(player);
         await Send(player, InstanceNpcs.Talk(0), "0x0084 object 0: npc dialogue closed (0x85)");
 
         bool IsWoundedExile()
@@ -325,6 +278,10 @@ public static partial class Game
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0082 npc {npc.Npc.Name} option {index}: " +
             (talk is null ? "no NPCTalk row" : $"NPCTalk row {talk.Row} \"{talk.Option}\" ({talk.Category}), text audio [{string.Join(", ", talk.TextAudio)}]"));
         if (talk is null) return;
+        player.NpcListReturn = null;
+        player.NpcWindowOpen = false;
+        player.NpcOptionPicked = true;
+        ForgetNpcWalkOff(player);
         await ExecuteQuestConversation(player, id, npc, talk);
     }
 
@@ -482,6 +439,15 @@ public static partial class Game
         return true;
     }
 
+    static ushort? SoundEffectRow(string id)
+    {
+        if (ClientTables.TableOrNull("SoundEffects") is not { } table) return null;
+        foreach (var row in table)
+            if (string.Equals(row.TextOrNull("Id"), id, StringComparison.Ordinal))
+                return (ushort)row.Index;
+        return null;
+    }
+
     // An NPC's Identify Items: every unidentified item in the main inventory (and expanded inventory when granted)
     // becomes identified in one transaction. Removing and adding the same ids in one 0xbf per inventory replaces them
     // on the client (see UseItemOn).
@@ -505,6 +471,13 @@ public static partial class Game
             await Send(player, InstanceNpcs.Talk(player.TalkingTo), $"0x0084 npc 0x{player.TalkingTo:x}: options (nothing to identify)");
             return;
         }
+        // NPCTalk IdentifyItems scripts emit SendSoundEffect(IdentifyAll) on the talking NPC before the inventory
+        // delta: resolve the local SoundEffects row by name (never the 3.30 capture's row number).
+        if (SoundEffectRow("IdentifyAll") is { } identifySound)
+            await Send(player, InstanceProtocol.PlaySoundEffect(player.TalkingTo, identifySound),
+                $"0x01c9 sound IdentifyAll (row {identifySound}) on npc 0x{player.TalkingTo:x}");
+        else
+            Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Npc.Name} identify items: SoundEffects IdentifyAll row missing");
         if (mainIdentified.Count > 0)
         {
             uint inventory = PlayerInventories.InventoryId(PlayerInventories.MainInventory);
@@ -519,8 +492,6 @@ public static partial class Game
                 [.. expandedIdentified.Select(i => i.Id)], expandedIdentified),
                 $"0x00bf inventory {inventory}: {npc.Npc.Name} identified {expandedIdentified.Count} expanded item(s)");
         }
-        // NPCTalk IdentifyItems scripts emit SendSoundEffect(IdentifyAll) (SoundEffects row 704) & IdentifyAllClick (705).
-        await Send(player, InstanceProtocol.PlaySoundEffect(0, 704), "0x01c9 sound IdentifyAll");
         foreach (var i in mainIdentified.Concat(expandedIdentified))
             Console.WriteLine($"[gateway] {player.Connection.Remote} npc {npc.Npc.Name} identified item {i.Id}: {string.Join("; ", i.Item.Mods.Select(Items.Mods.Describe))}");
         // ClientStrings IdentifyItemsChatMessage / IdentifyItemsChatMessageSingle, as a chat line (S→C 0x17).

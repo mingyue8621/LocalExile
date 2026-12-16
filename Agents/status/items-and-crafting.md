@@ -229,6 +229,7 @@
 - The Burden of Shadows drains Life while equipped after area entry protection ends.
 - Ground items survive logouts, disconnects and crashes. Nearby labels return without replaying drop sounds.
   Docs: [13](../docs/protocol/13-items.md) §5.
+- Sentinel items send the [SentinelDrone component](../docs/protocol/13-items.md#2-the-item-data) (charges spent).
 - Life and mana flasks: recovery over time, flask mods, queueing, full-pool refusal and the drinking sound.
   Docs: [13](../docs/protocol/13-items.md) §8.
 - Flask charges from kills, crits, hits and time; towns and hideouts refill them.
@@ -257,10 +258,16 @@
   cards by area tag, scarabs, stacked drops, and class/ilvl-bounded socket counts and one-socket implicits.
   The 15 scarabs no longer obtainable in 3.29 (poewiki; e.g. the Harbinger scarabs, Scarab of Hunted Traitors) are out
   of the 3.29 scarab pool, and Cameria's Cut, More is Never Enough and The Deal no longer give them.
+  Drop-pool placement marks 19 drop-restricted uniques encounter-only and adds 14 card sources + Ziggurat Catarina's
+  Nook's Crown pool row; Delirium mirror/Simulacrum rewards roll weighted from drop tables/pools (retired orbs off);
+  Breach Hive/Fortress/Colony drop legacy breachstones; Deepwater Captainsbane and Filthscrabble roll their uniques.
   Docs: [15](../docs/protocol/15-progression.md) §3, [drop data](../docs/dev/drop-data-schema.md).
 - Stacked Decks: right-click draws one card to the cursor; Ctrl + right-click draws one into the inventory and names it
-  in chat, Shift + right-click drops one on the ground (C→S 0x57 flag 1 / 2, from inventory or stash). The card is
-  drawn from the character's league drops (`DropsFor`), as monster drops are.
+  in chat, and Shift + right-click or Ctrl + Shift + right-click drops one on the ground outside no-drop areas and
+  names it in chat (C→S 0x57 flag 1 / 2, from inventory or stash). Shrinking a Stacked Deck mints a fresh item id so
+  the client's native hold-to-open (`AutoRepeatApplyHandler`) repeats Ctrl + right-click and Ctrl + Shift + right-click
+  holds, flashing the remaining stack via `0x0174`. The card is drawn from the character's league drops (`DropsFor`),
+  as monster drops are.
 - Volatile Vaal Orb: unique equipment is destroyed or corrupted with its explicits rolled past their ranges.
   Docs: [13](../docs/protocol/13-items.md), "Vaal Orb and corruption".
 
@@ -729,8 +736,9 @@
   (Impresence), Whispers of Infinity (Mana and Life costs paid as Energy Shield; per-minute costs still Mana), Pearl of
   Tsoatha's rolled slot supports (Helmet, Gloves, Boots, Passive Tree skills); most uniques' own mechanics are missing.
   Bino's spreads the strongest poison and regenerates nearby players and allied monsters. Client checks are pending.
-  Every client unique has a definition (from Path of Building, or the PoE wiki for those it lacks) but the maps,
-  watchstones and the six unique Heist contracts. Uber Maven can drop Impossible Escape with a random keystone.
+  Every client unique has a definition (from Path of Building, or the PoE wiki for those it lacks) but the maps and
+  watchstones; `/item` creates any Heist contract with its data. Impossible Escape is built in code, not by `/item`:
+  an Atlas foil reward, and Uber Maven can drop it with a random keystone.
   The four Primordial Fragments drop from Uber Exarch, Uber Eater, Uber Maven and Uber Uber Elder.
   Place Absorption, Decay, Potential and Consumption left to right in a bag or personal grid stash to form The Utmost.
   Docs: [13](../docs/protocol/13-items.md) §2e, §8a.
@@ -819,8 +827,9 @@
 - **Orb of Conflict** (live 2026-12-11): the lower of the Eater and Exarch implicits rises more often.
   Docs: [13](../docs/protocol/13-items.md), "Eldritch Ichors and Embers".
 - **Tempering and Tailoring Orbs** (Heist module; not checked live): add or replace a weapon or body armour Heist
-  enchant, never a White-socket or all-one-colour one; socket enchants are honoured by the socket orbs and the
-  crafting bench. Both orbs report occupied sockets and remain unspent.
+  enchant, never a White-socket or all-one-colour one; socket enchants are honoured by the socket orbs, the
+  crafting bench, Omen of the Jeweller, Omen of Trichromatism and the Vaal Orb's socket reroll. Both orbs report
+  occupied sockets and remain unspent.
   Docs: [13](../docs/protocol/13-items.md), "Ancient Orb, chisels and the Eldritch rerolls".
 - Cluster Jewel rolls allow up to one notable on Small, two on Medium and three on Large jewels.
 - **Refracting Fog** (Delirium module; live 2026-12-10: usage can keep the current item's theme): rerolls a cluster
@@ -926,6 +935,7 @@
   ground gold `WorldPopupIcon` (`entityId = 0`), vendor sale lock flags/`0x00b8`/`0x00c1` teardown, `0x00c0`
   flags (`0x04`/`0x08`/`0x20`/`0x40`) + `0x00bf` Map Device blocked-rect, Unique `FlavourText` HASH16, `SkillGem`
   `+0x40`, `WorldItem` `InteractionAction = 1`, and Mageblood `0x0263` `0x04b3`.
+- Harvest `0x0276`, `0x0072` source cell, Tainted full sockets, Runegraft refund. [13](../docs/protocol/13-items.md)
 
 ## Not working yet
 

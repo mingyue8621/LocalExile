@@ -16,12 +16,82 @@ public static partial class Game
     }
 
     static readonly RuleTable<GolemState.Golem, Dictionary<ushort, int>> MinionRuthlessCounts = new();
+    const ushort CloneMomentumBuffRow = 2220;
+    sealed class CloneMomentum(PlayerWalk walk, double now)
+    {
+        public PlayerWalk Walk = walk;
+        public (double Moving, int Teleports) Travel = walk.ObserveTravel(now);
+        public int Stacks;
+    }
+
+    static readonly RuleTable<GolemState.Golem, CloneMomentum> CloneMomenta = new();
+
+    static void RefreshCloneMomentum(Player player, GolemState.Golem clone, double now)
+    {
+        if (!CloneMomenta.TryGetValue(clone, out var momentum)) return;
+        if (GolemStat(clone.Own, Stat.SupportMomentumMaxStacks) <= 0)
+        {
+            player.Area.Buffs.Clear(clone.Id, CloneMomentumBuffRow, clone.Id);
+            RemoveMinionStatBuffs(player, clone, momentum);
+            CloneMomenta.Remove(clone);
+            return;
+        }
+        var walk = clone.Monster.Walk;
+        var travel = walk.ObserveTravel(now);
+        if ((!ReferenceEquals(walk, momentum.Walk) || travel != momentum.Travel || walk.Moving(now))
+            && momentum.Stacks > 0)
+        {
+            momentum.Stacks = 0;
+            player.Area.Buffs.Clear(clone.Id, CloneMomentumBuffRow, clone.Id);
+        }
+        momentum.Walk = walk;
+        momentum.Travel = travel;
+    }
+
+    static GolemState.Ability ApplyCloneMomentum(Player player, GolemState.Golem clone, GolemState.Action action,
+        GolemState.Ability ability, double now)
+    {
+        if (clone.Definition.Kind != "Clone" || ability.Attack.Spell || action.RepeatIndex != 0
+            || !SkillsFor(player).IsAttack(ability.Effect)) return ability;
+        int Own(uint stat) => GolemStat(clone.Own, stat);
+        int maximum = Math.Clamp(Own(Stat.SupportMomentumMaxStacks), 0, 100);
+        int gained = Math.Clamp(Own(Stat.CountAsMomentumPlusIfNotChannelled), 0, maximum);
+        if (gained == 0) return ability;
+        RefreshCloneMomentum(player, clone, now);
+        var state = CloneMomenta.GetValue(clone, _ => new(clone.Monster.Walk, now));
+        int stacks = Math.Min(state.Stacks, maximum);
+        if (stacks > 0)
+        {
+            double increased = 100d + clone.Monster.Mods.Effects[Stat.AttackSpeedPlusPct]
+                + GolemStat(ability.Stats, Stat.AttackSpeedPlusPct);
+            double factor = Math.Max(10, increased) / Math.Max(10, increased + stacks * (double)Own(Stat.SupportMomentumAttackSpeedPlusPctPerStack));
+            ability = ability with { Attack = ability.Attack with { Seconds = Math.Max(.1, ability.Attack.Seconds * factor) } };
+        }
+        if (clone.Monster.Walk.Moving(now)) return ability;
+        int next = Math.Min(maximum, stacks + gained);
+        state.Stacks = next == maximum ? 0 : next;
+        System.Diagnostics.Debug.Assert(state.Stacks >= 0 && state.Stacks < maximum);
+        if (state.Stacks == 0)
+        {
+            player.Area.Buffs.Clear(clone.Id, CloneMomentumBuffRow, clone.Id);
+            double duration = SkillDurationModifiers.Seconds(Own(Stat.SupportMomentumBaseBuffDurationMs),
+                Own, _ => 0, SkillDurationModifiers.Kinds.Buff);
+            AddMinionStatBuff(player, clone, state, SwiftnessBuffRow, clone.Id,
+                new Dictionary<uint, int>
+                {
+                    [Stat.BaseMovementVelocityPlusPct] = next * Own(Stat.SupportMomentumMovementSpeedPlusPctPerStackRemoved)
+                }, duration);
+        }
+        else
+            player.Area.Buffs.Set(clone.Id, BuffRows.Spec(CloneMomentumBuffRow, clone.Id, null) with { Stacks = (ushort)state.Stacks });
+        return ability;
+    }
     /// <summary>Fills this type's game data at startup, after the supports (the world loader, before the Gateway listens).</summary>
     public static void LoadMinionSupportsData() => MinionSupportRules = LoadMinionSupportRules();
 
     static IReadOnlyDictionary<string, GemSupports.Effect> MinionSupportRules = default!;
     static IReadOnlyDictionary<string, GemSupports.Effect> LoadMinionSupportRules() =>
-        Supports.Effects.Where(e => e.Id is "SupportMultistrike" or "SupportMeleeSplash" or "SupportRuthless" or "SupportSpellEcho")
+        Supports.Effects.Where(e => e.Id is "SupportMultistrike" or "SupportMeleeSplash" or "SupportRuthless" or "SupportSpellEcho" or "SupportViciousProjectiles")
             .ToDictionary(e => e.Id);
 
     static bool MinionSupportMatches(int effectRow, string id)
@@ -106,12 +176,15 @@ public static partial class Game
         int Own(uint n) => GolemStat(fighter.Own, n);
         if (original.Attack.Spell)
         {
-            if (action.RepeatIndex == 0 && MinionSpellEchoRepeats(player, original.Effect, Own) is > 0 and int repeats)
+            int nativeRepeats = SpectreIncaLaser(original.Effect)
+                ? Math.Clamp(GolemStat(original.Stats, Stat.SkillRepeatCount), 0, 8) : 0;
+            int repeats = MinionSpellEchoRepeats(player, original.Effect, Own) + nativeRepeats;
+            if (action.RepeatIndex == 0 && repeats > 0)
             {
                 MinionEchoes.AddOrUpdate(original, new(repeats, Own(Stat.SpellEchoPlusChanceDoubleDamagePctFinal)));
                 action.Original = original;
                 action.RepeatsRemaining = repeats;
-                action.RepeatCriticalRoll = AreaRng(player).Next(10_000);
+                if (nativeRepeats == 0) action.RepeatCriticalRoll = AreaRng(player).Next(10_000);
             }
             if (action.RepeatCriticalRoll is not int roll) return original;
             bool finalRepeat = action.RepeatIndex > 0 && action.RepeatsRemaining == 0;
@@ -182,7 +255,7 @@ public static partial class Game
         int Own(uint n) => GolemStat(fighter.Own, n);
         if (repeat.Generation != fighter.Monster.ActionGeneration || repeat.RepeatsRemaining <= 0 || repeat.Original is not { } a
             || Own(Stat.DisableSkillRepeats) != 0) return false;
-        if (a.Attack.Spell ? !MinionEchoCurrent(player, fighter, repeat)
+        if (a.Attack.Spell ? !SpectreIncaLaser(a.Effect) && !MinionEchoCurrent(player, fighter, repeat)
             : Own(Stat.BaseMeleeAttackRepeatCount) <= 0 || Own(Stat.DisableAttackRepeats) != 0) return false;
         var at = fighter.Monster.Walk.Position(now);
         var target = player.Area.MonstersNear(at, a.Attack.Range).Where(p => p.Value.Hostile && !p.Value.Dead && p.Value.Life > 0

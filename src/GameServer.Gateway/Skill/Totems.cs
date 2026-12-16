@@ -22,6 +22,7 @@ public sealed class TotemState
     public sealed record Aura(ushort Row, int Radius, IReadOnlyList<(uint Stat, int Value)> Stats)
     {
         public int HitRedirectPercent { get; init; }
+        public int SkillAuraEffectPct { get; init; }
     }
 
     /// <summary>What a nova totem (Shockwave Totem) does with its skill: the granted id its object carries for the
@@ -71,7 +72,10 @@ public sealed class TotemState
             else stationaryAt = destination;
         }
         public uint MaxLife { get; } = maxLife;
+        public MonsterElementalAilments Ailments { get; } = new();
         public int PhysicalDamageReductionPct { get; init; }
+        public int SkillElementalResistancePct { get; init; }
+        public int SkillFireBurstPct { get; init; }
         public double Until { get; set; } = until;
         public Aura? Aura => aura;
         /// <summary>Its nova; null for every other totem (an aura, Devouring Totem, an adopted projectile spell).</summary>

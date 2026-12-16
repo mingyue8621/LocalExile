@@ -547,7 +547,7 @@ public static class LocalShopFeature
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0206 opened mystery box {recordId}: reward record {reward.Id} (0x{reward.MtxTypeHash:x8})");
         if (found.Value.IsLocal)
             await Send(player, InstanceMicrotransactions.RecordRemove(recordId), $"0x0205 consumed local mystery box {recordId}");
-        await Send(player, InstanceMicrotransactions.RecordUpsert(reward, isStore: false, isGuild: false, justReceived: true),
+        await Send(player, InstanceMicrotransactions.RecordUpsert(CosmeticsFeature.WithTrackerStats(player, reward), isStore: false, isGuild: false, justReceived: true),
             $"0x0204 mystery box reward record {reward.Id} (0x{reward.MtxTypeHash:x8})");
     }
 
@@ -599,7 +599,7 @@ public static class LocalShopFeature
         Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x026e opened salvage box {req.BoxRecordId} ({req.ConsumedRecordIds.Count} sacrificed): reward record {reward.Id} (0x{reward.MtxTypeHash:x8})");
         foreach (uint removed in localIdsToRemove)
             await Send(player, InstanceMicrotransactions.RecordRemove(removed), $"0x0205 removed local salvaged record {removed}");
-        await Send(player, InstanceMicrotransactions.RecordUpsert(reward, isStore: false, isGuild: false, justReceived: true),
+        await Send(player, InstanceMicrotransactions.RecordUpsert(CosmeticsFeature.WithTrackerStats(player, reward), isStore: false, isGuild: false, justReceived: true),
             $"0x0204 salvage box reward record {reward.Id} (0x{reward.MtxTypeHash:x8})");
     }
 

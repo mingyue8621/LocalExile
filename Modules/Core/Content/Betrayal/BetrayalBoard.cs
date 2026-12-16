@@ -27,6 +27,7 @@ internal sealed partial class BetrayalBoard
     public sealed record Offer(int Revision, int Row, Job Job, Choice Action, int Other = 0);
 
     public Dictionary<int, Target> Roster { get; init; } = [];
+    public List<int> SlotOrder { get; init; } = [];
     public List<Prisoner> Prison { get; init; } = [];
     public Dictionary<Job, int> Intelligence { get; init; } = [];
     public sealed record DivisionProgress(int Highest, long Total, int Count);
@@ -97,6 +98,7 @@ internal sealed partial class BetrayalBoard
     {
         if (saved != null && JsonSerializer.Deserialize<BetrayalBoard>(saved) is { } boardSave)
         {
+            boardSave.EnsureSlotOrder();
             boardSave.ElectLeaders();
             return boardSave;
         }
@@ -115,8 +117,27 @@ internal sealed partial class BetrayalBoard
             if (entry is { Turns: > 0 } && board.Prison.Count < PrisonSize)
                 board.Prison.Add(new(m.Row, m.Job, m.Job == Job.Unassigned ? 0 : BaseIntel(rank), entry.Turns, entry.KeepRank));
         }
+        board.EnsureSlotOrder();
         board.ElectLeaders();
         return board;
+    }
+
+    /// <summary>Keeps 14 persistent wire slots so reserve replacements never shift unrelated members or relationships.
+    /// Legacy saves without <see cref="SlotOrder"/> migrate deterministically from sorted roster rows.</summary>
+    public void EnsureSlotOrder()
+    {
+        var seen = new HashSet<int>();
+        for (int i = SlotOrder.Count - 1; i >= 0; i--)
+            if (!Roster.ContainsKey(SlotOrder[i]) || !seen.Add(SlotOrder[i]))
+                SlotOrder.RemoveAt(i);
+        foreach (int row in Roster.Keys.Order())
+            if (seen.Add(row)) SlotOrder.Add(row);
+    }
+
+    public int[] OrderedSlots()
+    {
+        EnsureSlotOrder();
+        return [.. SlotOrder];
     }
 
     const string LegacyKey = "Betrayal.ranks.v1";
@@ -158,6 +179,10 @@ internal sealed partial class BetrayalBoard
     }
 
     public static bool RecordProgress(Player owner, int level, Job completed, Func<BetrayalBoard, bool> apply) =>
+        RecordProgress(CharacterName(owner), level, completed, job => ClaimProgress(owner, $"Betrayal.progress.{job}"), apply);
+
+    // claim: once per division and area. A recovered choice has no area left to hold the claim.
+    public static bool RecordProgress(string owner, int level, Job completed, Func<Job, bool> claim, Func<BetrayalBoard, bool> apply) =>
         Change(owner, b =>
         {
             var previous = new Dictionary<Job, int>(b.Intelligence);
@@ -168,7 +193,7 @@ internal sealed partial class BetrayalBoard
             {
                 int before = previous.GetValueOrDefault(job);
                 if (before >= 100 || (job != completed && b.Intelligence.GetValueOrDefault(job) <= before)
-                    || !ClaimProgress(owner, $"Betrayal.progress.{job}")) continue;
+                    || !claim(job)) continue;
                 var p = b.Areas.GetValueOrDefault(job) ?? new(0, 0, 0);
                 b.Areas[job] = new(Math.Max(level, p.Highest), p.Total + level, p.Count + 1);
             }

@@ -54,6 +54,7 @@ public static partial class Game
         ZoneSpell,
         SelfBuff,
         RighteousFire,
+        Pact,
         Guard,
         MineDetonation,
         BrandRecall,
@@ -121,6 +122,7 @@ public static partial class Game
         public bool ImmediateProjectileRelease { get; init; }
         public double ArrowRainPodDamageFactor { get; init; } = 1;
         public Action<int>? FrostblinkRecovery { get; init; }
+        public bool UnnerveOnHit { get; init; }
     }
 
     static readonly TriggerPayloadOptions DefaultTriggerPayloadOptions = TriggerPayloadOptions.Default;
@@ -194,12 +196,14 @@ public static partial class Game
         new("arrow-rain", TriggerPayloadKind.ArrowRain, TriggerPayloadSources.SpellOrItem | TriggerPayloadSources.BowAttack,
             l => TriggeredArrowRain(l.Effect), PrepareArrowRainRoute, WrapTriggerbots: false),
         new("zone-spell", TriggerPayloadKind.ZoneSpell, TriggerPayloadSources.SpellOrItem,
-            l => l.Effect is FrostShieldEffect or SigilOfPowerEffect && l.Gem.Stats.GetValueOrDefault(Stat.IsTotem) == 0,
+            l => l.Effect is FrostShieldEffect or SigilOfPowerEffect or PetrificationStatueEffect && l.Gem.Stats.GetValueOrDefault(Stat.IsTotem) == 0,
             PrepareZoneSpellRoute, WrapTriggerbots: false),
         new("self-buff", TriggerPayloadKind.SelfBuff, TriggerPayloadSources.SpellOrItem | TriggerPayloadSources.Automation,
             l => IsTriggerSelfBuffEffect(l.Effect), PrepareSelfBuffRoute, WrapTriggerbots: false),
         new("righteous-fire", TriggerPayloadKind.RighteousFire, TriggerPayloadSources.SpellOrItem | TriggerPayloadSources.Automation,
             l => IsRighteousFireEffect(l.Effect), PrepareRighteousFireRoute, WrapTriggerbots: false),
+        new("pact", TriggerPayloadKind.Pact, TriggerPayloadSources.SpellOrItem,
+            l => IsPactSkill(l.Player, l.Gem.Effect), PreparePactRoute, WrapTriggerbots: false),
         new("guard", TriggerPayloadKind.Guard, TriggerPayloadSources.SpellOrItem | TriggerPayloadSources.Automation,
             l => TriggerGuardSpell(l.Player, l.Gem), PrepareGuardRoute, WrapTriggerbots: false),
         new("mine-detonation", TriggerPayloadKind.MineDetonation,

@@ -242,7 +242,7 @@ public partial class Program
                 Console.WriteLine($"[gateway] {remote} => 0x0011 (start encryption)");
 
                 // Anything after the opening was already encrypted by the client.
-                var player = new Player(layout, ticket, seed) { Character = { Name = resolved.Character, Id = resolved.CharacterId, CosmeticPortalVariation = resolved.Character is { Length: > 0 } savedCharacter ? CharacterSaves.PortalCosmetic(savedCharacter) : (ushort)0, PortraitFrame = resolved.PortraitFrame, Account = resolved.Account, League = resolved.League, Hardcore = resolved.Hardcore, Ssf = resolved.Ssf, LeagueForm = resolved.LeagueForm, LastTown = resolved.LastTown, ClassRow = Skills.RowOfClass(resolved.Class) }, InstanceOwner = resolved.InstanceOwner, CameFrom = AreaLayouts.CameFrom.TryRemove(ticket, out var from) ? from : null, ArrivalEntrance = AreaLayouts.ArrivalEntrances.TryRemove(ticket, out var entrance) ? entrance : null, Instance = instance, InstanceNumber = instanceId, Pools = CharacterStats.For(Skills.ClassFor(Skills.RowOfClass(resolved.Class)), resolved.Level) };
+                var player = new Player(layout, ticket, seed) { Character = { Name = resolved.Character, Id = resolved.CharacterId, CosmeticPortalVariation = resolved.Character is { Length: > 0 } savedCharacter ? CharacterSaves.PortalCosmetic(savedCharacter) : (ushort)0, PortraitFrame = resolved.PortraitFrame, Account = resolved.Account, League = resolved.League, Hardcore = resolved.Hardcore, Ssf = resolved.Ssf, LeagueForm = resolved.LeagueForm, LastTown = resolved.LastTown, ClassRow = Skills.RowOfClass(resolved.Class) }, InstanceOwner = resolved.InstanceOwner, CameFrom = AreaLayouts.CameFrom.TryRemove(ticket, out var from) ? from : null, ArrivalEntrance = AreaLayouts.ArrivalEntrances.TryRemove(ticket, out var entrance) ? entrance : null, Instance = instance, InstanceNumber = instanceId, InstanceCreated = resolved.Created, Pools = CharacterStats.For(Skills.ClassFor(Skills.RowOfClass(resolved.Class)), resolved.Level) };
                 player.Connection.Session = new(remote, stream, ciphers) { Hnc = new HncSender(keyring.Key(opening.Ticket)), Keyring = keyring };
                 ConnectionMetrics.Add(ciphers, player.Connection.Performance);
                 PacketHistories.Add(ciphers, player.Connection.Session.Packets);
@@ -369,6 +369,7 @@ public partial class Program
                     PreloadObjectTypes = preloadObjects.Count > 0 ? preloadObjects : null,
                     PreloadMods = preloadMods,
                     EnvironmentOverrides = envOverrides is { Count: > 0 } ? envOverrides : null,
+                    GroupedStats = moduleHeader?.GroupedStats,
                 };
                 // Register known area monster types (preload=0) immediately before S→C 0x001d, matching retail's
                 // 0x0011 → 0x0020 → 0x001d sequence so types are ready during area generation without spawn hitches.
@@ -847,6 +848,7 @@ public partial class Program
     static bool? EntityMessage(byte[]? bytes) => bytes is null ? null : bytes.Length >= 12 && (bytes[0] << 8 | bytes[1]) is
         InstanceProtocol.ActionStartedId or 0x1ac or InstanceProtocol.ActionTargetId or 0x1ae or InstanceProtocol.ActionHitId
         or InstanceProtocol.ActionResultFlagId or InstanceProtocol.InstantActionId or InstanceProtocol.AnimationUpdateId
+        or InstanceProtocol.AnimationEventActionId or InstanceProtocol.DetachedActionUpdateId
         or InstanceProtocol.ChestUpdateId or InstanceProtocol.ActorAnimationId or InstanceProtocol.AnimatedSwapRowId
         or InstanceProtocol.AnimatedSwapPathId or InstanceProtocol.AnimatedSpeedId or InstanceProtocol.DestroyObjectId
         or InstanceProtocol.AliveStateId or InstanceProtocol.ActorOnKillId
@@ -1257,6 +1259,7 @@ public partial class Program
     static AreaHeader? MergeAreaHeaders(Player player)
     {
         byte[]? terrain = null;
+        IReadOnlyList<IReadOnlyDictionary<uint, int>>? groupedStats = null;
         byte? level = null;
         List<byte>? sets = null;
         bool any = false;
@@ -1267,6 +1270,7 @@ public partial class Program
             if (next is null) continue;
             any = true;
             terrain ??= next.Terrain;
+            if (next.GroupedStats is { Count: > 0 }) groupedStats ??= next.GroupedStats;
             if (level is null && next.Level is > 0) level = next.Level;
             if (next.AchievementSets is { Count: > 0 } nextSets)
             {
@@ -1275,7 +1279,7 @@ public partial class Program
                     if (!sets.Contains(set)) sets.Add(set);
             }
         }
-        return any ? new AreaHeader(terrain, sets) { Level = level } : null;
+        return any ? new AreaHeader(terrain, sets) { Level = level, GroupedStats = groupedStats } : null;
     }
 
     public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ConnectionCiphers, SemaphoreSlim> WireGates = new();

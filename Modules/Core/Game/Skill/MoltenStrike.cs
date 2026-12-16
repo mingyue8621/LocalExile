@@ -389,8 +389,10 @@ public static partial class Game
             var meleeHit = hasRandomElement ? DamagePacket.Empty : MeleeHit(default);
             int criticalMultiplierBase = SupportedCriticalMultiplier(player, skillId, swingWeapon, hand: hand);
             var accuracy = SupportedAccuracy(player, skillId, hand, ExertedAttackAccuracyIncrease(totalExertWarcries, playerStats, skillStats));
-            var leech = MasteryMechanics.WithClawHandGain(HitLeechSources(playerStats, true, skillStats, local, melee: true),
-                playerStats, attackSource, offHand);
+            var leech = Game.WithExertedAttackLeech(
+                MasteryMechanics.WithClawHandGain(HitLeechSources(playerStats, true, skillStats, local, melee: true),
+                    playerStats, attackSource, offHand),
+                totalExertWarcries, playerStats, skillStats, ambush: criticalRoll.AmbushExerted);
             var impale = WeaponImpaleRules(playerStats, Stats, true, skillStats, attackSource, melee: true);
             var criticalImpale = WeaponImpaleRules(playerStats, Stats, true, skillStats, attackSource, critical: true, melee: true);
             var ignite = SupportedIgnite(player, skillId, spell: false, playerStats, swingWeapon, exertedIncreased);
@@ -464,7 +466,7 @@ public static partial class Game
                 rolled = damageRoll.CompleteCriticalMultiplier(rolled, AreaRng(player), critical, criticalDoubleDamage, lightningLuck);
                 int sourceMultiplier = CriticalMultiplierWithWeapon(
                     ActorScale.Saturate((long)criticalMultiplierBase + criticalRoll.AmbushCritMultiplier), m, local);
-                int multiplier = CriticalMultiplierOn(m, sourceMultiplier, now, playerStats, skillStats);
+                int multiplier = CriticalMultiplierOn(m, sourceMultiplier, now, playerStats, skillStats, player, local);
                 var resonance = WithResonanceHitLocked(player, skillStats, rolled, mods, pen, now);
                 rolled = HitRollModifiers.ApplyStrikeDamage(resonance.Packet, critical, playerStats);
                 int witheredElemental = WitheredElementalHitTaken(m, player.Id, now, playerStats);
@@ -479,14 +481,14 @@ public static partial class Game
                 if (blockedPct > 0)
                 {
                     ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage, chaosDamage, now,
-                        cannotKill: Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).CannotKill,
+                        cannotKill: Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).PreventsKill(m, now),
                         skillStats: skillStats, meleeKill: true);
                     continue;
                 }
                 LeechOnHitTargetLocked(player, m, taken, damage, leech, id, critical);
                 int directDamage = damage;
                 var impaleResult = WithImpaleHitLocked(player, m, damage, rolled, critical,
-                    sourceMultiplier + LifeCriticalMultiplier(m, playerStats, skillStats),
+                    sourceMultiplier + ImpaleCriticalBonus(m, playerStats, skillStats, now, player),
                     critical ? criticalImpale : impale, more);
                 damage = impaleResult.Damage;
                 ulong impaleToken = impaleResult.Applied ? m.Impale.LastStoredToken : 0;
@@ -512,8 +514,10 @@ public static partial class Game
                 bool targetFrozen = m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0;
                 uint lifeBefore = m.Life;
                 uint shieldBefore = MonsterEnergyShieldOf(m).Current;
+                var cull = StunCullsLocked(ref stun, Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).WithHand(playerStats, hand),
+                    m, playerStats, skillStats, now, AreaRng(player));
                 var applied = ApplyMonsterHitCoreLocked(player, m, damage, rampageSource, playerStats, allyAt: null,
-                    cull: Cull.Of(playerStats, skillStats, critical, spell: false).WithWeapon(local).WithHand(playerStats, hand), cullPlayer: null,
+                    cull: cull, cullPlayer: null,
                     chaosDamage: chaosDamage, critical: critical, onAccepted: hallowingFlame is null ? null : () => ConsumeHallowingFlameLocked(player, m, hallowingFlame, now),
                     breakdown: taken, impaleBonus: damage - directDamage);
                 if (applied is not { } hit) continue;
@@ -554,7 +558,7 @@ public static partial class Game
                 if (hit.Life == 0)
                 {
                     DevourOnKill(player, m, skillStats);
-                    CaptureAttackKillExplosionLocked(m, playerStats);
+                    CaptureAttackKillEffectsLocked(m, playerStats);
                 }
                 AilmentsOnHitLocked(player, id, m, mitigated, spell: false, critical, multiplier, playerStats, ailmentStats, now,
                     AreaRng(player), sourceEffect: gem.Effect, reflected: reflected, poison: poison, sourceSkill: skillId,

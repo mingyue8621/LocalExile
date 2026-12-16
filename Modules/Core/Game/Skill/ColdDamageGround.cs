@@ -57,6 +57,7 @@ public static partial class Game
         double multiplier = Math.Max(0, 1 + ((double)get(Stat.DotMultiplierPlus) + get(Stat.ColdDotMultiplierPlus)) / 100d);
         return Math.Max(0, own(Stat.BaseColdDamageToDealPerMinute) / 60d) * Math.Max(0, 1 + increased / 100) * more * multiplier
             * Game.SupportedDotMore(DamageType.Cold, get)
+            * DamageStats.ElementalMore(get(Stat.OccultistColdDamagePlusPctFinal))
             * DamageStats.ElementalMore(get(Stat.CombinedElementalDamagePlusPctFinal));
     }
 
@@ -118,8 +119,18 @@ public static partial class Game
                 || value.Reason is not (ProjectileEndReason.Enemy or ProjectileEndReason.Terrain
                     or ProjectileEndReason.Distance or ProjectileEndReason.Lifetime)) return;
             var caster = shot.ActualCaster ?? CharacterPlayerStats(Player);
-            var own = shot.SkillStats;
-            var stats = SkillAreaStats(Player, own, shot.Effect, caster);
+            CreepingGroundAtEnd(value, shot.Effect, shot.SkillStats, caster, shot.FromMine, shot.FromTrapOrMine,
+                shot.FromTotem, shot.GhorrDotMore * (shot.FromTotem || shot.FromTrapOrMine ? shot.DotProfileMore : 1),
+                playerCaster: true, proxy: shot.FromTotem || shot.FromTrapOrMine || shot.Mirage || shot.ActualCaster is not null);
+        }
+
+        public void CreepingGroundAtEnd(ProjectileEvent value, int effect, IReadOnlyDictionary<uint, int> own,
+            IReadOnlyDictionary<uint, int> caster, bool mine = false, bool trapOrMine = true, bool totem = false,
+            double more = 1, bool playerCaster = false, bool proxy = true)
+        {
+            if (value.Reason is not (ProjectileEndReason.Enemy or ProjectileEndReason.Terrain
+                or ProjectileEndReason.Distance or ProjectileEndReason.Lifetime or ProjectileEndReason.Landing)) return;
+            var stats = SkillAreaStats(Player, own, effect, caster);
             int Get(uint stat) => stats.GetValueOrDefault(stat);
             int Own(uint stat) => own.GetValueOrDefault(stat);
             int Source(uint stat) => caster.GetValueOrDefault(stat);
@@ -127,11 +138,9 @@ public static partial class Game
                 stat => stat == Stat.SkillEffectDurationPlusPct ? Own(stat) + Get(Stat.ArcticBreathDurationPlusPct) : Own(stat));
             int secondary = Own(Stat.ActiveSkillBaseSecondaryAreaOfEffectRadius);
             int radius = SkillArea.Radius(secondary > 4 ? secondary : 18 + secondary, Get, spell: true);
-            double baseDps = ColdGroundDps(Get, Own, spell: true, shot.FromMine,
-                trap: shot.FromTrapOrMine && !shot.FromMine, totem: shot.FromTotem);
-            double releaseMore = shot.FromTotem || shot.FromTrapOrMine ? shot.DotProfileMore : 1;
+            double baseDps = ColdGroundDps(Get, Own, spell: true, mine, trap: trapOrMine && !mine, totem: totem);
             double dps = new SkillDamageContext(SkillHitKind.Spell, caster)
-                .OverTime(new(DamageType.Cold, baseDps * shot.GhorrDotMore * releaseMore, duration)).DamagePerSecond;
+                .OverTime(new(DamageType.Cold, baseDps * more, duration)).DamagePerSecond;
             // Local starting speed for the chilling ground. The Floes gem's native movement modifier applies to it.
             double increase = (long)Get(Stat.ArcticBreathChillingAreaMovementVelocityPlusPct)
                 + Get(Stat.ChillingAreaMovementVelocityPlusPct);
@@ -141,11 +150,11 @@ public static partial class Game
             if (Own(Stat.SpellDamageModifiersApplyToSkillDot) != 0)
             {
                 dps *= PlayerHitDamage.SpellDamageMore(Source, DamageTypeHistory.Cold);
-                if (ArcaneSurgeActive(Player, now))
+                if (playerCaster && ArcaneSurgeActive(Player, now))
                     dps *= Math.Max(0, 1 + Own(Stat.SupportArcaneSurgeSpellDamagePlusPctFinalWhileYouHaveArcaneSurge) / 100d);
             }
-            PlaceCreepingGround(value.Position, radius, duration, dps, stats, new(shot.Effect, pace, limit), KillLootSupport.Read(own),
-                proxy: shot.FromTotem || shot.FromTrapOrMine || shot.Mirage || shot.ActualCaster is not null);
+            PlaceCreepingGround(value.Position, radius, duration, dps, stats, new(effect, pace, limit), KillLootSupport.Read(own),
+                proxy: proxy);
         }
 
         internal void PlaceVortexGround((int X, int Y) at, int effect, IReadOnlyDictionary<uint, int> own,
@@ -199,7 +208,7 @@ public static partial class Game
         internal void ReleaseVortexProjection((ushort Id, int Effect, string Name, int Level, int Quality, uint Gem) gem,
             (int X, int Y) origin, (int X, int Y) aim, IReadOnlyDictionary<uint, int> own, IReadOnlyDictionary<uint, int> caster,
             SkillCriticalRoll? critical, SacrificeUse sacrifice, Func<bool> current, ushort sequence, int repeat,
-            double damageMore, SpawnedMonster? brandedTarget, double dotMore)
+            double damageMore, SpawnedMonster? brandedTarget, double dotMore, bool extraUnnerveOnHit = false)
         {
             var area = SkillAreaStats(Player, own, gem.Effect, caster);
             int Get(uint key) => area.GetValueOrDefault(key);
@@ -218,22 +227,30 @@ public static partial class Game
                 .Select(p => (p.Id, At: ((int)Math.Round(p.Position.X), (int)Math.Round(p.Position.Y))))
                 .Where(p => Dist(aim, p.At) <= Math.Max(60, radius + 30))
                 .OrderBy(p => Dist(aim, p.At)).ThenBy(p => p.Id).Take(maximum).ToArray();
-            if (bolts.Length == 0) { At(fallbackCentre, 1, 1); return; }
-            double radiusMore = SkillArea.RadiusMultiplier(Own(Stat.ActiveSkillAreaOfEffectPlusPctFinalWhenCastOnFrostbolt));
+            if (bolts.Length == 0) { At(fallbackCentre, radius, groundRadius, 1); return; }
+            double areaMore = Math.Max(0, 1 + Own(Stat.ActiveSkillAreaOfEffectPlusPctFinalWhenCastOnFrostbolt) / 100d);
+            int frostboltArea = Own(Stat.VortexAreaOfEffectPlusPctWhenCastOnFrostbolt);
+            int hitRadius = frostboltArea != 0
+                ? SkillArea.Radius(SkillArea.BaseRadius(SkillsFor(Player).EffectId(gem.Effect), Get),
+                    key => Get(key) + (key == SkillArea.BaseIncreased ? frostboltArea : 0), spell: true, areaMore)
+                : (int)Math.Floor(radius * SkillArea.RadiusMultiplier(Own(Stat.ActiveSkillAreaOfEffectPlusPctFinalWhenCastOnFrostbolt)));
+            int dotRadius = frostboltArea != 0
+                ? SkillArea.Radius(Math.Max(1, Own(Stat.ActiveSkillBaseSecondaryAreaOfEffectRadius)),
+                    key => Get(key) + (key == SkillArea.BaseIncreased ? frostboltArea : 0), spell: true, areaMore)
+                : (int)Math.Floor(groundRadius * SkillArea.RadiusMultiplier(Own(Stat.ActiveSkillAreaOfEffectPlusPctFinalWhenCastOnFrostbolt)));
             double boltMore = Math.Max(0, 1 + Own(Stat.ActiveSkillIfUsedThroughFrostboltDamagePlusPctFinal) / 100d);
             bool detonated = false;
             foreach (var bolt in bolts)
-                if (Runtime.Consume(bolt.Id)) { detonated = true; At(bolt.At, radiusMore, boltMore); }
-            if (!detonated) At(fallbackCentre, 1, 1);
+                if (Runtime.Consume(bolt.Id)) { detonated = true; At(bolt.At, hitRadius, dotRadius, boltMore); }
+            if (!detonated) At(fallbackCentre, radius, groundRadius, 1);
 
-            void At((int X, int Y) centre, double areaMore, double more)
+            void At((int X, int Y) centre, int effectiveHitRadius, int effectiveDotRadius, double more)
             {
-                int hitRadius = (int)Math.Floor(radius * areaMore);
-                int dotRadius = (int)Math.Floor(groundRadius * areaMore);
                 Enqueue(() => AreaSkillHitForUse(null, Player, gem.Id, gem, centre, centre, immediate: true, sequence: sequence,
-                    repeat: repeat, damageMore: damageMore * more, radiusOverride: hitRadius, criticalRoll: critical,
-                    sacrifice: sacrifice, triggeredCurrent: current, brandedTarget: brandedTarget));
-                PlaceDamageGround(Vector(centre), dotRadius, duration, DamageType.Cold, dps * damageMore * more * dotMore,
+                    repeat: repeat, damageMore: damageMore * more, radiusOverride: effectiveHitRadius, criticalRoll: critical,
+                    sacrifice: sacrifice, triggeredCurrent: current, brandedTarget: brandedTarget,
+                    extraUnnerveOnHit: extraUnnerveOnHit));
+                PlaceDamageGround(Vector(centre), effectiveDotRadius, duration, DamageType.Cold, dps * damageMore * more * dotMore,
                     Runtime.Now, chillStats: area, loot: KillLootSupport.Read(own));
             }
         }

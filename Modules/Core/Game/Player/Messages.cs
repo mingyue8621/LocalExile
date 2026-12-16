@@ -15,6 +15,60 @@ public static partial class Game
     // The most a hold on the server has been seen to outlast the client's is 33 ms.
     const double HoldEndGraceSeconds = .06;
     public const double WeaponSwapCooldownSeconds = 0.25;
+    static async Task UseDefaultMineDetonation(Player player, (int X, int Y) aim)
+    {
+        try
+        {
+            var skills = SkillsFor(player);
+            int effect = skills.EffectRow(BuiltInDetonateMinesEffect);
+            ushort? skillId = effect >= 0 && GemSkillEffects(player).FirstOrDefault(g => g.Effect == effect) is { Name: not null } granted
+                ? granted.Id : null;
+            SingleUseCooldown? plan = skillId is ushort sid ? CooldownForSkill(player, sid)
+                : effect >= 0 && SingleUseCooldown.ForSkill(skills, Stats, effect, 1, CharacterPlayerStats(player), new Dictionary<uint, int>()) is { } basePlan
+                    ? WithMapCooldown(player, basePlan with { SharedGroup = MineDetonationCooldownGroup }) : null;
+            int epoch = player.ProjectileEpoch;
+            bool detonated = false;
+            CooldownUseTicket? ticket = null;
+            bool Admit() => player.ProjectileActive(epoch) && !InTown(player)
+                && player.Connection.PlayerSent && player.PendingTransfer is null && CanDetonateMines(player);
+            if (effect >= 0 && plan is not null)
+            {
+                if (!TryBeginCooldownUseCore(player, effect, plan, instant: true, () =>
+                    {
+                        DetonateMinesLocked(player, AreaTime(player), aim);
+                        detonated = true;
+                    }, out ticket, actionToken: null, reserve: true, requestedAt: null, skillId: skillId,
+                    admit: Admit, reserveAttack: false, triggered: false, advanceProjectiles: false))
+                    return;
+            }
+            else
+            {
+                using (ProjectileMutation(player, advance: false))
+                {
+                    if (!Admit() || player.PlayerLife == 0 || player.Paused) return;
+                    DetonateMinesLocked(player, AreaTime(player), aim);
+                    detonated = true;
+                }
+            }
+            if (!detonated) return;
+            bool refreshCooldown = false;
+            if (ticket is not null)
+            {
+                using (ProjectileMutation(player, advance: false))
+                {
+                    ushort? syncSkill = skillId
+                        ?? (GemSkillEffects(player).FirstOrDefault(g => IsMineDetonation(skills.EffectId(g.Effect))) is { Name: not null } gem
+                            ? gem.Id : null);
+                    if (syncSkill is ushort nativeSkill && ticket.CommitNativeUse(player, nativeSkill, synchronizeProgress: true))
+                        refreshCooldown = true;
+                }
+            }
+            if (refreshCooldown) await SendNativeCooldownRefresh(player);
+            await EndGracePeriod(player, action: true);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+    }
+
 
     // Predictive sends held Move updates from the old camera until it applies Frostblink (0x1ce).
     // That landing cancels the walk locally. Only consume the next matching update in the landing
@@ -232,6 +286,7 @@ public static partial class Game
                 if (player.PendingTransfer is { } leaving) _ = AreaFrames.Start(() => RunTransfer(player, leaving));
                 continue;
             }
+            if (id is InstanceProtocol.UseSkillAtLocationId or InstanceTransfer.UseSkillOnObjectId) WalkOffNpcList(player);
             // Native TakeHit blocks predicted action starts too. Buffered normal actions must not restart the server's
             // movement/cast timeline during that same recovery. Flasks and instant skills retain their own paths.
             if (id is InstanceProtocol.UseSkillAtLocationId or InstanceTransfer.UseSkillOnObjectId or InstanceProtocol.ChannelUpdateId
@@ -728,7 +783,9 @@ public static partial class Game
             {
                 var (x, y, skill) = InstanceProtocol.ReadUseInstantSkillAtLocation(bytes);
                 Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0190 instant skill 0x{skill:x4} at ({x}, {y})");
-                if (SkillsFor(player).IsGemSkill(skill)) _ = UseInstantSkillAtLocation(player, skill, (x, y));
+                if (SkillsFor(player).ActionName(skill) == BuiltInDetonateMinesEffect)
+                    _ = UseDefaultMineDetonation(player, ((int)x, (int)y));
+                else if (SkillsFor(player).IsGemSkill(skill)) _ = UseInstantSkillAtLocation(player, skill, (x, y));
             }
             else if (id == InstanceProtocol.UseInstantSkillId)
             {
@@ -737,7 +794,9 @@ public static partial class Game
                 var (target, skill) = InstanceProtocol.ReadUseInstantSkill(bytes);
                 var spot = player.Walk.Position(AreaTime(player));
                 Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0191 instant skill 0x{skill:x4} on 0x{target:x} at ({spot.X}, {spot.Y})");
-                if (SkillsFor(player).IsGemSkill(skill)) _ = UseInstantSkill(player, skill, target, spot);
+                if (SkillsFor(player).ActionName(skill) == BuiltInDetonateMinesEffect)
+                    _ = UseDefaultMineDetonation(player, spot);
+                else if (SkillsFor(player).IsGemSkill(skill)) _ = UseInstantSkill(player, skill, target, spot);
             }
             else if (id == InstanceTransfer.UseSkillOnObjectId)
             {
@@ -906,7 +965,11 @@ public static partial class Game
             else if (id == InstanceItems.SocketGemId)
                 await SocketGem(player, InstanceItems.ReadSocketGem(bytes));
             else if (id == InstanceItems.LevelUpGemId)
-                await LevelUpGem(player, InstanceItems.ReadLevelUpGem(bytes));
+            {
+                var gem = InstanceItems.ReadLevelUpGem(bytes);
+                await LevelUpGem(player, gem);
+                await GameEvents.RunGemLevelUpClicked(player, gem);
+            }
             else if (id == InstanceItems.LevelUpAllGemsId)
                 await LevelUpAllGems(player);
             else if (id == InstanceItems.LockGemId)
@@ -930,51 +993,84 @@ public static partial class Game
             else if (id == InstanceItems.UseItemTypeOnId)
             {
                 if (player.Closed || player.LeavingArea || player.PlayerLife == 0) continue;
-                // Shift held: when crafting inside an open non-public stash tab, take from that tab first; otherwise
-                // empty the most recently added unoffered matching stack in MainInventory / ExpandedInventory (never Cursor),
-                // then fall back to open non-public stash tabs.
+                // Shift held: the request's trailing source inventory and cell name the stack the client picked up.
+                // Prefer that validated cell; only a packet with no source cell falls back to the type-first search
+                // (same tab, then MainInventory / ExpandedInventory, then open non-public stash tabs).
                 var again = InstanceItems.ReadUseItemTypeOn(bytes);
                 var items = ItemsOf(player);
                 var stash = StashOf(player);
                 bool stashUsable = StashItemsUsable(player);
-                (int Tab, InventoryItem Item)? inStash = null;
-                if (stashUsable && stash.TabOf(again.TargetInventoryId) is int targetTab
-                    && stash.IsShownTab(targetTab) && !stash.IsPublic(targetTab)
-                    && stash.TabType(targetTab) is not (StashRules.Trade or StashRules.Folder)
-                    && stash.Inventory(targetTab).Items.FirstOrDefault(i => i.Item.TypeHash == again.TypeHash && i.Id != again.TargetId) is { } sameTabFound)
-                    inStash = (targetTab, sameTabFound);
-                (byte Row, InventoryItem? Item) stack = default;
-                if (inStash is null)
+                bool sourceSpecified = again.SourceInventoryId != 0;
+                uint sourceInventory = again.SourceInventoryId;
+                uint sourceItemId = 0;
+                if (sourceSpecified)
                 {
-                    byte[] rows = ExpandedInventoryGranted(player)
-                        ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
-                        : [PlayerInventories.MainInventory];
-                    foreach (byte r in rows)
+                    if (LocateCurrencyCell(player, items, stash, stashUsable, again) is { } located)
                     {
-                        if (items.Items(r).LastOrDefault(i => i.Item.TypeHash == again.TypeHash
-                            && !items.IsOffered(i.Id)
-                            && (PlayerInventories.InventoryId(r) != again.TargetInventoryId || i.Id != again.TargetId)) is { } found)
-                        {
-                            stack = (r, found);
-                            break;
-                        }
+                        sourceInventory = located.InventoryId;
+                        sourceItemId = located.ItemId;
                     }
                 }
-                if (inStash is null && stack.Item is null && stashUsable)
-                    for (int t = 0; t < stash.Count; t++)
-                        if (stash.IsShownTab(t) && !stash.IsPublic(t)
-                            && stash.TabType(t) is not (StashRules.Trade or StashRules.Folder)
-                            && stash.Inventory(t).Items.FirstOrDefault(i => i.Item.TypeHash == again.TypeHash
-                            && (stash.InventoryOf(t) != again.TargetInventoryId || i.Id != again.TargetId)) is { } found)
+                else
+                {
+                    (int Tab, InventoryItem Item)? inStash = null;
+                    if (stashUsable && stash.TabOf(again.TargetInventoryId) is int targetTab
+                        && stash.IsShownTab(targetTab) && HasTabSent(player, stash, targetTab) && !stash.IsPublic(targetTab)
+                        && stash.TabType(targetTab) is not (StashRules.Trade or StashRules.Folder)
+                        && stash.Inventory(targetTab).Items.FirstOrDefault(i => i.Item.TypeHash == again.TypeHash
+                            && !i.Item.Stolen && i.Item.Reservation is null && i.Id != again.TargetId) is { } sameTabFound)
+                        inStash = (targetTab, sameTabFound);
+                    (byte Row, InventoryItem? Item) stack = default;
+                    if (inStash is null)
+                    {
+                        byte[] rows = ExpandedInventoryGranted(player)
+                            ? [PlayerInventories.MainInventory, PlayerInventories.ExpandedInventory]
+                            : [PlayerInventories.MainInventory];
+                        foreach (byte r in rows)
                         {
-                            inStash = (t, found);
-                            break;
+                            if (items.Items(r).LastOrDefault(i => i.Item.TypeHash == again.TypeHash
+                                && !items.IsOffered(i.Id) && !i.Item.Stolen && i.Item.Reservation is null
+                                && (PlayerInventories.InventoryId(r) != again.TargetInventoryId || i.Id != again.TargetId)) is { } found)
+                            {
+                                stack = (r, found);
+                                break;
+                            }
                         }
-                if (inStash is var (stashTab, stashItem))
-                    await UseItemOn(player, new InstanceItems.UseItemOn(stash.InventoryOf(stashTab), stashItem.Id,
-                        again.TargetInventoryId, again.TargetId), Convert.ToHexString(bytes));
-                else if (stack.Item is null) Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0072 use type 0x{again.TypeHash:x8} again: none left");
-                else await UseItemOn(player, new InstanceItems.UseItemOn(PlayerInventories.InventoryId(stack.Row), stack.Item.Id,
+                    }
+                    if (inStash is null && stack.Item is null && stashUsable)
+                        for (int t = 0; t < stash.Count; t++)
+                            if (stash.IsShownTab(t) && HasTabSent(player, stash, t) && !stash.IsPublic(t)
+                                && stash.TabType(t) is not (StashRules.Trade or StashRules.Folder)
+                                && stash.Inventory(t).Items.FirstOrDefault(i => i.Item.TypeHash == again.TypeHash
+                                    && !i.Item.Stolen && i.Item.Reservation is null
+                                    && (stash.InventoryOf(t) != again.TargetInventoryId || i.Id != again.TargetId)) is { } found)
+                            {
+                                inStash = (t, found);
+                                break;
+                            }
+                    if (inStash is var (stashTab, stashItem))
+                    {
+                        sourceInventory = stash.InventoryOf(stashTab);
+                        sourceItemId = stashItem.Id;
+                    }
+                    else if (stack.Item is { } stackItem)
+                    {
+                        sourceInventory = PlayerInventories.InventoryId(stack.Row);
+                        sourceItemId = stackItem.Id;
+                    }
+                }
+                if (sourceItemId == 0)
+                {
+                    ushort error = ClientStringError("ItemErrorNoItemsOfTypeAreFound");
+                    Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x0072 use type 0x{again.TypeHash:x8} again: no source stack" +
+                        (sourceSpecified ? $" in inventory {again.SourceInventoryId} cell ({again.SourceCellX},{again.SourceCellY})" : "") +
+                        (error != 0 ? $" (0x{error:x4})" : ""));
+                    if (error != 0)
+                        await Send(player, InstanceItems.ItemUsed(again.TypeHash, 0xffffffff, 0xffffffff, result: error),
+                            $"0x0263 use type 0x{again.TypeHash:x8} refused: no items of type are found (0x{error:x4})");
+                    continue;
+                }
+                await UseItemOn(player, new InstanceItems.UseItemOn(sourceInventory, sourceItemId,
                     again.TargetInventoryId, again.TargetId), Convert.ToHexString(bytes));
             }
             else if (id == InstanceItems.InventoryRequestId)
@@ -1190,7 +1286,7 @@ public static partial class Game
                     var inv = ItemsOf(player);
                     if (inv.SetItemNote(PlayerInventories.Cursor, req.ItemId, req.Note) is { } updatedCursor)
                     {
-                        Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x01a1 cursor item {req.ItemId} note \"{req.Note}\": saved");
+                        Console.WriteLine($"[gateway] 0x01a1 cursor item {req.ItemId} note saved");
                         await Send(player, InstanceItems.InventoryChange(PlayerInventories.InventoryId(PlayerInventories.Cursor),
                             inv.NextRevision(PlayerInventories.Cursor), [updatedCursor.Id], [updatedCursor]),
                             $"0x00bf cursor: item {updatedCursor.Id} note updated");
@@ -1208,7 +1304,7 @@ public static partial class Game
                 if (targetStash is not null && targetStash.TabOf(req.InventoryId) is int noteTab)
                 {
                     var updated = targetStash.SetItemNote(noteTab, req.ItemId, req.Note);
-                    Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x01a1 stash tab {noteTab} item {req.ItemId} note \"{req.Note}\": {(updated is not null ? "saved" : "refused")}");
+                    Console.WriteLine($"[gateway] 0x01a1 stash tab {noteTab} item {req.ItemId} note {(updated is not null ? "saved" : "refused")}");
                     if (updated is not null)
                         await SendTabChange(player, targetStash, noteTab, [updated.Id], [updated],
                             $"0x00bf stash tab {noteTab}: item {updated.Id} note updated");
@@ -1501,6 +1597,41 @@ public static partial class Game
         if (raw is not null && currencyId != CurrencyEffects.HinekorasLock)
             raw = GameEvents.ResolveCurrencyCrafted(player, target.Item, raw, currency.Item.TypeHash, random, currency.Item, preview: true);
         return raw is null ? null : ItemRolls.ClearForesee(raw);
+    }
+
+    // 1-based ClientStrings row (the S→C 0x0263 result / 0x0018 slot 9 item error code), resolved by Id from
+    // data/client.db; 3.30's row numbers differ from 3.29's, so never copy a captured row number.
+    static ushort ClientStringError(string id) =>
+        GameServer.Core.ClientTables.TableOrNull("ClientStrings")?.First("Id", id) is { } row ? (ushort)(row.Index + 1) : (ushort)0;
+
+    // Resolves C→S 0x72's trailing source inventory and cell (x, y) to a matching usable stack. Validated for type,
+    // ownership, accessibility, reservation and target: never the target itself, never offered/reserved/stolen, and a
+    // stash tab only while its panel is usable, shown and non-public.
+    static (uint InventoryId, uint ItemId)? LocateCurrencyCell(Player player, PlayerInventories items, AccountStash stash,
+        bool stashUsable, InstanceItems.UseItemTypeOn use)
+    {
+        if (use.SourceInventoryId == 0) return null;
+        if (stash.TabOf(use.SourceInventoryId) is int tab)
+        {
+            if (!stashUsable || !stash.IsShownTab(tab) || !HasTabSent(player, stash, tab) || stash.IsPublic(tab)
+                || stash.TabType(tab) is StashRules.Trade or StashRules.Folder) return null;
+            foreach (var item in stash.Inventory(tab).Items)
+                if (item.X == use.SourceCellX && item.Y == use.SourceCellY
+                    && item.Item.TypeHash == use.TypeHash && !item.Item.Stolen && item.Item.Reservation is null
+                    && (stash.InventoryOf(tab) != use.TargetInventoryId || item.Id != use.TargetId))
+                    return (use.SourceInventoryId, item.Id);
+            return null;
+        }
+        if (PlayerInventories.Row(use.SourceInventoryId) is byte row
+            && (row == PlayerInventories.MainInventory
+                || row == PlayerInventories.ExpandedInventory && ExpandedInventoryGranted(player)))
+            foreach (var item in items.Items(row))
+                if (item.X == use.SourceCellX && item.Y == use.SourceCellY
+                    && item.Item.TypeHash == use.TypeHash && !item.Item.Stolen && item.Item.Reservation is null
+                    && !items.IsOffered(item.Id)
+                    && (PlayerInventories.InventoryId(row) != use.TargetInventoryId || item.Id != use.TargetId))
+                    return (PlayerInventories.InventoryId(row), item.Id);
+        return null;
     }
 
     public static (uint InventoryId, uint ItemId) LocateCurrencyStackByType(Player player, uint typeHash, uint preferredInventoryId)

@@ -259,9 +259,7 @@ public static partial class Game
     {
         int blockChance = ReflectBlockChanceLocked(player, monster, stats, skillStats, map, now, spell, projectile);
         if (blockChance <= 0) return false;
-        bool lucky = spell ? player.Pools.SpellBlockLucky : player.Pools.AttackBlockLucky;
-        bool unlucky = spell ? player.Pools.SpellBlockUnlucky : player.Pools.AttackBlockUnlucky;
-        return DamageModel.Blocks(blockChance, player.IncomingHitRandom.NextDouble() * 100, lucky, unlucky);
+        return RollPlayerBlock(player, blockChance, stats, now, spell);
     }
 
     static void ReflectAttackSelfHitLocked(Player player, IReadOnlyDictionary<uint, int> playerStats, double now,
@@ -294,8 +292,7 @@ public static partial class Game
             attackHit: true, out bool cannotEvade, out _, out _);
         if (!cannotEvade && EvadesLocked(player, hitChance, Math.Max(now, player.LastEvasionAt))) return null;
         int blockChance = ReflectBlockChanceLocked(player, monster, stats, null, map, now, spell: false);
-        if (!DamageModel.Blocks(blockChance, player.IncomingHitRandom.NextDouble() * 100,
-                player.Pools.AttackBlockLucky, player.Pools.AttackBlockUnlucky)) return 100;
+        if (!RollPlayerBlock(player, blockChance, stats, now, spell: false)) return 100;
         return PlayerDamageTaken.BlockedPct(type, stats);
     }
 
@@ -434,17 +431,30 @@ public static partial class Game
         IReadOnlyDictionary<uint, int> playerStats, bool ownedHit)
     {
         if (!ownedHit || added.Count == 0) return false;
-        if (playerStats.GetValueOrDefault(Stat.ElementalAilmentsReflectedToSelf) != 0)
+        if (playerStats.GetValueOrDefault(Stat.ElementalAilmentsReflectedToSelf) != 0
+            || playerStats.GetValueOrDefault(Stat.NonDamagingAilmentsReflectedToSelf) != 0)
             return true;
-        if (playerStats.GetValueOrDefault(Stat.ShocksReflectedToSelf) != 0)
+        bool chill = playerStats.GetValueOrDefault(Stat.ChillReflectedToSelf) != 0;
+        bool freeze = playerStats.GetValueOrDefault(Stat.FreezeReflectedToSelf) != 0;
+        bool shock = playerStats.GetValueOrDefault(Stat.ShocksReflectedToSelf) != 0
+            || playerStats.GetValueOrDefault(Stat.VirtualShocksReflectedToSelf) != 0;
+        if (!chill && !freeze && !shock) return false;
+        for (int i = added.Count - 1; i >= 0; i--)
         {
-            added.RemoveAll(static effect => effect.Kind != MonsterElementalAilments.Kind.Shock);
-            return added.Count > 0;
+            bool reflect = added[i].Kind switch
+            {
+                MonsterElementalAilments.Kind.Chill => chill,
+                MonsterElementalAilments.Kind.Freeze => freeze,
+                MonsterElementalAilments.Kind.Shock => shock,
+                _ => false,
+            };
+            if (!reflect) added.RemoveAt(i);
         }
-        return false;
+        return added.Count > 0;
     }
 
-    /// <summary>The Fulcrum (<c>elemental_ailments_reflected_to_self</c>): reflects an Ignite inflicted on a
+    /// <summary>The Fulcrum (<c>elemental_ailments_reflected_to_self</c>) and Skysunder
+    /// (<c>ignites_reflected_to_self</c>, Ignites only): reflects an Ignite inflicted on a
     /// hostile monster back onto the player, preserving base magnitude and duration through the player's own
     /// ailment immunity, avoidance, duration, and <c>UnaffectedBy</c> rules.</summary>
     public static void ReflectIgniteToSelfLocked(Player player, double dps, double seconds, double now,
@@ -453,7 +463,9 @@ public static partial class Game
         if (dps <= 0 || seconds <= 0 || player.PlayerLife == 0 || player.Closed || player.LeavingArea || player.Immune)
             return;
         var stats = playerStats ?? PlayerStatValues(player);
-        if (stats.GetValueOrDefault(Stat.ElementalAilmentsReflectedToSelf) == 0) return;
+        if (stats.GetValueOrDefault(Stat.ElementalAilmentsReflectedToSelf) == 0
+            && stats.GetValueOrDefault(Stat.IgnitesReflectedToSelf) == 0
+            && stats.GetValueOrDefault(Stat.VirtualIgnitesReflectedToSelf) == 0) return;
         var defences = PlayerElementalDefencesAt(player, now, stats.GetValueOrDefault);
         var rng = random ?? AreaRng(player);
         ApplyPlayerAilmentsLocked(player, now, ailments =>

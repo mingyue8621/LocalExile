@@ -32,8 +32,12 @@ public static partial class Game
     static IReadOnlyList<(uint Key, int Value)> SkitterMinionStats =>
         [.. MinionStats, (Stat.HideMiniLifeBar, 1), (Stat.BaseCannotBeDamaged, 1)];
 
-    static int SkitterAuraRadius(GolemState.Golem fighter) =>
-        SkillArea.Radius(30, n => GolemStat(fighter.Own, n) + GolemStat(fighter.Player, MinionStatId(n)), spell: true);
+    static int SkitterAuraRadius(Player player, GolemState.Golem fighter, double now)
+    {
+        int corpseArea = PlaguebringerArea(player, fighter.Player, now);
+        return SkillArea.Radius(30, n => GolemStat(fighter.Own, n) + GolemStat(fighter.Player, MinionStatId(n))
+            + (n == SkillArea.BaseIncreased ? corpseArea : 0), spell: true);
+    }
 
     static async Task SummonReservationFighter(Player player,
         AuraCatalog.Aura aura, string kind)
@@ -65,6 +69,8 @@ public static partial class Game
                 player.Reservations.Until[refresh.Id] = until;
                 if (player.Minions.All.FirstOrDefault(m => m.Id == refresh.Id && ReferenceEquals(m.Monster, refresh.Monster)) is { } minion)
                     minion.Until = until;
+                player.Minions.StatRevision++;
+                MarkPlayerStats(player, PlayerStatStep.Sources);
                 MarkPlayerStats(player, PlayerStatStep.Golems);
                 refresh.Monster.Life = refresh.Monster.MaxLife;
                 player.Minions.OutputQueue.Add(new([], "Sentinel of Purity refreshed", refresh.Id, refresh.Monster, PlayerMinions.OutputKind.Life));
@@ -118,11 +124,15 @@ public static partial class Game
                 player.Reservations.Until[id] = double.IsFinite(summonDuration) ? committed + summonDuration : double.PositiveInfinity;
                 player.Minions.Add(new(id, monster, aura.EffectId, kind)
                 { Until = player.Reservations.Until[id], OwnerAura = RollDivineSentinelAura(player, fighter) });
+                player.Minions.StatRevision++;
+                MarkPlayerStats(player, PlayerStatStep.Sources);
                 MarkPlayerStats(player, PlayerStatStep.Golems);   // the active-minion counts
                 monster.NoRewards = true; monster.Aggro = true;
                 if (pools.Fatal) GolemDieLocked(player, fighter, committed, emitLife: false);
                 else TrackMinionRadiantFaith(player, fighter);
             });
+        if (kind == "Purity" && fighter.Id != 0 && GolemCurrent(player, fighter))
+            await UseParentFlasksOnSummon(player, fighter);
     }
 
     static int ReservationFighterLimit(string kind, SupportedGem gem, IReadOnlyDictionary<uint, int> playerStats) => kind switch
@@ -226,7 +236,7 @@ public static partial class Game
         foreach (var p in player.Placed.All.Values)
         {
             if (p.SkitterTriggered || double.IsFinite(p.DetonateAt) || now < p.Armed
-                || (!p.Landed && now < p.LandAt) || Dist(p.At, owner) > 100) continue;
+                || (!p.Landed && now < p.LandAt) || Dist(p.At, owner) > 100 || !SkitterPlacedHasTarget(player, p, now)) continue;
             GolemState.Golem? nearest = null;
             double nearestDist = double.MaxValue;
             foreach (var g in state.Fighters.Values)
@@ -244,7 +254,8 @@ public static partial class Game
 
     public static int SkitterAilmentStat(GolemState.Golem fighter, uint name)
     {
-        int Get(uint n) => GolemStat(fighter.Own, n) + GolemStat(fighter.Player, MinionStatId(n));
+        int Get(uint n) => GolemStat(fighter.Own, n) + GolemStat(fighter.Player, MinionStatId(n))
+            + (n == Stat.NonDamagingAilmentEffectPlusPct ? GolemStat(fighter.Player, Stat.SummonedSkitterbotsNonDamagingAilmentEffectPlusPct) : 0);
         return name switch {
             Stat.VirtualChillEffectPlusPct => Get(name) + Get(Stat.ChillEffectPlusPct) + Get(Stat.ColdAilmentEffectPlusPct) + Get(Stat.NonDamagingAilmentEffectPlusPct),
             Stat.VirtualShockEffectPlusPct => Get(name) + Get(Stat.ShockEffectPlusPct) + Get(Stat.LightningAilmentEffectPlusPct) + Get(Stat.NonDamagingAilmentEffectPlusPct),

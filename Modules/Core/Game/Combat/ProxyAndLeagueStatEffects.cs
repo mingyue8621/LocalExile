@@ -20,14 +20,28 @@ public static partial class Game
         int fireAbove75 = stats.GetValueOrDefault(Stat.FireDamagePlusPctPerFireResistanceAbove75);
         int coldAbove75 = stats.GetValueOrDefault(Stat.ColdDamagePlusPctPerColdResistanceAbove75);
 
-        if (fireAbove75 != 0 || coldAbove75 != 0)
+        int lightningAbove75 = stats.GetValueOrDefault(Stat.LightningDamagePlusPctPerLightningResistanceAbove75);
+        int elementalAbove75 = stats.GetValueOrDefault(Stat.ElementalDamagePlusPctPerLightningColdFireResistanceAbove75);
+        if (fireAbove75 != 0 || coldAbove75 != 0 || lightningAbove75 != 0 || elementalAbove75 != 0)
         {
             int Above75(DamageType type) => Math.Max(75, Math.Min(Resistance(player, type), MaxResistance(player, type))) - 75;
-            if (fireAbove75 != 0) AddTo(stats, Stat.FireDamagePlusPct, (long)fireAbove75 * Above75(DamageType.Fire));
-            if (coldAbove75 != 0) AddTo(stats, Stat.ColdDamagePlusPct, (long)coldAbove75 * Above75(DamageType.Cold));
+            int fire = Above75(DamageType.Fire), cold = Above75(DamageType.Cold), lightning = Above75(DamageType.Lightning);
+            if (fireAbove75 != 0) AddTo(stats, Stat.FireDamagePlusPct, (long)fireAbove75 * fire);
+            if (coldAbove75 != 0) AddTo(stats, Stat.ColdDamagePlusPct, (long)coldAbove75 * cold);
+            if (lightningAbove75 != 0) AddTo(stats, Stat.LightningDamagePlusPct, (long)lightningAbove75 * lightning);
+            if (elementalAbove75 != 0) AddTo(stats, Stat.ElementalDamagePlusPct, (long)elementalAbove75 * (fire + cold + lightning));
             double now = AreaTime(player);
             if (player.RuleAilments.NextExpiry((int)AlternateKind.Scorch, now) is double expiry) StatsChangeIn(expiry - now);
         }
+        if (stats.GetValueOrDefault(Stat.ChaosDamageOverTimeMultiplierPlusPer4ChaosResistance) is int chaos and not 0)
+        {
+            int resistance = Math.Max(0, Math.Min(Resistance(player, DamageType.Chaos), MaxResistance(player, DamageType.Chaos)));
+            AddTo(stats, Stat.ChaosDotMultiplierPlus, (long)chaos * (resistance / 4));
+        }
+        if (stats.GetValueOrDefault(Stat.AttackDamagePlusPctPer5PctBlockChance) is int attack and not 0)
+            AddTo(stats, Stat.AttackDamagePlusPct, (long)attack * (blockChance / 5));
+        if (stats.GetValueOrDefault(Stat.SpellDamagePlusPctPer5PctSpellBlockChance) is int spell and not 0)
+            AddTo(stats, Stat.SpellDamagePlusPct, (long)spell * (Math.Max(0, player.Pools.SpellBlockChance) / 5));
         if (stats.GetValueOrDefault(Stat.ColdDamagePlusPctPer1PctBlockChance) is int coldPerBlock and not 0 && blockChance > 0)
             AddTo(stats, Stat.ColdDamagePlusPct, (long)coldPerBlock * blockChance);
     }

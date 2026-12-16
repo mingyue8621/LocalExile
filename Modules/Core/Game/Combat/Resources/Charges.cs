@@ -26,7 +26,7 @@ public static partial class Game
         }, at), () => ResourceEffectsTime(player), (from, until) => player.Walk.MovingSeconds(from, until))
         {
             Owner = player,
-            DegenerationDamageTime = () => GuardDamageOverTime(player, DamageType.Fire),
+            DegenerationDamageTime = type => GuardDamageOverTime(player, type),
             ShareCharges = (type, count, at) => SharePlayerChargesOnGainLocked(player, type, count, at),
             OnslaughtFromFrenzy = (at, seconds) =>
             {
@@ -89,9 +89,14 @@ public static partial class Game
                 return name => own.GetValueOrDefault(name);
             }, skills);
         }
-        if (skill is not null && (m.Dead || m.Life == 0))
-            KillingSkills.GetOrCreateValue(m).Stats = skill;
         double now = ProjectileWorldTime(player);
+        if (skill is not null && (m.Dead || m.Life == 0))
+        {
+            KillingSkills.GetOrCreateValue(m).Stats = skill;
+            if (player.PlayerLife > 0 && m.Hostile && m.Rarity is MonsterRarity.Rare or MonsterRarity.Unique
+                && RandomRolls.Chance(skill(Stat.GainSoulEaterFor20SecondsOnRareOrUniqueKillChancePct), 100, AreaRng(player)))
+                player.SoulEater.GrantNearbyUntil(now + 20);
+        }
         if (m.Hostile && player.VaalSouls.HasSources) VaalKeystoneHit(player, spell, effect, now);
         var facts = ChargeHitFacts(player, m, now);
         RaiseCombatEvent(player, new ChargeEvent.Hit(critical, spell, melee, m.Rarity, effect >= 0 ? SkillsFor(player).EffectId(effect) : null,
@@ -149,7 +154,9 @@ public static partial class Game
     static Dictionary<uint, int>? ExpandSkillChargeStats(Player player, IReadOnlyDictionary<uint, int> playerStats,
         IReadOnlyDictionary<uint, int> skillStats)
     {
-        if (skillStats.Count == 0 || !ChargeEffects.HasAny(skillStats, ChargeScaling.RuleStats)) return null;
+        if (skillStats.Count == 0) return null;
+        using var leagueScope = new GameEvents.ItemLeagueScope(player);
+        if (!ChargeEffects.HasAny(skillStats, ChargeScaling.RuleStats)) return null;
         var session = ChargesOf(player);
         int PlayerStat(uint k) => playerStats.GetValueOrDefault(k);
         int MaxOf(ChargeType type) => ChargeMaxima.Of(type, PlayerStat);
@@ -167,11 +174,8 @@ public static partial class Game
     internal static (bool Frozen, bool Bleeding, bool Marked, bool SelfBleeding, bool SelfPoisoned, bool NoArmour, bool NoEvasion) ChargeHitFacts(
         Player player, SpawnedMonster m, double now)
     {
-        bool marked = false;
-        // "your Marked Enemy": a Mark this player cast, not another player's on the same monster.
-        foreach (var curse in m.Curses.All.Values)
-            if (curse.Mark && curse.Caster == player.Id) { marked = true; break; }
-        return (m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0, m.Bleeds.Burning, marked,
+        bool marked = m.HasCurses && m.Curses.HasMark(player.Id, now);
+        return (m.Ailments.Magnitude(MonsterElementalAilments.Kind.Freeze, now) > 0, m.Bleeds.BurningAt(now), marked,
             player.IncomingAilments.Bleeding(now), player.IncomingAilments.PoisonStacks(now) > 0,
             AfterCorrosion(m, m.Effects.Armour(Monsters.BaseArmour(m.Variety, m.Level) ?? 0), 5000) == 0,
             AfterCorrosion(m, m.Effects.Evasion(Monsters?.BaseEvasion(m.Variety, m.Level) ?? 0), 1000) <= 0);
@@ -228,6 +232,12 @@ public static partial class Game
         if (monster.CursedAtDeath)
             player.RecentEvents.Record(StatConditions.KilledCursedEnemy, now);
         GrantEnemiesKillBuffsLocked(player, monster, now);
+        if (monster.Rarity == MonsterRarity.Rare && player.PlayerLife > 0)
+        {
+            int duration = Math.Max(PlayerStatValues(player).GetValueOrDefault(Stat.SoulEaterOnRareKillMs),
+                MapModsOf(player)?.Get(Stat.MapPlayersGainSoulEaterOnRareKillMs) ?? 0);
+            if (duration > 0) player.SoulEater.GrantNearbyUntil(now + duration / 1000d);
+        }
     }
 
     // A monster's hit on the player that landed or was blocked (when hit), and on block when blocked: "if you've been hit
@@ -287,6 +297,7 @@ public static partial class Game
         List<Charges.Carried> carried;
         if (player.PlayerLife == 0) ChargesOf(player).Die();
         carried = ChargesOf(player).State.Carry(AreaTime(player));
+        if (ChargesOf(player).State.CarryBrine(AreaTime(player)) is { } brine) carried.Add(brine);
         foreach (var (old, entry) in CarriedCharges)
             if (DateTime.UtcNow - entry.At > TimeSpan.FromMinutes(5)) CarriedCharges.TryRemove(old, out _);
         if (carried.Count > 0) CarriedCharges[ticket] = (DateTime.UtcNow, carried);
@@ -332,17 +343,25 @@ public static partial class Game
         int[] heldNow = [.. Charges.Types.Select(t => held[t])];
         bool[] convertedNow = [.. Charges.Types.Select(t => converted[t])];
         var slot = ChargeExpansions.GetValue(player, _ => new());
+        long chargeRev = ChargeEffects.TableRevision;
+        var league = ChargeEffects.HasOverlays ? LeagueFor(player) : null;
         Dictionary<uint, int> added;
-        if (slot.Last is { } last && last.Held.AsSpan().SequenceEqual(heldNow) && last.Converted.AsSpan().SequenceEqual(convertedNow)
+        if (slot.Last is { } last && last.ChargeTableRevision == chargeRev
+            && (!ChargeEffects.HasOverlays || ReferenceEquals(last.League, league))
+            && last.Held.AsSpan().SequenceEqual(heldNow) && last.Converted.AsSpan().SequenceEqual(convertedNow)
             && last.CountsAsMaxMask == countsAsMaxMask && SameInOrder(last.Stats, stats))
             added = VerifyStatSnapshotTail ? Verified(last.Added) : last.Added;
         else
         {
             added = Expand();
-            slot.Last = new(new(stats), heldNow, convertedNow, countsAsMaxMask, added);
+            slot.Last = new(chargeRev, league, new(stats), heldNow, convertedNow, countsAsMaxMask, added);
         }
-        Dictionary<uint, int> Expand() => ChargeEffects.Expand(Coefficient, t => held[t], t => converted[t],
-            ChargeScaling.Rules, t => limits[t].Maximum, includePhysicalReduction: true, CountsAsMax);
+        Dictionary<uint, int> Expand()
+        {
+            using var leagueScope = new GameEvents.ItemLeagueScope(player);
+            return ChargeEffects.Expand(Coefficient, t => held[t], t => converted[t],
+                ChargeScaling.Rules, t => limits[t].Maximum, includePhysicalReduction: true, CountsAsMax);
+        }
         int StandardCount(ChargeType t) => CountsAsMax(t) ? limits[t].Maximum : (converted[t] ? 0 : held[t]);
         var finalAdded = new Dictionary<uint, int>(added);
         int maxFrenzy = limits[ChargeType.Frenzy].Maximum;
@@ -361,6 +380,12 @@ public static partial class Game
         }
         if (AtMaximum(ChargeType.Power) && Get(Stat.GainMindOverMatterWhileAtMaximumPowerCharges) != 0)
             finalAdded[Stat.KeystoneManaShield] = ActorScale.Saturate((long)finalAdded.GetValueOrDefault(Stat.KeystoneManaShield) + 1);
+        if (session.Brine is int brine and > 0)
+        {
+            finalAdded[Stat.CurrentBrineCharges] = brine;
+            foreach (var (perCharge, total) in BrineCharges.Gains)
+                finalAdded[total] = ActorScale.Saturate((long)finalAdded.GetValueOrDefault(total) + (long)Coefficient(perCharge) * brine);
+        }
         foreach (var (stat, value) in ItemChargeDefences.Expand(Coefficient, StandardCount, _ => false))
             finalAdded[stat] = ActorScale.Saturate((long)finalAdded.GetValueOrDefault(stat) + value);
         foreach (var (stat, value) in ItemChargeDamage.Expand(Coefficient, StandardCount, _ => false))
@@ -389,7 +414,8 @@ public static partial class Game
     }
 
     // One per connection: the last charge expansion and what it was expanded from. Never changed after it is published.
-    sealed record ChargeExpansion(Dictionary<uint, int> Stats, int[] Held, bool[] Converted,
+    sealed record ChargeExpansion(long ChargeTableRevision, LeagueRuntime? League,
+        Dictionary<uint, int> Stats, int[] Held, bool[] Converted,
         int CountsAsMaxMask, Dictionary<uint, int> Added);
     sealed class ChargeExpansionSlot { public volatile ChargeExpansion? Last; }
     static readonly Store<Player, ChargeExpansionSlot> ChargeExpansions = new();
@@ -472,7 +498,7 @@ public static partial class Game
 
     static int TakenAfterResistance(Player player, DamageType type, int resisted, int effectiveArmour,
         IReadOnlyDictionary<uint, int> stats, bool attack, bool ranged, bool spell, int additionalIncreased,
-        double hitMore)
+        double hitMore, int additionalFlat = 0)
     {
         int Get(uint key) => stats.GetValueOrDefault(key);
         int increased = ActorScale.Saturate((long)PlayerDamageTaken.IncreasedPct(type, melee: attack && !ranged, Get, spell: spell)
@@ -481,7 +507,7 @@ public static partial class Game
         int value = Math.Max(0, PlayerHitMitigation.AfterResistance(player.Pools, type, resisted,
             reduction.Physical, reduction.Elemental, effectiveArmour, PlayerHitMitigation.ArmourPercent(player.Pools, type, Get),
             imbalancedGuard: Get(Stat.KeystoneSacredBastion) != 0)
-            + PlayerDamageTaken.Flat(type, attack, Get));
+            + PlayerDamageTaken.Flat(type, attack, Get) + additionalFlat);
         if (type == DamageType.Physical) value = WardBreakEffects.RangedPhysical(value, attack && !spell && ranged, Get);
         double now = AreaTime(player);
         return (int)Math.Round(value * PlayerAilmentDamageTakenFactor(player, now, increased)
@@ -536,7 +562,10 @@ public static partial class Game
             * SkillDurationModifiers.CallToArmsMore(Player);
         bool suppressBuffs = Own(Stat.WarcriesDoNotApplyBuffsToSelfOrAllies) != 0
             || Player(Stat.WarcriesDoNotApplyBuffsToSelfOrAllies) != 0;
-        double buffEffect = Math.Max(0, 1 + ((long)Player(Stat.WarcryBuffEffectPlusPct) + Own(Stat.WarcryBuffEffectPlusPct)) / 100d);
+        double buffEffect = Math.Max(0, 1 + ((long)Player(Stat.WarcryBuffEffectPlusPct) + Own(Stat.WarcryBuffEffectPlusPct)
+            + Own(Stat.SkillBuffEffectPlusPct)
+            + Own(Stat.SkillBuffEffect1PctPer3StatValue) / 3
+            + Own(Stat.SkillBuffEffect1PctPer5StatValue) / 5) / 100d);
         _ = AreaFrames.Start(async () =>
         {
             // A triggered warcry has no cast windup. Ordinary casts still release on the area clock.
@@ -625,16 +654,54 @@ public static partial class Game
             // their stats (a Frenzy Charge's speed) and orbited the character with nothing on the bar until they ran out.
             if (InTown(player))
                 Console.WriteLine($"[gateway] {player.Connection.Remote} charges carried from the last area dropped in town: " +
-                    string.Join(", ", carried.Select(c => $"{c.Held} {Charges.Name(c.Type)}")));
+                    string.Join(", ", carried.Select(c => $"{c.Held} {c.Label}")));
             else
             {
                 session.State.Restore(carried, updates.Schedule.Now(player));
                 Console.WriteLine($"[gateway] {player.Connection.Remote} charges carried from the last area: " +
-                    string.Join(", ", carried.Select(c => $"{c.Held} {Charges.Name(c.Type)} ({c.Remaining:0.0} s left)")));
+                    string.Join(", ", carried.Select(c => $"{c.Held} {c.Label} ({c.Remaining:0.0} s left)")));
             }
+        }
+        if (player.PlayerLife > 0)
+        {
+            // A hot-reload retired the previous session and cleared Buffs on the player; re-state any surviving charges
+            // against current limits before the first step clamps them to the default maximum of 3.
+            session.ForgetShown();
+            if (player.Connection.PlayerSent
+                && (session.State.Brine.Held > 0 || Charges.Types.Any(t => session.State.Held(t) > 0)))
+                session.Observe(PlayerStatValues(player).GetValueOrDefault);
         }
         session.Woken = () => WakeCharges(player);
         WakeCharges(player);
+    }
+
+    static int PendingBowArrows(Player player) =>
+        ChargeSessions.TryGetValue(player, out var charges) ? charges.BowArrows : 0;
+
+    /// <summary>The additional arrows waiting for the player's next bow attack (The Gluttonous Tide,
+    /// <see cref="ChargeSession.BowArrows"/>). 0 for another attack and for a spell.</summary>
+    static int BowArrowsFor(Player player, int effect) =>
+        PendingBowArrows(player) is var arrows and not 0 && WeaponProfileFor(player, activeSet: true).Bow
+            && SkillsFor(player).IsAttack(effect) ? arrows : 0;
+
+    /// <summary>The additional arrows of the player's next bow attack, whatever its skill: the skill records count them.</summary>
+    static int NextBowArrows(Player player, IReadOnlyDictionary<uint, int> stats) =>
+        PendingBowArrows(player) + MinionArrows(player, stats);
+
+    /// <summary>The same arrows, for the bow attack the player releases now: the attack after it has none. With them those of a
+    /// sacrificed minion (<see cref="TakeMinionArrows"/>).</summary>
+    static int TakeBowArrows(Player player, int effect) =>
+        (BowArrowsFor(player, effect) == 0 ? 0 : ChargesOf(player).TakeBowArrows())
+            + TakeMinionArrows(player, MinionArrowsFor(player, effect));
+
+    /// <summary>The arrows a Barrage counted when it started, after <paramref name="gains"/> gains. Arrows gained since then wait for
+    /// the next attack. <paramref name="minionArrows"/> of them are for a sacrificed minion: the volley's length is settled, so it
+    /// fires them also when that minion has died since.</summary>
+    static int TakeBarrageArrows(Player player, int counted, int gains, int minionArrows)
+    {
+        TakeMinionArrows(player, minionArrows);
+        if (counted == minionArrows || ChargesOf(player).BowArrowsGains != gains) return counted;
+        return ChargesOf(player).TakeBowArrows() + minionArrows;
     }
 
     static readonly RuleTable<PlayerUpdatesState, object> ChargeTickers = new();
@@ -648,7 +715,8 @@ public static partial class Game
         {
             var session = ChargesOf(player);
             if (PlayerUpdatesCurrent(player, updates) && (session.TimesCharges || session.AnyPresentationHeld(updates.Schedule.Now(player))
-                || ChargePresentationPending(session) || ChargePoolRefreshes.GetOrCreateValue(player).Pending)) return true;
+                || ChargePresentationPending(session) || session.BowArrowsChanged || session.BrineChanged
+                || ChargePoolRefreshes.GetOrCreateValue(player).Pending)) return true;
             ChargeTickers.Remove(updates);
             return false;
         }, player => StepCharges(player, updates));
@@ -716,8 +784,9 @@ public static partial class Game
             if (!PlayerUpdatesCurrent(player, updates)) return;
             if (countsChanged)
             {
-                await SendChargeStats(player,
-                    string.Join(", ", Charges.Types.Select(t => $"{session.Effective(t)} {Charges.Label(t, session.Converted(t))}")));
+                string summary = string.Join(", ", Charges.Types.Select(t => $"{session.Effective(t)} {Charges.Label(t, session.Converted(t))}"));
+                if (session.Brine > 0) summary += $", {session.Brine} brine";
+                await SendChargeStats(player, summary);
             }
         }
         catch (OperationCanceledException) when (updates.Stop.IsCancellationRequested) { }
@@ -732,7 +801,7 @@ public static partial class Game
     internal static void ChargeSideEffectsLocked(Player player, ChargeSession session, double now)
     {
         int life = session.TakeLifeGained();
-        if (life > 0 && player.PlayerLife > 0)
+        if (life > 0 && player.PlayerLife > 0 && !LifeRecovery.NonLeechBlocked(PlayerStatValues(player).GetValueOrDefault))
         {
             var leech = LeechOf(player);
             uint before = player.PlayerLife;
@@ -751,7 +820,7 @@ public static partial class Game
     // the same moment) takes the full SendCharacterStats.
     public static async Task SendChargeStats(Player player, string why)
     {
-        if (StatsPublishedByFrame(player)) return;
+        if (PublishByFrame(player, PlayerStatChange.Panel)) return;
         await PublishStatValues(player, $"charges {why}");
     }
 
