@@ -249,8 +249,14 @@ public static class LocalShopFeature
         var save = ReadSave(AccountStorage(player));
         return [.. save.Grants
             .Where(g => catalog.ResolvableHashes.Count == 0 || catalog.ResolvableHashes.Contains(g.MtxTypeHash))
-            .Select(g => new InstanceMicrotransactions.Record(g.MtxTypeHash, g.Id))];
+            .Select(g => new InstanceMicrotransactions.Record(g.MtxTypeHash, StoreRecordId(g.MtxTypeHash, g.Id)))];
     }
+
+    /// <summary>The record id the store's ALREADY OWNED marks resolve by: the <c>MtxTypes</c> row + 1 when the hash is a
+    /// known cosmetic (matching <see cref="MtxCatalog"/>), else the local grant's own id. The client's store tiles mark a
+    /// product owned by matching the record's id against the owned list, so a local grant has to carry the same id the
+    /// base catalog would — the self-incremented local id (<see cref="FirstLocalGrantId"/>+) never matches a tile.</summary>
+    static uint StoreRecordId(uint hash, uint localId) => Mtx.ByHash(hash)?.Id ?? localId;
 
     /// <summary>This account's shop points as the launcher's 充值 page set them, or the offline default when the account
     /// has no value yet (and while saves are closed, which the shop cannot be used with anyway).</summary>
