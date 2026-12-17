@@ -2971,11 +2971,27 @@
 - Opt-in compiled quantity formulas (`Formula`, `Quantities`, `fx_quantities`) preserve retail C# defaults under
   `formula = 'code'` and allow league-scoped runtime overrides with `float32`, IEEE-754 double division, and bounded
   parser depth (28 live-wired formulas verified against C# parity and Gateway tests).
+- Ailments use the source skill and target state. Ground damage and self-damage track damage types and elapsed time.
+  Monster hits use the same defences for damage, shield bypass and ailment thresholds.
+
+- Server checks cover shared charges on beasts and timed item bonuses on guardians and mercenaries.
+  Expired summons stop contributing to ally bonuses and damage sharing.
+
+- Mercenary duels and hired companions use equipment conditions and attribute bonuses. Server tests cover
+  charge changes on combat events, timed recovery from hits and kills, and equipment effects that expire
+  when the hireling stops moving or loses an ailment. Party transitions still need a live check.
 - Server checks cover minion attack range, conversion and ailment bonuses against changing targets.
   They also cover companion hits and guardian recovery from shield thresholds and overlapping ignites.
 
+- Server checks cover Abyss jewels on guardians, animated weapons and bow clones. Mercenaries use
+  their own skill events, Fortification and leech for timed item bonuses. Wild mercenaries now use
+  their equipped slots and encounter level for defensive stats and item bonuses.
+
+- Server checks cover guardian gear changes after hits, blocks and charge gains, plus leech, recoup and
+  incoming ailments. Party play and client displays still need verification.
+
 - Hired mercenaries use their own position for unique and pinnacle enemy conditions and their own final attributes
-  for equipment bonuses. Server tests cover range boundaries and attribute thresholds.
+  for equipment bonuses. Guardian armour conditions and spectre skill timing were verified in game.
 - Server checks cover hired mercenary hit damage from attributes, weapon families and converted damage types.
 
 - Flask recovery, tincture burn and critical-hit rewards now use the event clock and current charge limits.

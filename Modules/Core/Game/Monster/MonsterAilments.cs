@@ -739,6 +739,11 @@ public static partial class Game
     /// monster's existing increased/reduced movement bucket; it never overwrites the speed roll or another modifier.</summary>
     public static (double Factor, int Pct) MaimedMovementFactor(SpawnedMonster m, double now) => MaimedMovementFactor(m, now, 0);
 
+    static int MonsterLifeMovementPct(SpawnedMonster m) =>
+        ActorScale.Saturate(
+            (MonsterOnLowLife(m) ? (long)m.Effects[Stat.MovementVelocityPlusPctWhenOnLowLife] : 0)
+            + (m.IsAlliedCompanion && m.Life > 0 && m.Life >= m.MaxLife ? m.Effects[Stat.MovementVelocityPlusPctWhenOnFullLife] : 0));
+
     static (double Factor, int Pct) MaimedMovementFactor(SpawnedMonster m, double now, int groundHinder, int tarSlow = 0, int extraMovementPct = 0)
     {
         int onslaught = m.TemporaryStats.ContainsKey(EnemyOnslaughtKey) ? EnemyOnslaughtSpeed : 0;
@@ -749,14 +754,15 @@ public static partial class Game
         if (StrongMaims.TryGetValue(m, out var maims)) maimPct = Math.Min(maimPct, -maims.Strongest(now));
         // The totem notable's local stat specifies 25%. The common 30% Hinder can expire independently.
         int timedHinder = Math.Max(m.HinderedUntil > now ? 30 : 0, m.TotemHinderedUntil > now ? 25 : 0);
+        if (m.AbyssalHinderedUntil > now) timedHinder = Math.Max(timedHinder, m.AbyssalHinderPct);
         int hinderPct = Math.Max(Math.Max(groundHinder, Math.Max(SpiderHinder(m, now), timedHinder)),
             Math.Max(granted.Strongest, Math.Max(WitherHinder(m, now), BlightHinder(m, now).Slow)));
-        int lowLife = MonsterOnLowLife(m) ? m.Effects[Stat.MovementVelocityPlusPctWhenOnLowLife] : 0;
+        int lifeMovement = MonsterLifeMovementPct(m);
         int shockMove = m.Ailments.ShockSpeedModifiers(now).Movement;
-        int totalPct = basePct + onslaught + maimPct - hinderPct - tarSlow + lowLife + shockMove + extraMovementPct;
+        int totalPct = basePct + onslaught + maimPct - hinderPct - tarSlow + lifeMovement + shockMove + extraMovementPct;
         bool debilitated = now < m.DebilitatedUntil;
         if (debilitated) totalPct = ActorScale.Saturate((100L + totalPct) * (100 + DebilitateMovementPct) / 100 - 100);
-        if ((maimPct != 0 || hinderPct != 0 || tarSlow != 0 || lowLife != 0 || shockMove != 0 || extraMovementPct != 0 || debilitated)
+        if ((maimPct != 0 || hinderPct != 0 || tarSlow != 0 || lifeMovement != 0 || shockMove != 0 || extraMovementPct != 0 || debilitated)
             && m.Effects[Stat.MovementSpeedCannotBeReducedBelowBase] > 0)
             totalPct = Math.Max(0, totalPct);
         double Movement(double pct) => m.Variety is { } variety
@@ -1022,21 +1028,15 @@ public static partial class Game
         if (playerHit && !spell && m.Hostile && skill?.GetValueOrDefault(Stat.GainVaalSoulOnHitCooldownMs) is int soulInterval and > 0
             && skill.GetValueOrDefault(Stat.PreventVaalSoulsOnHit) == 0)
             HarvestVaalSoulOnHitLocked(player, soulInterval, now, playerStats);
-        double factor = MonsterDamageTaken(m, spell, now, hit: true) * (critical ? criticalMultiplier / 100.0 : 1);
         int Player(uint key) => playerStats.GetValueOrDefault(key);
         int Skill(uint name) => skill is not null && name is var key ? skill.GetValueOrDefault(key) : 0;
         if (owned && critical && m is { Hostile: true, EntranceGrace: false, Invulnerable: false }
             && Player(Stat.GainFrenzyChargeOnCriticalStrikeAtCloseRangePct) is > 0 and var frenzyChance
             && InCloseRange(player, m, now) && RandomRolls.Chance(frenzyChance, 100, random))
             GainFromAttackAilmentLocked(player, true, ChargeType.Frenzy, Stat.GainFrenzyChargeOnCriticalStrikeAtCloseRangePct);
-        // The physical part counts after the monster's armour + physical reduction and its Maim, as the hit's damage does.
-        double physRaw = mitigated[DamageType.Physical].Min;
-        double physReduction = HitMitigation.PhysicalReduction(Monsters, m, physRaw,
-            m.Effects.PhysicalReduction - CrushReduction(m, now), MonsterArmourEnabled);
-        var taken = mitigated.Select((type, range) => range.Scale(factor
-            * (type == DamageType.Physical
-                ? Math.Max(0, 1 - physReduction / 100.0)
-                    * (1 + MaimedPhysicalTaken(m, now) / 100.0) : 1)));
+        // Use the hit's typed mitigation, including the target's armour at impact, for ailment thresholds.
+        var taken = MonsterTakenComponents(m, mitigated, spell, now);
+        if (critical) taken = taken.Scale(criticalMultiplier / 100.0);
         bool tinctureWeapon = !spell && !secondaryHit && Player(Stat.TinctureApplied) != 0;
         int frozenShock = spell && m.Ailments.Magnitude(Kind.Freeze, now) > 0
             ? ActorScale.Saturate((long)Player(Stat.SpellChanceToShockFrozenEnemiesPct) +
@@ -1177,9 +1177,9 @@ public static partial class Game
                 UniqueEffectsOnHit(player, m, playerStats, chance, critical, now, random);
         }
         if (playerAilmentOwned && alternate.Count != 0) GainHeraldHivePressureLocked(player, alternate.Count);
+        if (playerHit && playerAilmentOwned) RecordUnboundFuryAilmentsLocked(player, added, alternate, now);
         if (playerHit)
         {
-            RecordUnboundFuryAilmentsLocked(player, added, alternate, now);
             if (m.Hostile)
                 for (int i = 0; i < alternate.Count; i++)
                     player.RecentEvents.Record(alternate[i].A.Kind switch
@@ -1270,7 +1270,7 @@ public static partial class Game
                     m.KilledWithItemRarityPct = ActorScale.Saturate((long)m.KilledWithItemRarityPct + rarity);
                 if (canGainShatterSoul) CollectVaalSoulOnShatterLocked(player, targetId, m, now, playerStats, random);
                 m.RuleAilments.Clear();
-                player.RecentEvents.Record(StatConditions.ShatteredEnemy, now);
+                if (ownHit ?? playerHit) player.RecentEvents.Record(StatConditions.ShatteredEnemy, now);
                 if (newlyShattered && owned && m.Hostile
                     && RandomRolls.Chance(Player(Stat.ConsecrateGroundOnShatterPctChanceFor3Seconds), 100, random))
                     CreateFreezeRewardGroundLocked(player, m, FlaskGrounds.Kind.ConsecratedGround, now, playerStats);
@@ -1284,6 +1284,8 @@ public static partial class Game
             && player.FlaskEffects.CategoriesAt(now).Life)
             AddMonsterVineLocked(MonsterVines, m, now, vineLimit);
         long chanceToTaunt = (long)Player(Stat.ChanceToTauntOnHitPct) + Skill(Stat.ChanceToTauntOnHitPct);
+        if (!secondaryHit && !spell && (defaultWeaponAttack || sourceEffect >= 0 && SkillsFor(player).IsAttack(sourceEffect)))
+            chanceToTaunt += (long)Player(Stat.AttacksChanceToTauntOnHitPct) + Skill(Stat.AttacksChanceToTauntOnHitPct);
         if (projectileDamage)
             chanceToTaunt += (long)Player(Stat.TauntOnProjectileHitChancePct) + Skill(Stat.TauntOnProjectileHitChancePct);
         if ((ownHit ?? playerHit) && m.Hostile && !m.Invulnerable
@@ -1597,16 +1599,18 @@ public static partial class Game
         StepExtinguishedBuffLocked(player.Area, id, m, now);
         int groundHinder = MonsterGroundHinder(player.Area, m, now);
         StepGroundHinderModifiersLocked(player.Area, m, now, groundHinder > 0);
-        int tarSlow = Math.Max(BlockTarSlowPct(player.Area, m, now), ProjectileSession.TarGroundSlow(player.Area, m, now));
+        var (groundTar, groundOil) = ProjectileSession.GroundSlow(player.Area, m, now);
+        int tarSlow = Math.Max(BlockTarSlowPct(player.Area, m, now), groundTar) + groundOil;
         bool elementalIdle = a.Idle && now >= m.ReceivedActionUntil;
-        bool lowLifeMove = MonsterOnLowLife(m) && m.Effects[Stat.MovementVelocityPlusPctWhenOnLowLife] != 0;
+        bool lifeMovement = MonsterLifeMovementPct(m) != 0;
         bool temporaryMove = m.Effects.MovementPct != m.Mods.Effects.MovementPct
             || MonsterSkills.BramblebackRunningPct(m, now) != 0;
         bool onslaught = m.TemporaryStats.ContainsKey(EnemyOnslaughtKey);
         if (elementalIdle && groundHinder == 0 && tarSlow == 0 && !onslaught && !TimedWalkDebuff(now, m) && SpiderHinder(m, now) == 0
             && vines == 1 && grasping == 1 && trap == 1 && snare == 1
             && m.Effects[Stat.ActionSpeedMinusPct] == 0 && m.Effects[Stat.ActionSpeedIsAtMost90Pct] == 0
-            && a.WalkFactor == 1 && a.SentActionSpeed == 0 && !m.MaimedMovementShown && !lowLifeMove && !temporaryMove) return;
+            && GlimpseOfEternityActionSlowPct(m, now) == 0
+            && a.WalkFactor == 1 && a.SentActionSpeed == 0 && !m.MaimedMovementShown && !lifeMovement && !temporaryMove) return;
         if (!elementalIdle) PresentMonsterElementalAilmentsLocked(player, id, a, now);
         // Only fall back to freeze: false when freeze actually stops the monster (factor == 0), so a frozen boss
         // clamped by BossMods.ActionFloor (e.g. 0.5) still syncs -50% VirtualActionSpeedPlusPct to the client.
@@ -1622,7 +1626,7 @@ public static partial class Game
         var shockSpeeds = a.ShockSpeedModifiers(now);
         if (m.Attack?.Spell == true && shockSpeeds.Cast != 0) player.Area.SlowedAttackers.Add(id);
         SyncMonsterWalkLocked(player.Area, id, m, now, speed, vines, trap, snare, groundHinder,
-            grasping, lowLifeMove, temporaryMove, tarSlow);
+            grasping, lifeMovement, temporaryMove, tarSlow);
     }
 
     static int MonsterGroundHinder(GameArea area, SpawnedMonster monster, double now) =>
@@ -1630,7 +1634,7 @@ public static partial class Game
             Math.Max(VoidSphereHinder(area, monster, now), TornadoHinder(area, monster, now)));
 
     static void SyncMonsterWalkLocked(GameArea area, uint id, SpawnedMonster m, double now, int speed,
-        double vines, double trap, double snare, int groundHinder, double grasping, bool lowLifeMove, bool temporaryMove,
+        double vines, double trap, double snare, int groundHinder, double grasping, bool lifeMovement, bool temporaryMove,
         int tarSlow = 0)
     {
         var a = m.Ailments;
@@ -1653,7 +1657,7 @@ public static partial class Game
             a.WalkFactor = walk;
         }
         bool maimed = groundHinder != 0 || tarSlow != 0 || TimedWalkDebuff(now, m) || SpiderHinder(m, now) != 0 || a.ShockSpeedModifiers(now).Movement != 0
-            || lowLifeMove || temporaryMove || trap != 1 || snare != 1 || grasping != 1;
+            || lifeMovement || temporaryMove || trap != 1 || snare != 1 || grasping != 1;
         bool maimShown = m.MaimedMovementShown;
         bool movementChanged = maimed
             ? !maimShown || movementPct != m.MaimedMovementShownPct

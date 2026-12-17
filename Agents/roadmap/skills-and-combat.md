@@ -9,6 +9,8 @@
 自身光环限制有原生成对增益、加成、保留、重登与死亡对照。
 请验证原生灰图标预测与更广的城镇/战斗/换角色往返。
 挂起/恢复生命周期是明确的 LocalExile 策略；见 protocol/11-skills.md 第 10c 与 13 节。
+- Check overlapping ground effects and self-damage in a party as players change areas and minions leave auras.
+
 - Verify hybrid flask queues, tincture cooldowns and charge-triggered uses in a party through pauses, belt changes
   and area transitions.
 
@@ -50,15 +52,24 @@
   完成标准：带 Spell Echo 画出的每一圈 Ice Nova 都恰好造成一次伤害。
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
 - Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
+- Compare a bow clone with and without inherited gloves that hold an Abyss jewel. Check the guardian's
+  attribute bonuses when the owner swaps shields with Necromantic Aegis active.
+
 - In a party, compare guardian recovery at each mask threshold with full and depleted energy shield.
   Check companion and bow clone hits as the target starts bleeding and recovers.
+
+- Compare guardian life and energy shield in a party as a blocked hit triggers recovery and a linked
+  guardian takes poison or aggravated bleeding. Check charge expiry on both clients.
 
 - Verify hired mercenary bonuses as a boss enters and leaves range while the owner stays outside.
   Swap attribute gear and compare the follower's life and energy shield before and after an area transfer.
 - Compare hired mercenary attack and spell damage after weapon swaps and changes to conversion supports in game.
 
-- Check guardian hits and life recovery as charges reach their cap and expire in a party.
-  Compare a hired mercenary with the same charge bonuses before and after changing equipment.
+- In a party, switch a mercenary's charge conversion belt while a guardian and a beast share charges.
+  Check hit recovery and ally bonuses as charges expire and the summons leave the area.
+
+- Compare a mercenary's equipment before and after hiring. Check that changing areas with a party clears
+  temporary leech and recent hit bonuses without losing permanent equipment effects.
 
 - Compare guardian gear effects across area changes and simultaneous kills by different minions.
 
@@ -554,7 +565,7 @@ The issue #75 native matrices were run on the source LocalExile revisions, not r
   - Compare hired mercenary attacks with a socketed Abyss jewel before and after a weapon swap. Follow a
     projectile that hits a different enemy and compare mark ownership, damage and suppression in party play.
   - Check mercenary hit mitigation and regeneration through shield swaps, linked defences and area changes.
-  - Attributes: signed equipment cycles, attribute conversions, conditional/more operators and mercenary gates.
+  - Attributes: check signed equipment cycles, conversions and mercenary gates after swapping attribute gear.
   - Remaining on-kill and flask parity checks include recovery prohibitions, block-animation timing, conditional flask
     sources and queued timer/predictor presentation.
   - Leech ([20](../docs/protocol/20-damage.md) §5b): other conversions, conditional and weapon-family sources,

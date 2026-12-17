@@ -73,6 +73,7 @@ public static class DamageStats
 
     public static double SkillDotMore(DamageType type, Func<uint, int> get, bool spell, bool includeCharges) =>
         EssenceSkillDotMore(type, get) * HeraldOfTheHiveMore(get) * QuillRainMore(get) * WeaponTreeDamageMore(get)
+        * Math.Max(0, 1 + get(Stat.TricksterDamagePlusPctFinalPerDifferentMastery) * (double)get(Stat.NumberOfDifferentMasteries) / 100)
         * (includeCharges ? ChargeEffects.DamageMore(get, spell: spell) : 1d)
         * (get(Stat.DeliriumAuraDamageOverTimePlusPctFinal) is int deliriumDot and not 0 ? Math.Max(0d, 1 + deliriumDot / 100d) : 1d)
         * (get(Stat.TricksterDamageOverTimePlusPctFinal) is int tricksterDot and not 0 ? Math.Max(0d, 1 + tricksterDot / 100d) : 1d)
@@ -296,6 +297,23 @@ public static class DamageStats
         foreach (var (stat, types) in TypeProhibitions)
             if (Array.IndexOf(types, finalType) >= 0 && get(stat) != 0) return true;
         return false;
+    }
+
+    // Enemy skill and modifier dictionaries can carry either the base or resolved restriction.
+    // Check the type dealt by the effect, even when its hit was of a different type.
+    public static bool ProhibitedOverTime(DamageType type, Func<uint, int> get, bool attack = false)
+    {
+        if (Prohibited(type, get, attack) || get(Stat.DealNoDamage) != 0
+            || get(Stat.DealNoDamageOverTime) != 0 || get(Stat.BaseDealNoDamageOverTime) != 0) return true;
+        return type switch
+        {
+            DamageType.Fire => get(Stat.DealNoFireDamage) != 0 || get(Stat.DealNoFireDamageOverTime) != 0,
+            DamageType.Cold => get(Stat.DealNoColdDamage) != 0 || get(Stat.DealNoColdDamageOverTime) != 0,
+            DamageType.Lightning => get(Stat.DealNoLightningDamage) != 0 || get(Stat.DealNoLightningDamageOverTime) != 0,
+            DamageType.Physical => get(Stat.DealNoPhysicalDamage) != 0 || get(Stat.DealNoPhysicalDamageOverTime) != 0,
+            DamageType.Chaos => get(Stat.DealNoChaosDamage) != 0 || get(Stat.DealNoChaosDamageOverTime) != 0,
+            _ => false,
+        };
     }
 
     static DamageRange GlobalAdded(string slug, Func<uint, int> get) =>

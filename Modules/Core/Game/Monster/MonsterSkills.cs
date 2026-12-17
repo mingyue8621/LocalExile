@@ -87,6 +87,7 @@ public static partial class MonsterSkills
         {
             "MassFrenzy" => ChargeType.Frenzy,
             "MassPower" => ChargeType.Power,
+            "MassEndurance" => ChargeType.Endurance,
             _ => null,
         };
 
@@ -154,7 +155,7 @@ public static partial class MonsterSkills
                 ? Math.Max(1, raw.GetValueOrDefault(Stat.NumberOfFrenzyChargesToGain))
                 : rally == ChargeType.Power
                     ? Math.Max(1, raw.GetValueOrDefault(Stat.NumberOfPowerChargesToGain))
-                    : 1;
+                    : Math.Max(1, raw.GetValueOrDefault(Stat.NumberOfEnduranceChargesToGain));
             return new(MonsterSkillShape.Self, 0, Math.Max(seconds ?? 8.0, 4.0), stats, Radius: 45,
                 RallyCharge: rally, RallyCount: count);
         }
@@ -809,6 +810,7 @@ public static partial class MonsterSkills
             else if (use.Shape == MonsterSkillShape.Self && (use.Stats.GetValueOrDefault(Stat.RestoreSkillEsPct) > 0
                 || a.Effect is int effect && SkillCatalog.ActionTypeId(effect) is "FireShield" or "RalakeshBlessing"))
                 targetObject = id;
+            if (use.Shape == MonsterSkillShape.Travel) NotifyEnemyTravelLocked(player, m, from, startedAt);
             return InstanceProtocol.ActionStarted(id, from.X, from.Y, target.X, target.Y, a.SkillId, seq, player.MonsterOrderFlags,
                 targetObjectId: targetObject);
         }, $"0x01ab monster 0x{id:x} ({m.Label}) uses {use.Shape} skill 0x{a.SkillId:x4}, {seconds:0.00} s")) return;
@@ -1221,6 +1223,7 @@ public static partial class MonsterSkills
             m.Walk.ChargesThrough = true;
             arrives = Math.Max(m.Walk.ArrivesAt, runsFrom);
             m.BusyUntil = Math.Max(m.BusyUntil, arrives + player.LockstepActionTail);
+            NotifyEnemyTravelLocked(player, m, from, runsFrom);
             return InstanceProtocol.ActionStarted(id, from.X, from.Y, target.X, target.Y, a.SkillId, seq, player.MonsterOrderFlags);
         }, $"0x01ab monster 0x{id:x} ({m.Label}) charges with skill 0x{a.SkillId:x4} at {ownPct + bonusPct:+0;-0}% movement speed");
         if (!sent) return;
@@ -1272,7 +1275,16 @@ public static partial class MonsterSkills
         return last == from ? null : last;
     }
 
-    const int CycloneMaxDistance = 35, CycloneMinDistance = 8, CycloneOvershoot = 6;
+    public const int CycloneMaxDistance = 35;
+    const int CycloneMinDistance = 8, CycloneOvershoot = 6;
+
+    static void NotifyEnemyTravelLocked(Player player, SpawnedMonster enemy, (int X, int Y) from, double now)
+    {
+        if (!enemy.Hostile) return;
+        foreach (var peer in (player.Instance?.PlayersExcept(player.Id) ?? []).Prepend(player))
+            if (ReferenceEquals(peer.Area, player.Area) && CompanionAliveInArea(peer, peer.Companion))
+                peer.Companion?.OnEnemyTravelLocked?.Invoke(enemy, from, now);
+    }
 
     /// <summary>Classic non-channelled monster Cyclone (<c>ActionType Cyclone</c>, 0x00c8): the client pathfinds and
     /// spins along a straight walk to the aim cell (3.29.3c <c>0x141d46760</c> / <c>0x1414b5b90</c>), so the server
@@ -1306,6 +1318,7 @@ public static partial class MonsterSkills
             m.Walk.ChargesThrough = true;
             arrives = Math.Max(m.Walk.ArrivesAt, startedAt + 0.45);
             m.BusyUntil = Math.Max(m.BusyUntil, arrives + player.LockstepActionTail);
+            NotifyEnemyTravelLocked(player, m, from, startedAt);
             return InstanceProtocol.ActionStarted(id, from.X, from.Y, target.X, target.Y, a.SkillId, seq, player.MonsterOrderFlags);
         }, $"0x01ab monster 0x{id:x} ({m.Label}) cyclones with skill 0x{a.SkillId:x4}");
         if (!sent) return;
@@ -1347,7 +1360,7 @@ public static partial class MonsterSkills
         }
     }
 
-    static (int X, int Y)? CycloneDestination(Player player, SpawnedMonster m, (int X, int Y) from, (int X, int Y) playerAt)
+    public static (int X, int Y)? CycloneDestination(Player player, SpawnedMonster m, (int X, int Y) from, (int X, int Y) playerAt)
     {
         double dx = playerAt.X - from.X, dy = playerAt.Y - from.Y;
         double d = Math.Sqrt(dx * dx + dy * dy);

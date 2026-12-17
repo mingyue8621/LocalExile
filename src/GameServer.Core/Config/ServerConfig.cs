@@ -94,6 +94,9 @@ public static class ServerConfig
         || System.IO.File.Exists(System.IO.Path.Combine(folder, "Game.exe"))
         || System.IO.Directory.Exists(System.IO.Path.Combine(folder, "Bundles2"));
 
+    /// <summary>The merged client-content cache (mods' merged client assets), upstream's content-row-map snapshot.</summary>
+    public static string MergedCache => Text("Game_MERGED_CACHE", "Client.MergedCache", System.IO.Path.Combine(ClientFolder, "Mods", ".merged-cache"));
+
     /// <summary>The setting: its environment variable, else the file's key, else the default.</summary>
     public static string Text(string variable, string key, string fallback) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } value ? value

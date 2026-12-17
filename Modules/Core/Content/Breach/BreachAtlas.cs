@@ -252,6 +252,14 @@ public sealed record BreachAtlas
         return Math.Max(0.25, 1.0 + totalPct / 100.0);
     }
 
+    internal int RollWombgiftQuantity(int count, Random rng)
+    {
+        double quantity = count * Math.Max(0, 1 + WombgiftQuantityPct / 100d);
+        int whole = (int)quantity;
+        double fraction = quantity - whole;
+        return whole + (fraction > 0 && rng.NextDouble() < fraction ? 1 : 0);
+    }
+
     /// <summary>Rolls a Wombgift BaseItemType Id weighted by Atlas Wombgift-type chance stats and player fruit-find stats.</summary>
     public string RollWombgiftBaseId(Player player, Random rng)
     {
@@ -274,7 +282,10 @@ public sealed record BreachAtlas
     {
         double baseRare = 1.0 - BreachTables.NormalShare - BreachTables.MagicShare;
         double rareChance = Math.Clamp(baseRare * Math.Max(0.2, 1.0 + NumberOfRarePacksPct / 100.0), 0.01, 0.35);
-        double magicChance = Math.Clamp(BreachTables.MagicShare * Math.Max(0.2, 1.0 + NumberOfMagicPacksPct / 100.0), 0.05, 0.55);
+        // The capture's magic share already included its character's tree boosts; 13.7% base with a 31% magic-pack
+        // stat gives the ~18% magic share seen in official 3.29.3 maps, matched by white/blue/yellow Breach runs.
+        const double baseMagic = 0.137;
+        double magicChance = Math.Clamp(baseMagic * Math.Max(0.2, 1.0 + NumberOfMagicPacksPct / 100.0), 0.05, 0.55);
         double u = rng.NextDouble();
         if (u < rareChance) return MonsterRarity.Rare;
         if (u < rareChance + magicChance) return MonsterRarity.Magic;

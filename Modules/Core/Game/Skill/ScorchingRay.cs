@@ -5,7 +5,7 @@ using GameServer.Core.World;
 public static partial class Game
 {
     const ushort ScorchingRayBuffRow = 762;
-    const double RayBaseLength = 60;
+    public const double RayBaseLength = 60;
     const double RayHalfWidth = 3;
 
     sealed class ScorchingRayArea
@@ -86,9 +86,7 @@ public static partial class Game
             + Get(Stat.DamageOverTimePlusPct) + Get(Stat.FireDamageOverTimePlusPct) + Get(Stat.BurnDamagePlusPct)
             + Get(Stat.FireBeamDamagePlusPct) + Get(Stat.DamageOverTimePlusPctWithSpells);
         if (Get(Stat.SpellDamageModifiersApplyToSkillDot) != 0) increased += DamageStats.SpellIncrease(Get);
-        double more = DamageStats.ElementalMore(Get(Stat.CombinedElementalDamagePlusPctFinal))
-            * Math.Max(0, 1 + (double)Get(Stat.TricksterDamagePlusPctFinalPerDifferentMastery)
-                * Get(Stat.NumberOfDifferentMasteries) / 100);
+        double more = DamageStats.ElementalMore(Get(Stat.CombinedElementalDamagePlusPctFinal));
         foreach (uint key in SearingBondDamageMore)
             more *= Math.Max(0, 1 + own.GetValueOrDefault(key) / 100d);
         more *= pact * FocusedChannelMore(elapsed, Get(Stat.SupportFocusChannelDamagePlusPctFinalPerSecondChannellingUpTo60Pct));

@@ -86,7 +86,8 @@ public static partial class Game
 
         var playerStats = CharacterPlayerStats(player);
         double duration = SkillDurationModifiers.Seconds(gem.Stats.GetValueOrDefault(Stat.BaseSkillEffectDuration),
-            playerStats.GetValueOrDefault, gem.Stats.GetValueOrDefault);
+            playerStats.GetValueOrDefault, gem.Stats.GetValueOrDefault)
+            / RecipientEffectTime.Rate(1, playerStats.GetValueOrDefault);
         if (duration > 0)
         {
             ClearPlayerCursesForWardingLocked(player);
@@ -167,7 +168,7 @@ public static partial class Game
                     Level = gem.Level,
                     SkillStats = gem.Stats,
                     CriticalRoll = CaptureSkillCriticalRoll(player, skillId),
-                    Penetration = Penetration.Of(playerStats, Stats, true, gem.Stats),
+                    Penetration = Penetration.Of(playerStats, Stats, attack: false, gem.Stats),
                     ResistanceMods = HitResistMods(playerStats, gem.Stats),
                     ReturnMultiplier = ProjectileReturn.DamageMore(Get),
                 },

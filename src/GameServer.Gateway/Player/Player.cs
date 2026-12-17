@@ -225,6 +225,7 @@ public sealed record CorruptedBloodOnHit(int Stacks, double Seconds, int Physica
 
 public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range, DamagePacket Damage)
 {
+    public bool IntimidatingExert { get; init; }
     public int FireExposureChance { get; init; }
     /// <summary>The ground the skill leaves where its area lands or its projectile ends (Game.HostileGrounds); null for
     /// none.</summary>
@@ -287,6 +288,7 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     /// <summary>A trap skill (ActiveSkillTypes Trapped): the action throws a trap at its aim, and the trap, set off,
     /// plays this attack from where it lies (Game.MonsterTraps). Null for any other skill.</summary>
     public MonsterAttack? Trap { get; init; }
+    public bool IsPlacedDeviceHit { get; init; }
     /// <summary>A skill whose area lands later than its cast (Storm Call): the action sets a marker at its aim, and the
     /// marker strikes with this attack's area when its time is up (Game.MonsterMarkers). Null for any other skill.</summary>
     public MonsterDelayedStrike? Strike { get; init; }
@@ -837,6 +839,8 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     // Hindered by a spell hit until when, shown with the client's hinder buff (ReminderTextHinder: 4 seconds);
     // hindered enemies have 30% reduced movement speed (Game.HinderSeconds and the walk factor).
     public double HinderedUntil = double.NegativeInfinity, HinderShownUntil;
+    public double AbyssalHinderedUntil = double.NegativeInfinity;
+    public int AbyssalHinderPct;
     public double TotemHinderedUntil = double.NegativeInfinity;
     public List<(double Until, int Pct)>? WitherHinders;
     public ushort HinderBuff;
@@ -1229,6 +1233,10 @@ public sealed class ActiveCompanion(uint entityId, SpawnedMonster monster, bool 
     public double WarcryOnslaughtUntil { get; set; } = double.NegativeInfinity;
     public double AttackBlockedAt { get; set; } = double.NegativeInfinity;
     public double SpellBlockedAt { get; set; } = double.NegativeInfinity;
+    public Action<double>? OnBlockLocked { get; init; }
+    public Action<uint, SpawnedMonster, double>? OnBlockedHitLocked { get; init; }
+    public Func<int>? ExtraSpellBlock { get; init; }
+    public Action<SpawnedMonster, (int X, int Y), double>? OnEnemyTravelLocked { get; init; }
 
     /// <summary>Number of unique items currently equipped on this companion (for per-unique scaling stats).</summary>
     public int EquippedUniqueCount { get; set; }
@@ -1239,6 +1247,7 @@ public sealed class ActiveCompanion(uint entityId, SpawnedMonster monster, bool 
     /// <summary>Synchronous hit/diversion damage handler invoked inside a locked combat frame; returns actual life
     /// damage taken by the companion.</summary>
     public Func<Player, int, double, int>? ApplyDamageLocked { get; init; }
+    public Func<Player, int, double, int>? DivertDamageToLifeLocked { get; init; }
     public Action<Player, uint>? RecoverEnergyShieldLocked { get; init; }
 
     /// <summary>Optional typed damage handler taking <c>bypassEnergyShield</c> (e.g. Chaos damage) inside a locked
@@ -1248,8 +1257,10 @@ public sealed class ActiveCompanion(uint entityId, SpawnedMonster monster, bool 
     /// <see cref="ApplyTypedDamageLocked"/> when unset.</summary>
     public Func<Player, int, bool, double, int>? ApplyHitTypedDamageLocked { get; init; }
     public WardState Ward { get; } = new();
+    public PhysicalAegisState PhysicalAegis { get; } = new();
     public Func<uint>? CurrentEnergyShield { get; init; }
     public Func<bool>? EnergyShieldFull { get; init; }
+    public Func<int, double, int>? ModifyTakenHitLocked { get; init; }
 
     /// <summary>Asynchronous damage handler for out-of-frame callers; returns actual life damage taken.</summary>
     public Func<Player, int, double, Task<int>>? ApplyDamageAsync { get; init; }

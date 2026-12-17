@@ -114,5 +114,11 @@ Chat.Port = 6113
 
 Client.Folder = auto
 
+#    Client.MergedCache
+#        Optional LECE cache directory for a standalone Gateway.
+#        Default: Mods/.merged-cache under Client.Folder [Game_MERGED_CACHE]
+
+Client.MergedCache =
+
 """;
 }
