@@ -391,7 +391,7 @@ public static partial class Game
             var at = NextToPlayer(player, LivingCollision.Size(m), g.Id);
             m.Walk = player.NewMonsterWalk(g.Id, at.X, at.Y, walkSpeed, LivingCollision.Size(m), false);
             m.ActionGeneration++; m.LastTarget = null;
-            player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, at.X, at.Y, worldZ: InstanceProtocol.FollowTerrainZ), "golem follows owner", g.Id, m, WorldId: g.Id));
+            player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, at, "golem follows owner"));
             return;
         }
         if (g.Definition.Kind == ItemHarbingerFamily)
@@ -449,6 +449,8 @@ public static partial class Game
         double Reach(SpawnedMonster mon, (int X, int Y) at) =>
             reachFromOwner ? Math.Min(Dist(at, here), Dist(at, owner)) : Dist(at, targetOrigin);
         var target = player.Area.Monsters.Where(p => ValidMinionCombatTarget(player, p.Value)
+                && (MonsterFlight.IsMeleeReachable(p.Value) || g.Abilities.Any(a => GolemUsable(g, a)
+                    && GolemReady(g, a, now) && MinionAbilityCanReach(player, p.Value, a)))
                 && (g.Definition.Kind != "HolyArmament" || IsHolyArmamentTarget(player, g, p.Key, p.Value)))
             .Select(p => (p.Key, M: p.Value, At: p.Value.Walk.Position(now)))
             .Where(t => !whispers && IsPrey(player, g.Own, t.Key, t.M, now) || Reach(t.M, t.At) <= aggroRange
@@ -498,6 +500,7 @@ public static partial class Game
         var ability = g.Abilities.Where(a => (g.Definition.IsGolem || a.Attack.Damage.MaxTotal > 0
                 || g.Definition.Kind == "AnimatedWeapon" && a.Effect == 406 && clearShot
                 || spectre && SpectreUtilityAction(a.Effect) || AscendedSentinelTrigger(a.Effect))
+                && MinionAbilityCanReach(player, target.M, a)
                 && (!AscendedDominanceTeleport(a.Effect)
                     || distance > GolemStat(a.Stats, Stat.TeleportAdditionalDistanceBetweenSelfAndTarget) + targetRadius)
                 && GolemUsable(g, a) && GolemReady(g, a, now)
@@ -894,8 +897,6 @@ public static partial class Game
                 GolemMoveLocked(player, g, goal, now);
             return;
         }
-        var ailment = g.Definition.Kind == "SkitterCold"
-            ? MonsterElementalAilments.Kind.Chill : MonsterElementalAilments.Kind.Shock;
         int auraRadius = SkitterAuraRadius(player, g, now);
         bool bestUncovered = false;
         double bestDist = double.MaxValue;
@@ -906,7 +907,7 @@ public static partial class Game
             if (!MinionMayTarget(monster)) continue;
             var at = monster.Walk.Position(now);
             if (Dist(at, owner) > 100) continue;
-            bool uncovered = !SkitterAuraCovers(g, monster, ailment, now);
+            bool uncovered = !SkitterAuraCovers(g, monster, now);
             double dist = Dist(at, here);
             if (best is null || (uncovered && !bestUncovered) || (uncovered == bestUncovered && dist < bestDist))
             {
@@ -995,7 +996,7 @@ public static partial class Game
         g.Monster.ActionGeneration++; g.Monster.LastTarget = null;
         stuck.LastProgressPos = at;
         stuck.StuckSince = double.NaN;
-        player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, at.X, at.Y, worldZ: InstanceProtocol.FollowTerrainZ), "golem unstuck teleport", g.Id, g.Monster, WorldId: g.Id));
+        player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, at, "golem unstuck teleport"));
     }
 
     static void GolemFollowLocked(Player player, GolemState.Golem g, (int X, int Y) owner, double now)
@@ -1162,7 +1163,7 @@ public static partial class Game
             {
                 var end = action.Aim;
                 g.Monster.Walk = player.NewMonsterWalk(g.Id, end.X, end.Y, g.Monster.Walk.Speed, LivingCollision.Size(g.Monster), false);
-                player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, end.X, end.Y, worldZ: InstanceProtocol.FollowTerrainZ), null, g.Id, g.Monster, WorldId: g.Id));
+                player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, end));
             }
             return;
         }
@@ -1171,7 +1172,7 @@ public static partial class Game
             if (player.Layout.WalkableFor(action.Aim.X, action.Aim.Y, LivingCollision.Size(g.Monster)))
             {
                 g.Monster.Walk = player.NewMonsterWalk(g.Id, action.Aim.X, action.Aim.Y, g.Monster.Walk.Speed, LivingCollision.Size(g.Monster), false);
-                player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, action.Aim.X, action.Aim.Y, worldZ: InstanceProtocol.FollowTerrainZ), null, g.Id, g.Monster, WorldId: g.Id));
+                player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, action.Aim));
             }
             // GA is the ultimate's contact payload, not an independently animated GroundSlam action on the reaper rig.
             GolemAbilityContactLocked(player, g,
@@ -1344,8 +1345,7 @@ public static partial class Game
             if (centre != at)
             {
                 g.Monster.Walk.Teleport(centre.X, centre.Y, now);
-                player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, centre.X, centre.Y),
-                    null, g.Id, g.Monster, WorldId: g.Id));
+                player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, centre, groundZ: 0));
             }
         }
         if (a.Effect == 1566 && g.Definition.Kind == "Spectre")
@@ -1363,8 +1363,7 @@ public static partial class Game
                 && MinionHasClearShot(player, (x, y), targetAt, targetRadius), AreaRng(player));
             if (landing == at) return;
             g.Monster.Walk.Teleport(landing.X, landing.Y, now);
-            player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, landing.X, landing.Y),
-                null, g.Id, g.Monster, WorldId: g.Id));
+            player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, landing, groundZ: 0));
             at = landing;
         }
         if (a.Effect == SpectreColdFlameDash && g.Definition.Kind == "Spectre")
@@ -1375,8 +1374,7 @@ public static partial class Game
             if (centre != at)
             {
                 g.Monster.Walk.Teleport(centre.X, centre.Y, now);
-                player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, centre.X, centre.Y, worldZ: InstanceProtocol.FollowTerrainZ),
-                    null, g.Id, g.Monster, WorldId: g.Id));
+                player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, centre));
                 var stats = MergeSkillStats(g.Monster.Effects.Stats, a.Stats);
                 int Own(uint key) => GolemStat(a.Stats, key);
                 double duration = SkillDurationModifiers.Seconds(Own(Stat.BaseSkillEffectDuration), key => g.Monster.Effects[key], Own);
@@ -1398,7 +1396,7 @@ public static partial class Game
             if (player.Layout.WalkableFor(end.X, end.Y, Math.Max(0, LivingCollision.Size(g.Monster))))
             {
                 g.Monster.Walk = player.NewMonsterWalk(g.Id, end.X, end.Y, g.Monster.Walk.Speed, LivingCollision.Size(g.Monster), false);
-                player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, end.X, end.Y, worldZ: InstanceProtocol.FollowTerrainZ), null, g.Id, g.Monster, WorldId: g.Id));
+                player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, end));
                 centre = end;
             }
         }
@@ -1551,8 +1549,7 @@ public static partial class Game
         if (!player.Layout.WalkableFor(destination.X, destination.Y, LivingCollision.Size(g.Monster))
             || player.Barrier.Contains(destination)) return;
         g.Monster.Walk.Teleport(destination.X, destination.Y, now);
-        player.Minions.OutputQueue.Add(new(InstanceProtocol.Teleport(g.Id, destination.X, destination.Y),
-            null, g.Id, g.Monster, WorldId: g.Id));
+        player.Minions.OutputQueue.Add(PlayerMinions.Output.Teleport(g.Id, g.Monster, destination, groundZ: 0));
         foreach (var centre in new[] { origin, destination })
             foreach (var (id, target) in player.Area.MonstersNear(centre, a.Radius + 8).ToArray())
                 if (Dist(target.Walk.Position(now), centre) <= a.Radius + LivingCollision.Size(target))
@@ -1595,6 +1592,9 @@ public static partial class Game
             .FirstOrDefault(ability => ability.Effect == accepted.Effect) ?? current;
     }
 
+    static bool MinionAbilityCanReach(Player player, SpawnedMonster target, GolemState.Ability ability) =>
+        MonsterFlight.IsMeleeReachable(target) || !MinionMelee(player, ability);
+
     public static bool GolemHitLocked(Player player, GolemState.Golem g,
         GolemState.Ability a, uint id, SpawnedMonster target, double now)
         => ResolveGolemHitLocked(player, g, a, id, target, now, 1, false);
@@ -1611,6 +1611,7 @@ public static partial class Game
         DamageType? wildElement = null, bool wildFollowUp = false, double consumedCorruptedBlood = 0)
     {
         blocked = false;
+        if (!projectile && !wildFollowUp && !MinionAbilityCanReach(player, target, a)) return false;
         SupportedGem? releasedByShattering = null;
         if (a.Effect == 5026) ShatteringReleases.TryGetValue(a, out releasedByShattering);
         if (InGracePeriod(player) || player.Closed || player.LeavingArea || player.PlayerLife == 0

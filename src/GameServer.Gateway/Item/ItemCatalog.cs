@@ -1139,7 +1139,11 @@ public sealed class ItemCatalog
         DropSockets(type, level, random, quality: 0, noWhite: false);
 
     public (IReadOnlyList<ItemSocket> Sockets, IReadOnlyList<byte>? Links) DropSockets(BaseType type, int level, Random random,
-        byte quality, bool noWhite)
+        byte quality, bool noWhite) =>
+        DropSockets(type, level, random, quality, noWhite, ignoreLevelSocketLimit: false);
+
+    public (IReadOnlyList<ItemSocket> Sockets, IReadOnlyList<byte>? Links) DropSockets(BaseType type, int level, Random random,
+        byte quality, bool noWhite, bool ignoreLevelSocketLimit)
     {
         if (!type.Components.Contains("Sockets") || ResonatorSockets(type) > 0 || type.Id == AbyssJewels.StygianVise || type.HasOneSocket)
             return DefaultSockets(type, level, quality, random, noWhite);
@@ -1150,7 +1154,7 @@ public sealed class ItemCatalog
         int byShape = Math.Min(Math.Max((int)type.Width, 1), 2) * 3;
         int capacity = Math.Min(Math.Min(SystemSettings.Default.SocketMax(type.Class), DropSocketCounts.Length), byShape);
         int total = 0, maximum = 0;
-        while (maximum < capacity && DropSocketCounts[maximum].Level <= level)
+        while (maximum < capacity && (ignoreLevelSocketLimit || DropSocketCounts[maximum].Level <= level))
         {
             var entry = DropSocketCounts[maximum++];
             total += capacity == 4 ? entry.FourSocketWeight : entry.Weight;
