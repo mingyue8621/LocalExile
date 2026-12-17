@@ -202,11 +202,35 @@ public sealed class FortificationState
         return Effective(count);
     }
 
+    /// <summary>A backwards step this large is a new time base, not two runtimes disagreeing about the same moment: the
+    /// clock is the area's, and entering another area starts it again from zero (seconds or minutes behind the old
+    /// base), while a projectile frame that is ahead of the area's own frame is milliseconds.</summary>
+    const double NewTimeBaseSeconds = 1;
+
     void Advance(double now)
     {
         if (!double.IsFinite(now) || now < 0) throw new ArgumentOutOfRangeException(nameof(now));
-        // The projectile runtime's time can run a little ahead of the area's frame time: an earlier read is no time passing.
-        now = Math.Max(now, lastTime);
+        if (now < lastTime)
+        {
+            double backwards = lastTime - now;
+            if (backwards > NewTimeBaseSeconds)
+            {
+                // A session kept on the connection still holds deadlines from the old area, and its first advance here
+                // would see time run backwards (a boss room, 2026-11-13: every hit on The Depraved Trinity threw out of
+                // the whole frame). Move those deadlines onto the new base rather than dropping the grants: their
+                // remaining lifetimes are what the stacks are worth, and the carried state (RestoreFortification)
+                // already keeps fortification across an area change. Upstream's clamp would instead keep the old
+                // deadlines and hold the session frozen — its stacks never expiring — until they finally elapse.
+                for (int i = 0; i < grants.Count; i++)
+                    grants[i] = grants[i] with { ExpiresAt = grants[i].ExpiresAt - backwards };
+                if (double.IsFinite(nextHitGain)) nextHitGain -= backwards;
+                lastTime = now;
+                return;
+            }
+            // The projectile runtime's time can run a little ahead of the area's frame time: an earlier read is no time
+            // passing (upstream's clamp).
+            now = lastTime;
+        }
         if (double.IsFinite(lastTime) && now > lastTime)
         {
             double from = lastTime;

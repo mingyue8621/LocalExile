@@ -58,7 +58,8 @@ public class ArrowRainAndMirageTests
                     Assert.All(attack.Attack.Damage.Components, p => Assert.Equal(element, p.Type));
                     var ailmentTarget = new SpawnedMonster("ailment target", new(120, 100, 0), 100, 3, 100000) { Hostile = true };
                     typeof(Game).GetMethod("MinionAilmentsLocked", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
-                        .Invoke(null, [c, clone, attack, clone.Own, 999u, ailmentTarget, true, 1d, 1d, false, 0]);
+                        .Invoke(null, [c, clone, attack, clone.Own, 999u, ailmentTarget, true, 1d, 1d, false, 0,
+                            DefaultMinionAilmentHit, default(global::TargetStateEffects), null]);
                     Assert.False(ailmentTarget.Poisons.Poisoned);
                     Assert.Equal(element == DamageType.Fire, ailmentTarget.Ignites.Burning);
                 }
@@ -495,6 +496,12 @@ public class ArrowRainAndMirageTests
     static readonly MethodInfo RighteousFireTimedSupportFactorMethod = typeof(Game).GetMethod(
         "RighteousFireTimedSupportFactor", BindingFlags.NonPublic | BindingFlags.Static)!;
 
+    // MinionAilmentHit is a private nested record struct on Game; its default (all-zero) instance reproduces the
+    // pre-conditions call path without any elemental/poison chance bonus (2026-12-16 upstream 24c62a2dc added the
+    // mandatory conditions argument to MinionAilmentsLocked).
+    static readonly object DefaultMinionAilmentHit =
+        Activator.CreateInstance(typeof(Game).GetNestedType("MinionAilmentHit", BindingFlags.NonPublic)!)!;
+
     static void BurnRighteousFire(Battle b, RighteousFireState rf, double seconds)
     {
         var c = b.Player;
@@ -504,7 +511,7 @@ public class ArrowRainAndMirageTests
         var supported = (Game.SupportedGem?)CurrentRighteousFireSkillMethod.Invoke(null, [c, rf]);
         double perSecond = supported is { } gem
             ? (double)RighteousFireEnemyDpsMethod.Invoke(null, [c, rf, stats, gem.Stats])!
-                * (double)RighteousFireTimedSupportFactorMethod.Invoke(null, [rf, now, seconds])!
+                * (double)RighteousFireTimedSupportFactorMethod.Invoke(null, [rf, now, seconds, false])!
             : 0;
         var dot = new SkillDamageContext(SkillHitKind.Spell, stats).OverTime(new DamageOverTime(DamageType.Fire, perSecond, seconds));
         var at = c.Walk.Position(now);
