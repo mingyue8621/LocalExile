@@ -9,6 +9,9 @@
 自身光环限制有原生成对增益、加成、保留、重登与死亡对照。
 请验证原生灰图标预测与更广的城镇/战斗/换角色往返。
 挂起/恢复生命周期是明确的 LocalExile 策略；见 protocol/11-skills.md 第 10c 与 13 节。
+- Compare a guardian and a hired companion against the same rare monster in a party. Check reflected
+  damage and who receives each debuff when a projectile lands after its attacker leaves the area.
+
 - Check overlapping ground effects and self-damage in a party as players change areas and minions leave auras.
 
 - Verify hybrid flask queues, tincture cooldowns and charge-triggered uses in a party through pauses, belt changes

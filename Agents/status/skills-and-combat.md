@@ -2974,6 +2974,9 @@
 - Ailments use the source skill and target state. Ground damage and self-damage track damage types and elapsed time.
   Monster hits use the same defences for damage, shield bypass and ailment thresholds.
 
+- Server tests cover attack accuracy, critical hits, suppression and damage rolls against guardians and
+  hired companions. They also check reflected damage, exposure, Withered stacks and recovery after a hit.
+
 - Server checks cover shared charges on beasts and timed item bonuses on guardians and mercenaries.
   Expired summons stop contributing to ally bonuses and damage sharing.
 
