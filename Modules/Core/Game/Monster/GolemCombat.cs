@@ -359,7 +359,7 @@ public static partial class Game
             }
             else return;
         }
-        if (now < m.BusyUntil || now < m.FlinchUntil || MonsterActionFactor(m, now) == 0)
+        if (now < m.BusyUntil || now < m.FlinchUntil)
         {
             ResetMinionStuck(g);
             return;
