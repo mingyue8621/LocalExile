@@ -149,6 +149,10 @@ public sealed partial class BestiaryEncounter
 
     // ---- the roll ------------------------------------------------------------------------------------------------
 
+    // Kept for compiled mods: the six-parameter entry point before nativeEncounter existed.
+    public static bool Rolled(string areaId, IReadOnlyDictionary<uint, int> stats, bool isMap, Random rng, bool hardMode, int? forced) =>
+        Rolled(areaId, stats, isMap, rng, hardMode, forced, nativeEncounter: false);
+
     /// <summary>
     /// Whether the area has Einhar's mission, matching Niko's master-mission roll (<see cref="MapSulphite"/>). CoreLeagues
     /// row 11 (Bestiary) is not rolled by <see cref="LeagueChances.Count"/> (+0xa0 set), but the area's
@@ -159,16 +163,19 @@ public sealed partial class BestiaryEncounter
     /// added to <c>MapLeagueContentAdditionalChancePct</c> and <c>MapMasterMissionEinharPctChance</c>, and scaled by
     /// <c>MapMasterMissionEinharChancePlusPct</c>. <c>Game_LEAGUE_CHANCES=Bestiary=N</c> sets the test chance on eligible areas.
     /// </summary>
-    public static bool Rolled(string areaId, IReadOnlyDictionary<uint, int> stats, bool isMap, Random rng, bool hardMode = false, int? forced = null)
+    public static bool Rolled(string areaId, IReadOnlyDictionary<uint, int> stats, bool isMap, Random rng, bool hardMode = false, int? forced = null, bool nativeEncounter = false)
     {
         int S(uint stat) => stats.GetValueOrDefault(stat);
         if (BestiaryTables.LeagueRow < 0
             || S(Stat.MapDisableMissions) != 0
+            // A Mirage does not copy Einhar's mission (poewiki Mirage).
+            || S(Stat.MapIsDjinnRecreatedArea) != 0
             || (S(Stat.MapDisableLeagues) & (1 << BestiaryTables.LeagueRow)) != 0
             || S(Stat.AtlasKeystoneNoExtraContent) != 0
             || S(Stat.MapNukeEverything) != 0
             || S(Stat.MapAreaUnderlevelled) != 0)
             return false;
+        if (nativeEncounter && BestiaryTables.ForcesEncounter(stats)) return true;
         int normalChance = LeagueChances.Current.ChanceOf(areaId, BestiaryTables.LeagueRow, alternate: false).Chance;
         if (normalChance <= 0) return false;
         long chance;
@@ -206,25 +213,27 @@ public sealed partial class BestiaryEncounter
     public async Task Place(AreaPopulated area)
     {
         var player = area.Player;
-        if (stopped || !AllowsRandomLeagueEncounters(player)) return;
+        if (stopped) return;
         var layout = player.Layout;
+        var stats = AreaLeagueStats(player);
+        bool nativeEncounter = layout.Id == "MapWorldsTropicalIslandUnique"
+            && MapRunOf(player)?.ContentData?.ContainsKey("atlas.anomalyLqf") == true
+            && BestiaryTables.ForcesEncounter(stats);
+        if (!nativeEncounter && !AllowsRandomLeagueEncounters(player)) return;
         if (player.Instance is not { } instance || layout.Walkable is null) return;
         if (LiveOf(player) is not null) return;
         var rng = new Random(area.Seed ^ 0x42657374);
-        var stats = AreaLeagueStats(player);
-        bool isMap = MapDevices.IsMapArea(layout.Hash);
+        bool isMap = nativeEncounter || MapDevices.IsMapArea(layout.Hash);
         bool hardMode = LeagueFor(player).HardMode;
         int? forced = ForcedChance(Environment.GetEnvironmentVariable("Game_LEAGUE_CHANCES"));
-        // The campaign's fixed mission: FixedMissions puts Einhar in The Riverways and The Northern Forest while
-        // EinharMissionComplete (112) is unset, and that mission is what opens the Menagerie. Everything else -- a later
-        // area's campaign roll or a map's -- is a master mission and only comes once the Menagerie is unlocked.
-        bool intro = !isMap && BestiaryTables.FixedAreas.Contains(layout.Id)
+        // Retail Act 2 Einhar intro is in The Riverways (1_2_7; QuestStates 1074/1076/1079); also cover The Old Fields
+        // (1_2_2) so players taking either exit from The Forest Encampment trigger the intro until EinharMissionComplete.
+        bool guaranteedIntro = !isMap && layout.Id is "1_2_7" or "1_2_2"
             && !player.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete);
-        if (!intro && !player.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked)) return;
         bool campaignRoll = !isMap && !IsNonCombatHub(player) && BestiaryTables.LeagueRow >= 0
             && LeagueChances.Current.ChanceOf(layout.Id, BestiaryTables.LeagueRow, alternate: hardMode).Chance is > 0 and var campChance
             && (campChance >= 100 || rng.Next(100) < campChance);
-        if (!intro && !campaignRoll && !Rolled(layout.Id, stats, isMap, rng, hardMode, forced)) return;
+        if (!guaranteedIntro && !campaignRoll && !Rolled(layout.Id, stats, isMap, rng, hardMode, forced, nativeEncounter)) return;
         if (BestiaryTables.PlanFor(layout.Id, area.Level, rng, stats) is not { } plan) return;
         var taken = area.Taken.ToList();
         (int X, int Y)? Spot()
@@ -233,7 +242,7 @@ public sealed partial class BestiaryEncounter
             taken.Add(at);
             return at;
         }
-        var run = new BestiaryRun { MissionId = plan.Mission.Id, Level = area.Level, Intro = intro };
+        var run = new BestiaryRun { MissionId = plan.Mission.Id, Level = area.Level };
         var live = new Live(run, rng) { StayAfterMission = stats.GetValueOrDefault(Stat.MapEinharIgnoresMissionCompletion) > 0 };
         // A real map's saved area stats already include the opener's Atlas bonuses.
         var mapSources = MapRunOf(player) is not null && instance.KeptAreaStats is { Count: > 0 } mapStats
@@ -290,12 +299,10 @@ public sealed partial class BestiaryEncounter
             if (Spot() is { } at)
                 await Spawn(BestiaryTables.Draw(plan.YellowPool, rng), MonsterRarity.Rare, at, red: false);
         if (run.Total == 0) return;
+        if (guaranteedIntro) run.TryArrive();
         if (stopped) return;
         lives.AddOrUpdate(instance, live);
         Keep(instance, live);
-        // The fixed mission has Einhar waiting in the area, not coming when a beast is brought low: mark him arrived so the
-        // first tick places him next to the character (Act 2's "Talk to Einhar in the Riverways to begin the Hunt").
-        if (intro) run.TryArrive();
         int placedRed = run.Beasts.Count(b => b.Red), placedYellow = run.Beasts.Count(b => !b.Red);
         Console.WriteLine($"[bestiary] {layout.Id}: mission {plan.Mission.Id}, {run.Total} beast(s) ({placedRed} red, {placedYellow} yellow), level {area.Level}: "
             + string.Join(", ", run.Beasts.Select(b => $"0x{b.Id:x}{(b.Red ? " red" : "")}")));
@@ -707,6 +714,22 @@ public sealed partial class BestiaryEncounter
 
     // ---- the kills -----------------------------------------------------------------------------------------------
 
+    internal static void Drops(DropRoll roll)
+    {
+        if (roll.Monster.VarietyId != "Metadata/Monsters/LeagueBestiary/GemFrogBestiary"
+            || roll.Monster.Rarity != MonsterRarity.Rare
+            || ItemsFor(roll.Player).Find("Metadata/Items/Amulets/Talismans/TalismanGemFrog") is not { Supported: true } type
+            || roll.Monster.Level < type.DropLevel) return;
+        var rng = AreaRng(roll.Player);
+        // shortcut: the source is known; tune the rate when a retail capture sample is published.
+        if (rng.NextDouble() >= 0.05) return;
+        var item = ItemCatalog.Create(type) with
+        {
+            ItemLevel = (byte)Math.Clamp(roll.Monster.Level + ItemDrops.ItemLevelBonus(MonsterRarity.Rare), 1, 100),
+        };
+        roll.Made.Add(RollsFor(roll.Player).Roll(item, ItemRarity.Rare, rng) with { Identified = false });
+    }
+
     /// <summary>A kill (<see cref="GameEvents.Kill"/>, the character's or a minion's): a mission beast taken is captured, with
     /// the loot, experience and flask charges the kill already gave. The messages go after the kill's commit.</summary>
     public void Killed(KillContext kill)
@@ -735,16 +758,13 @@ public sealed partial class BestiaryEncounter
         if (capture.First) await ArriveEinhar(player, live, cell);
         await SendEffect(player, live, BestiaryEffects.HarpoonBody(cell, live.Rng.NextDouble() * 2 * Math.PI), BestiaryEffects.HarpoonLifeFrames, "harpoon");
         // Unlock the Menagerie on first capture, and mark Einhar's mission complete (for Hideout Einhar) on the last capture.
-        // Only the campaign's fixed mission (Act 2's Riverways, FixedMissions) opens the Menagerie, on its last capture; a
-        // map's or a later area's random mission just captures the beasts. Both flags are the fixed mission's own.
         bool firstMissionComplete = false;
-        bool opensMenagerie = live.Run.Intro && capture.Last;
         foreach (var peer in Clients(player))
         {
             var missing = new List<int>();
-            if (opensMenagerie && !peer.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked))
+            if (!peer.Character.LeagueQuestFlags.Contains(Quests.League.MenagerieUnlocked))
                 missing.Add(Quests.League.MenagerieUnlocked);
-            if (opensMenagerie && !peer.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete))
+            if (capture.Last && !peer.Character.LeagueQuestFlags.Contains(Quests.League.EinharMissionComplete))
             {
                 missing.Add(Quests.League.EinharMissionComplete);
                 firstMissionComplete = true;

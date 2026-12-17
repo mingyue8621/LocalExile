@@ -13,6 +13,7 @@
   damage and who receives each debuff when a projectile lands after its attacker leaves the area.
 
 - Check overlapping ground effects and self-damage in a party as players change areas and minions leave auras.
+  Check the Berserking ragestorm from a second player's view during movement and area changes.
 
 - Verify hybrid flask queues, tincture cooldowns and charge-triggered uses in a party through pauses, belt changes
   and area transitions.
@@ -55,6 +56,11 @@
   完成标准：带 Spell Echo 画出的每一圈 Ice Nova 都恰好造成一次伤害。
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
 - Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
+- Check converted hits and overlapping damage over time in a party with hired allies, minions and totems.
+  Confirm that a blocked damage type leaves unrelated damage and non-damaging effects intact.
+- In a party, check exposure credit and Wither stack expiry when a hired mercenary and a converted monster hit
+  the same enemy. Compare attack and spell poison when the enemy already has stacks.
+
 - Compare a bow clone with and without inherited gloves that hold an Abyss jewel. Check the guardian's
   attribute bonuses when the owner swaps shields with Necromantic Aegis active.
 

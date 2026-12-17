@@ -93,6 +93,7 @@ public static partial class Game
     {
         var gem = SupportedSkill(player, skill);
         if (SkillsFor(player).IsAttack(gem.Effect)) return TotemAttackSeconds(player, skill);
+        if (SkillsFor(player).EffectId(gem.Effect) == WitheringStepEffect) return TickSeconds;
         var owner = CharacterPlayerStats(player);
         var stats = MergeSkillStats(owner, gem.Stats);
         int Get(uint key) => stats.GetValueOrDefault(key);
@@ -334,8 +335,10 @@ public static partial class Game
             0x4000, sequence, player.MonsterOrderFlags, targetObjectId: target == 0 ? null : target));
         var session = ProjectilesFor(player);
         var lifetime = CombatLifetime;
-        bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-        session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Current, () =>
+        int castInterruption = totem.CastInterruption;
+        bool Pending() => castInterruption == totem.CastInterruption && session.Active
+            && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
+        session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Pending, () =>
         {
             double release = ProjectileWorldTime(player);
             uint currentTarget = player.Area.Monsters.GetValueOrDefault(target) == corpse ? target : 0;
@@ -445,7 +448,7 @@ public static partial class Game
             // Decoy Totem's taunt and Devouring Totem's corpse meal are not a spell totem's cast: their totems carry
             // Effect -1 and are ticked by TickTotemUsesLocked (Totems.Rules.cs).
             var movement = totem.Movement;
-            if (player.Paused || now < totem.NextCast) continue;
+            if (player.Paused || now < totem.NextCast || now < totem.StunnedUntil) continue;
             // A lockstep client's totem exists from the end of the frame its create is written in: no order before that.
             if (player.Connection.LockstepClient && !player.Connection.WorldOutput.PublishedObject(totem.Id).IsReady) continue;
             if (movement is not null)
@@ -543,6 +546,8 @@ public static partial class Game
             bool cremation = CremationEffect(effect);
             bool fallingStorm = IsFallingStorm(player, gem.Effect);
             bool nativeChannel = effect == WitherEffect || NativeProjectileTotem(player, gem.Effect);
+            if (effect == WitheringStepEffect)
+                range = Math.Min(range, SkillRadius(player, WitheringStepBaseRadius, SupportedSkill(player, totem.SkillId).Stats, spell: true, gem.Effect));
             bool righteousFire = IsRighteousFireTotem(effect);
             int burnRadius = 0;
             if (righteousFire)
@@ -705,43 +710,47 @@ public static partial class Game
                 channel.UpdateHitFactor(SupportedSkill(player, totem.SkillId));
             }
             var lifetime = CombatLifetime;
+            int castInterruption = totem.CastInterruption;
+            bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
+            bool Pending() => castInterruption == totem.CastInterruption && Current();
             if (zone)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Current,
+                session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Pending,
                     () => CreateZoneSpell(player, effect, totem.SkillId, totem.At, Current, fromProxy: true));
                 continue;
             }
             if (darkBargain)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var aimAt = target.Monster is not null ? target.Pos : totem.At;
-                ScheduleDarkBargainTotem(player, session, totem, aimAt, sequence, Current);
+                ScheduleDarkBargainTotem(player, session, totem, aimAt, sequence, Current,
+                    pending: () => castInterruption == totem.CastInterruption);
                 continue;
             }
             if (desecrate)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var aimAt = aim;
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
-                    session.Enqueue(() => Desecrate(player, totem.SkillId, aimAt, Current, triggered: true, totem: true,
-                        casterAt: totem.At)));
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
+                    session.Enqueue(async () =>
+                    {
+                        if (Pending())
+                            await Desecrate(player, totem.SkillId, aimAt, Current, triggered: true, totem: true,
+                                casterAt: totem.At);
+                    }));
                 continue;
             }
             if (cremation)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleTotemCremation(totem, sequence, aim, totem.NextCast, Current);
+                session.ScheduleTotemCremation(totem, sequence, aim, totem.NextCast, Current,
+                    pending: () => castInterruption == totem.CastInterruption);
                 continue;
             }
             if (affliction)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var castAim = aim;
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     session.Enqueue(() =>
                     {
-                        if (Current()) ReleaseAffliction(player, SupportedSkill(player, totem.SkillId), castAim, Current);
+                        if (Pending()) ReleaseAffliction(player, SupportedSkill(player, totem.SkillId), castAim, Current);
                         return Task.CompletedTask;
                     }));
                 continue;
@@ -751,8 +760,7 @@ public static partial class Game
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 // Vaal Detonate Dead is one-shot: the placement already paid for its stored Vaal use.
                 if (effect == "VaalDetonateDead") totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     if (!Current()) return;
                     var spell = SupportedSkill(player, totem.SkillId);
@@ -769,16 +777,18 @@ public static partial class Game
             if (brandsurge)
             {
                 var spell = SupportedSkill(player, totem.SkillId);
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () => session.Enqueue(
-                    () => ReleaseBrandsurge(player, totem.SkillId, spell, aim, Current, totem: totem)));
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () => session.Enqueue(
+                    async () =>
+                    {
+                        if (Pending()) await ReleaseBrandsurge(player, totem.SkillId, spell, aim, Current, totem: totem);
+                    }));
                 continue;
             }
             if (warchief)
             {
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem))
+                    if (Pending())
                         ReleaseVaalWarchiefSlam(player, session, totem, aim, sequence);
                 });
                 continue;
@@ -787,7 +797,7 @@ public static partial class Game
             {
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem))
+                    if (Pending())
                         ReleaseEarthbreakerSlam(player, session, totem, aim, sequence);
                 });
                 continue;
@@ -796,20 +806,21 @@ public static partial class Game
             {
                 long due = ProjectileRuntime.Time(totem.NextCast);
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(due, Current, () =>
-                    session.Enqueue(() => ReleaseVaalMinions(player, totem.SkillId, aim, Current)));
+                session.ScheduleContact(due, Pending, () =>
+                    session.Enqueue(async () =>
+                    {
+                        if (Pending()) await ReleaseVaalMinions(player, totem.SkillId, aim, Current);
+                    }));
                 continue;
             }
             if (summon is not null || golem is not null)
             {
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                    if (!Current()) return;
+                    if (!Pending()) return;
                     session.Enqueue(async () =>
                     {
-                        if (!Current()) return;
+                        if (!Pending()) return;
                         if (summon is not null)
                             await CastSummon(player, totem.SkillId, summon, aim,
                                 summonTarget, player.ActionInterruptionGeneration, Current, triggered: true, playerConsumesCorpse: false);
@@ -823,8 +834,7 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -844,8 +854,7 @@ public static partial class Game
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 // This proxy was paid for at placement and has one Vaal cast.
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
@@ -856,8 +865,7 @@ public static partial class Game
             }
             if (IsBladeVortex(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Current, () =>
+                session.ScheduleContact(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     session.ReleaseBladeVortex(totem.Id, totem.SkillId, SkillArtVariation(player, gem.Gem), spell, TotemCasterStats(CharacterPlayerStats(player)), Current,
@@ -871,10 +879,9 @@ public static partial class Game
             if (IsFrostblinkEffect(effect) || effect == "FrostblinkAltX")
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var castAim = aim;
                 uint? castTarget = target.Monster is not null ? target.Id : null;
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -896,9 +903,8 @@ public static partial class Game
             if (IsFlameDashEffect(effect))
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var castAim = aim;
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -926,10 +932,9 @@ public static partial class Game
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 bool vaalWarp = effect == VaalLightningWarpEffect;
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var castAim = aim;
                 var secondsWarp = seconds;
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
                     var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
@@ -958,11 +963,11 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var spell = SupportedSkill(player, totem.SkillId);
                 var castAim = aim;
                 var castAt = due / (double)ProjectileRuntime.QuantaPerSecond;
-                session.ScheduleVaalBlight(totem.SkillId, spell, castAim, castAt, Current,
+                session.ScheduleVaalBlight(totem.SkillId, spell, castAim, castAt,
+                    () => castInterruption == totem.CastInterruption && Current(),
                     () => TotemCasterStats(CharacterPlayerStats(player)), 1,
                     () => SpellCentre(player, spell.Effect, totem.At, castAim), totem: true, waveCurrent: Current);
                 continue;
@@ -971,13 +976,12 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
                 var castAim = aim;
                 var stageSeconds = seconds;
-                session.ScheduleContact(due, Current, () => ReleaseVaalFlameblast(player, session, gem, spell, castAim,
+                session.ScheduleContact(due, Pending, () => ReleaseVaalFlameblast(player, session, gem, spell, castAim,
                     stageSeconds, Current, caster, (at, radius, hitMore, ailmentMore) =>
                         TotemNovaLocked(player, session, totem, at, radius, sequence, damageMore: hitMore,
                             ailmentDamageMore: ailmentMore, sharedCritical: critical)));
@@ -987,12 +991,11 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
                 var castAim = aim;
-                session.ScheduleContact(due, Current, () => session.ReleaseVaalRainOfArrows(gem, castAim, sequence,
+                session.ScheduleContact(due, Pending, () => session.ReleaseVaalRainOfArrows(gem, castAim, sequence,
                     Current, spell, caster, critical, 1, null, totem: totem));
                 continue;
             }
@@ -1000,12 +1003,11 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
                 var castAim = aim;
-                session.ScheduleContact(due, Current, () => ReleaseVaalFirestorm(player, session, gem, spell, totem.At,
+                session.ScheduleContact(due, Pending, () => ReleaseVaalFirestorm(player, session, gem, spell, totem.At,
                     castAim, Current, caster, 1, (point, radius, more) =>
                         TotemNovaLocked(player, session, totem, point, radius, sequence, damageMore: more,
                             sharedCritical: critical), proxy: true, totem: totem));
@@ -1015,12 +1017,11 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
                 var castAim = aim;
-                session.ScheduleContact(due, Current, () => ReleaseVaalStormCall(player, session, gem, spell, castAim,
+                session.ScheduleContact(due, Pending, () => ReleaseVaalStormCall(player, session, gem, spell, castAim,
                     Current, caster, 1, (at, radius, more) =>
                         TotemNovaLocked(player, session, totem, at, radius, sequence, damageMore: more,
                             sharedCritical: critical)));
@@ -1030,9 +1031,8 @@ public static partial class Game
             {
                 if (target.Monster is null) continue;
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var castAim = target.Monster.Walk.Position(now);
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -1052,11 +1052,10 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
-                session.ScheduleContact(due, Current, () => ReleaseVaalIceNovaCore(player, session, gem, spell, totem.At,
+                session.ScheduleContact(due, Pending, () => ReleaseVaalIceNovaCore(player, session, gem, spell, totem.At,
                     Current, caster, 1, (victim, at, radius, more, onHit) =>
                         TotemNovaLocked(player, session, totem, at, radius, sequence, damageMore: more,
                             sharedCritical: critical, targetFilter: (id, _) => id == victim, onHit: onHit)));
@@ -1066,13 +1065,12 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var critical = CaptureSkillCriticalRoll(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 var spell = SupportedSkill(player, totem.SkillId);
                 uint preferred = target.Id;
                 var castAim = aim;
-                session.ScheduleContact(due, Current, () => ReleaseVaalArcProxy(player, session, totem.SkillId, spell, totem.At,
+                session.ScheduleContact(due, Pending, () => ReleaseVaalArcProxy(player, session, totem.SkillId, spell, totem.At,
                     castAim, preferred, Current, caster, 1, (victim, more, _) =>
                     {
                         if (!player.Area.Monsters.TryGetValue(victim, out var live)) return;
@@ -1085,10 +1083,9 @@ public static partial class Game
             bool rain = totem.Ballista && BallistaRain(player, gem.Effect);
             if (arc || nova || shockNova || cascade || curse is not null)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (!Current()) return;
+                    if (!Pending()) return;
                     if (curse is not null)
                     {
                         if (curse.Mark && player.Area.Monsters.GetValueOrDefault(target.Id) != target.Monster) return;
@@ -1138,7 +1135,7 @@ public static partial class Game
                 int radius = SkillRadius(player, spell.Stats, spell: true, gem.Effect);
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem))
+                    if (Pending())
                         TotemNovaLocked(player, session, totem, aim, radius, sequence, hitSummon: true);
                 });
                 continue;
@@ -1158,8 +1155,7 @@ public static partial class Game
 
             if (hexblast)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     if (targetMonster is null || player.Area.Monsters.GetValueOrDefault(targetId) != targetMonster
                         || !SpellTotemTargetable(player, targetId, targetMonster)) return;
@@ -1172,10 +1168,14 @@ public static partial class Game
                 });
                 continue;
             }
+            if (effect == WitheringStepEffect)
+            {
+                StartWitheringStepTotem(player, session, totem, lifetime);
+                continue;
+            }
             if (effect == WitherEffect)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     WitherPulseLocked(player, SupportedSkill(player, totem.SkillId), ReleaseAim(), ProjectileWorldTime(player), totem: true));
                 continue;
             }
@@ -1186,16 +1186,14 @@ public static partial class Game
             }
             if (IsChannelledSpellTotemEffect(player, gem.Effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     ReleaseChannelledSpellTotemTickLocked(player, session, totem, gem.Effect, effect, ReleaseAim(), sequence,
                         ProjectileWorldTime(player)));
                 continue;
             }
             if (VolatileDeadEffect(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var own = SupportedSkill(player, totem.SkillId).Stats;
                     double more = Math.Max(0, 1 + own.GetValueOrDefault(Stat.SupportTotemDamagePlusPctFinal) / 100d);
@@ -1208,24 +1206,21 @@ public static partial class Game
             }
             if (IsStormbind(player, gem.Effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     session.TickTotemStormbind(totem, gem, ReleaseAim(), sequence, ProjectileWorldTime(player)));
                 continue;
             }
             if (fallingStorm)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var sacrifice = new SacrificeUse(player, totem.SkillId, gem.Effect, gem.Gem, triggered: true);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     session.ScheduleFallingStorm(gem, ReleaseAim(), 0, Current, sacrifice,
                         CaptureSkillCriticalRoll(player, totem.SkillId), totem: totem, sequence: sequence));
                 continue;
             }
             if (IsContagionEffect(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var skill = SupportedSkill(player, totem.SkillId);
                     if (ContagionCast(player, totem.SkillId, skill.Effect, skill, totem: true) is not { } cast) return;
@@ -1236,15 +1231,13 @@ public static partial class Game
             }
             if (effect is "StormCall" or "StormCallAltX")
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                     session.PlaceTotemStormCall(totem, gem, ReleaseAim(), sequence, Current));
                 continue;
             }
             if (effect == ManabondEffect)
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var centre = ReleaseAim();
                     var spell = SupportedSkill(player, totem.SkillId);
@@ -1256,7 +1249,6 @@ public static partial class Game
             }
             if (IsLightningConduit(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 var spell = SupportedSkill(player, totem.SkillId);
                 var caster = TotemCasterStats(CharacterPlayerStats(player));
                 int radius = SkillRadius(player, SkillArea.BaseRadius(effect, spell.Stats.GetValueOrDefault), spell.Stats,
@@ -1266,7 +1258,7 @@ public static partial class Game
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
                     using var held = conduitCast;
-                    if (!Current()) return;
+                    if (!Pending()) return;
                     var selected = effect == ConduitOfTheHeavens
                         ? HeavensTargets(player, centre, radius, spell.Stats.GetValueOrDefault(Stat.LightningConduitMaxNumTargets),
                             ProjectileWorldTime(player)) : null;
@@ -1277,8 +1269,7 @@ public static partial class Game
             }
             if (IsBloodSpell(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -1298,8 +1289,7 @@ public static partial class Game
             }
             if (IsCracklingLance(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     session.ReleaseCracklingLance(gem.Effect, spell.Stats, TotemCasterStats(CharacterPlayerStats(player)),
@@ -1310,8 +1300,7 @@ public static partial class Game
             }
             if (IsFlameSurgeTotemSpell(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Current, () =>
+                session.ScheduleContact(ProjectileRuntime.Time(totem.NextCast), Pending, () =>
                 {
                     var own = SupportedSkill(player, totem.SkillId).Stats;
                     int reach = SkillRadius(player, 30 + own.GetValueOrDefault(Stat.ActiveSkillBaseAreaLengthPlus),
@@ -1327,8 +1316,7 @@ public static partial class Game
             {
                 long due = Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast));
                 totem.NextCast = double.PositiveInfinity;
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
-                session.ScheduleContact(due, Current, () =>
+                session.ScheduleContact(due, Pending, () =>
                 {
                     var spell = SupportedSkill(player, totem.SkillId);
                     var caster = TotemCasterStats(CharacterPlayerStats(player));
@@ -1346,10 +1334,9 @@ public static partial class Game
                 || IsVortex(effect) || effect is "ColdSnap" or "ColdSnapAltX" or "ColdSnapAltY" or "ColdSnapRoyale"
                 || IsVoltaxicBurst(effect) || IsFrostWall(effect))
             {
-                bool Current() => session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem);
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (!Current()) return;
+                    if (!Pending()) return;
                     var at = ReleaseAim();
                     if (effect == ForceWallEffect)
                         session.ReleaseForceWall(gem.Effect, SupportedSkill(player, totem.SkillId).Stats,
@@ -1407,7 +1394,7 @@ public static partial class Game
                     else if (HydrosphereEffect(effect))
                     {
                         var source = SupportedSkill(player, totem.SkillId);
-                        session.ReleaseHydrosphere(totem.Id, gem.Effect, source.Stats, at, Current,
+                        session.ReleaseHydrosphere(totem.Id, totem.SkillId, gem.Effect, source.Stats, at, Current,
                             (centre, radius, drenched, cold, lightning) => TotemNovaLocked(player, session, totem, centre, radius,
                                 sequence, targetFilter: drenched, capturedGem: HydroDamageSource(source, cold, lightning)));
                     }
@@ -1451,7 +1438,7 @@ public static partial class Game
             {
                 session.Runtime.Schedule(Math.Max(session.Runtime.Now, ProjectileRuntime.Time(totem.NextCast)), () =>
                 {
-                    if (session.Active && ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem))
+                    if (Pending())
                         ReleaseArrowRain(session, totem.SkillId, gem, ReleaseAim(),
                             CaptureSkillCriticalRoll(player, totem.SkillId), sequence,
                             mirage: false, transform: null, podDamageFactor: 1, totem: totem);
@@ -1461,7 +1448,8 @@ public static partial class Game
             if (totem.Ballista && IsBarrageGem(SkillsFor(player).EffectId(gem.Effect)))
             {
                 ScheduleBarrage(player, session, totem.SkillId, gem.Effect, now, seconds, sequence,
-                    () => ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem),
+                    () => castInterruption == totem.CastInterruption && ReferenceEquals(lifetime, CombatLifetime)
+                        && SpellTotemCurrent(player, totem),
                     _ => ClientDrawnVolley(player, session, totem.SkillId, gem,
                         CaptureGemProjectile(player, session, totem.SkillId, gem, ReleaseAim(),
                             CaptureSkillCriticalRoll(player, totem.SkillId), sequence, totem: totem), sequence, 0));
@@ -1470,7 +1458,8 @@ public static partial class Game
             long releaseAt = ProjectileRuntime.Time(totem.NextCast);
             if (formation is not null) totem.NextCast = double.PositiveInfinity;
             session.Schedule(releaseAt,
-                () => ReferenceEquals(lifetime, CombatLifetime) && SpellTotemCurrent(player, totem),
+                () => castInterruption == totem.CastInterruption && ReferenceEquals(lifetime, CombatLifetime)
+                    && SpellTotemCurrent(player, totem),
                 () =>
                 {
                     var use = CaptureGemProjectile(player, session, totem.SkillId, gem, ReleaseAim(),

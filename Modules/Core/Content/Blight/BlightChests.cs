@@ -32,7 +32,7 @@ public static class BlightChests
     public const int ChestsPerLane = 2, BlightedChestsPerLane = 3;
 
     const int MaxReopensPerChest = 5;
-    const string OilExtractorId = "Metadata/Items/Currency/CurrencyExtractOil";
+    const string CordBeltId = "Metadata/Items/Belts/BeltFaridun";
 
     static readonly string[] BlightUniqueNames =
     [
@@ -59,7 +59,6 @@ public static class BlightChests
         ("Essences", 6),
         ("Fragments", 5),
         ("Scarabs", 5),
-        ("Fossils", 5),
         ("Harbinger", 4),
         ("Breach", 4),
     ];
@@ -131,6 +130,12 @@ public static class BlightChests
     public static string PickChestType(string rewardId, bool uberBlighted, Random rng)
     {
         string key = rewardId.Replace("HardMode", "", StringComparison.Ordinal);
+        if (key is "Faridun" or "FaridunBossWave")
+        {
+            string faridunChest = key == "Faridun" ? "Metadata/Chests/BlightFaridunChest" : "Metadata/Chests/BlightFaridunBossChest";
+            if (BlightTables.Chests.Any(c => c.Id == faridunChest)) return faridunChest;
+            key = "Blight";
+        }
         if (key == "Blight")
         {
             var blightChests = BlightTables.Chests.Where(c =>
@@ -555,6 +560,8 @@ public static class BlightChests
         switch (kind)
         {
             case "Blight":
+            case "Faridun":
+            case "FaridunBossWave":
             {
                 // Oils from BlightCraftingItems weighted by tier, area level, Blight-ravaged bonus, and Atlas Oil tier-up chance.
                 int oilBonusPct = areaStats.GetValueOrDefault(Stat.MapBlightChestOilChancePlusPct);
@@ -562,11 +569,6 @@ public static class BlightChests
                 int oilRolls = rng.Next((int)LootConstants.Get("blight.chest.oil_rolls_min", 1), (int)LootConstants.Get("blight.chest.oil_rolls_max", 3) + 1) + (uberBlighted ? (int)LootConstants.Get("blight.chest.oil_rolls_ravaged_bonus", 2) : 0) + (oilBonusPct > 0 && rng.Next(100) < oilBonusPct ? 1 : 0);
                 for (int i = 0; i < oilRolls; i++)
                     if (RollOil(catalog, level, rng, tierUpChance, uberBlighted, blighted, corrupted) is { } oil) items.Add(oil);
-
-                // Oil Extractor chance (map_blight_oil_chests_drop_oil_extractor_chance_% + small natural chance in maps).
-                int extractorChance = (level >= 68 ? (int)LootConstants.Get("blight.chest.oil_extractor_chance_pct", 4) : 0) + areaStats.GetValueOrDefault(Stat.MapBlightOilChestsDropOilExtractorChancePct);
-                if (extractorChance > 0 && rng.Next(100) < extractorChance && catalog.Find(OilExtractorId) is { Supported: true } extBt)
-                    items.Add(ItemCatalog.Create(extBt) with { ItemLevel = (byte)Math.Clamp(level, 1, 100), StackSize = 1 });
 
                 // Chance for a Blighted Map (or Blight-ravaged Map if Blooming + T14+, or inside Blighted/Ravaged maps!).
                 int blightedMapChance = (int)LootConstants.Get("blight.chest.blighted_map_chance_pct", 20) + areaStats.GetValueOrDefault(Stat.MapBlightChestBlightedMapChancePlusPct) / 5
@@ -583,6 +585,16 @@ public static class BlightChests
                 // Blight Uniques (and Stranglegasp exclusively in Blight-ravaged maps!).
                 if (level >= 68 && RollBlightUnique(player, level, uberBlighted, rng) is { } unique)
                     items.Add(unique);
+
+                // Mirage's Afarud lane (BlightRewardTypes Faridun/FaridunBossWave): the Blight oils above plus a Cord Belt (poewiki, Mirage).
+                if (kind != "Blight" && rng.Next(100) < LootConstants.Get("blight.chest.faridun_cord_belt_chance_pct", 25)
+                    && catalog.Find(CordBeltId) is { Supported: true } belt)
+                {
+                    var cord = ItemCatalog.Create(belt) with { ItemLevel = (byte)Math.Clamp(level, 1, 100) };
+                    if (!league.HardMode && cord.Rarity == ItemRarity.Normal && belt.Components.Contains("Mods"))
+                        cord = rolls.Roll(cord, ItemRarity.Rare, rng) with { Identified = false };
+                    items.Add(cord);
+                }
                 break;
             }
             case "Currency":
@@ -666,7 +678,6 @@ public static class BlightChests
             }
             case "Essences":
             case "Essences2":
-            case "Fossils":
             case "Gems":
             case "Breach":
             case "Harbinger":
@@ -748,7 +759,6 @@ public static class BlightChests
         "Essences" or "Essences2" => t.Id.Contains("/Currency/CurrencyEssence", StringComparison.Ordinal)
             && !t.Name.StartsWith("Deafening ", StringComparison.Ordinal)
             && !NonDropEssences.Any(e => t.Id.EndsWith(e, StringComparison.Ordinal)),
-        "Fossils" => t.Id.Contains("/CurrencyDelveCrafting", StringComparison.Ordinal),
         "Gems" => catalog.Gem(t) is { Variants: [{ Creatable: true }, ..] }
             && (gemRows!.Contains(t.Row) || t.Id.StartsWith("Metadata/Items/Gems/SkillGemVaal", StringComparison.Ordinal)),
         "Breach" => t.Id.Contains("/Currency/CurrencyBreach", StringComparison.Ordinal) && t.Id.EndsWith("Shard", StringComparison.Ordinal),
