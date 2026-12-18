@@ -453,7 +453,8 @@
   Docs: [Phrecia modules](../docs/game/phrecia-modules.md), [ascendancies](../docs/game/ascendancies.md).
 - Descendancy (the Bloodline and Wildwood classes) and the Wildwood Primalist's nodes; the charm modifiers chain
   projectiles off terrain, add physical damage after a recent critical strike and explode bleeding kills (phasing on
-  kill waits for the client to be told it phases); Primal Wisps found waits for the Wildwood Wisp system. Docs: [15](../docs/protocol/15-progression.md) §2,
+  kill waits for the client to be told it phases); `azmeri_primalist_wisps_found_+%` scales Primal Wisp yields in the
+  Viridian Wildwood ([wildwood](../docs/game/wildwood.md)). Docs: [15](../docs/protocol/15-progression.md) §2,
   [16](../docs/protocol/16-waypoints.md) §3, [05](../docs/protocol/05-inventories-and-ui.md).
 - Elementalist (5/8 nodes: Shaper of Flames, Shaper of Winter, Shaper of Storms, Mastermind of Discord, Liege of the
   Primordial, plus Bastion of Elements / Primal Aegis). Docs: [20](../docs/protocol/20-damage.md) §3.
@@ -689,7 +690,8 @@
   progress account-wide, syncs packed bitsets on entry and panel open, and emits completion toasts (not yet checked live).
 - Missing passive nodes refund on load when both graph and table agree. Incomplete Atlas presets stay protected.
 
-- All 23 timeless keystone rows have consumers. Legacy creation and unmapped cluster cells await in-game checks.
+- All 27 timeless keystone rows (23 Legion, 4 Abyss) and all 4 Reclaimed Malevolence notables have consumers.
+  Legacy creation and unmapped cluster cells await in-game checks.
 
 - Hidden Potential counts qualified magic gear in offline checks. [Unique jewels](../roadmap/unique-jewels.md)
 - Labyrinth boot enchants (conditional 4 s kill/hit/crit windows) and belt taunt area-damage reduction enchant
@@ -755,8 +757,9 @@
   Docs: [15](../docs/protocol/15-progression.md) §1.
 - Bloodline altars and notables (not checked live): an altar needs a character present at the defeat and keeps its
   unlock in the save; switching is free.
-  The notables of the Nameless, Oshabi, Aul, Lycia, Catarina, Farrul, Abyssal, Necromantic, Breachlord and Delirious
-  Bloodlines work; the rest wait on the roadmap. Docs: [ascendancies](../docs/game/ascendancies.md).
+  All 13 Bloodlines' combat notables work (including Chaos, Olroth, Saresh, Velka, Farrul's Will beast-spectre
+  presences/modifiers and Breachlord's Cryogenesis); Velka crab-arm/bar UI and Delirious insanity visuals remain.
+  Docs: [ascendancies](../docs/game/ascendancies.md).
 
 ## 尚未实现
 
@@ -786,9 +789,9 @@
   the nine ailment and avoidance rows, five rows that need new consumers (corpse consumption, Fortify-on-stun,
   guard duration, hinder and herald effect), the ten Loyalty summons and the seven Forbidden ascendancy tattoos.
 - Saving quest progress, quest passive/refund rewards and native Labyrinth/Altar acquisition (#151).
-- Tattoos: 91 rows work in the client and 7 are partial (the seven Forbidden ascendancy tattoos, whose client use
-  flow is untraced); two are inert. Replace, tattoo persistence across refund/reallocate and the 50-tattoo cap are
-  client-verified (the 51st tattoo is refused). The vendor recipe works (three same-tribe tattoos for one weighted
-  random tattoo of that tribe; the weights are not live-checked). The offer shows "A random <tribe> Tattoo" and the
-  tattoo is drawn on accept (live 2026-12-09).
+- Tattoos: 93 rows work in the client (0 inert; Hinekora and Kitava Makanga consume curse effect and max leech rate)
+  and 7 are partial (the seven Forbidden ascendancy tattoos, whose client use flow is untraced). Replace, tattoo
+  persistence across refund/reallocate and the 50-tattoo cap are client-verified (the 51st tattoo is refused). The
+  vendor recipe works (three same-tribe tattoos for one weighted random tattoo of that tribe; the weights are not
+  live-checked). The offer shows "A random <tribe> Tattoo" and the tattoo is drawn on accept (live 2026-12-09).
   Docs: [tattoos](../docs/game/tattoos.md).

@@ -113,13 +113,32 @@ public static partial class Game
         if (!MonsterSummonMayAct(player, hit.Monster, now)) return null;
         var from = hit.Monster.Walk.Position(now); var to = hit.Target.Monster.Walk.Position(now);
         hit.Started = true;
+        ushort sequence = hit.Monster.NextSequence();
+        GolemIncomingSequences.AddOrUpdate(hit, new AllyIncomingSequence(sequence));
         hit.ContactAt = now + hit.Attack.Seconds
             * (hit.Attack.Release?.Fraction ?? (IsChasingSuicideMonster(hit.Monster.Variety?.Id) ? 1 : .5));
         hit.Monster.BusyUntil = now + hit.Attack.Seconds;
         hit.Monster.Walk.Order(from.X, from.Y, now);
         return InstanceProtocol.ActionStartedNow(hit.Enemy, from.X, from.Y, to.X, to.Y, hit.Attack.SkillId,
-            0xffff, player.MonsterOrderFlags, hit.Target.Id);
+            sequence, player.MonsterOrderFlags, hit.Target.Id);
     }
+
+    // Pending hits against allies are built from the attacker's kit template, so effects whose native skill selects its
+    // element or converts on release must resolve the action's recipe before the damage roll and its follow-up.
+    static MonsterAttack MonsterAttackForAllyHit(Player player, SpawnedMonster monster, MonsterAttack attack, ushort sequence, double now)
+    {
+        if (attack.Effect == MercenaryGlacialHammer)
+            attack = MercenaryGlacialHammerContact(player, monster, attack, now);
+        return attack.Effect is VaalGargantuanWildStrike or MercenaryWildStrikeEffect or VaalFallenElementalHit
+            ? MonsterAttackForSequence(player, monster, attack, sequence) : attack;
+    }
+
+    sealed class AllyIncomingSequence(ushort value)
+    {
+        public readonly ushort Value = value;
+    }
+
+    static readonly RuleTable<GolemState.Incoming, AllyIncomingSequence> GolemIncomingSequences = new();
 
     static void GolemIncomingContactsLocked(Player player, double now)
     {
@@ -138,27 +157,35 @@ public static partial class Game
             if (!hit.Started || now < hit.ContactAt) continue;
             player.Golems.IncomingHits.Remove(hit);
             if (MonsterActionFactor(hit.Monster, now) == 0) continue;
+            ushort sequence = GolemIncomingSequences.TryGetValue(hit, out var stored) ? stored.Value : MonsterActionSequence;
             if (IsChasingSuicideMonster(hit.Monster.Variety?.Id))
             {
                 QueueEssenceInsectContactLocked(player, hit.Enemy, hit.Monster, hit.Attack, hit.Generation);
                 continue;
             }
-            if (hit.Attack.Projectile is { } projectile)
+            var attack = MonsterAttackForAllyHit(player, hit.Monster, hit.Attack, sequence, now);
+            if (attack.Projectile is { } projectile)
             {
                 var session = ProjectilesFor(player);
                 session.Schedule(session.Runtime.Now, () => CurrentGameWork && !player.Closed && !player.LeavingArea,
-                    () => MonsterProjectileUse(session, hit.Enemy, hit.Monster, hit.Attack, projectile, hit.Generation, hit.Target.Id));
+                    () => MonsterProjectileUse(session, hit.Enemy, hit.Monster, attack, projectile, hit.Generation,
+                        hit.Target.Id, sequence: sequence));
                 continue;
             }
             if (Dist(hit.Monster.Walk.Position(now), hit.Target.Monster.Walk.Position(now))
-                > hit.Attack.Range + LivingCollision.Size(hit.Target.Monster) + 2) continue;
-            GolemTakeHitLocked(player, hit.Target, hit.Enemy, hit.Monster, hit.Attack, now);
+                > attack.Range + LivingCollision.Size(hit.Target.Monster) + 2) continue;
+            if (ReleaseStormOrbAtAlly(player, hit.Enemy, hit.Monster, attack, hit.Target.Monster.Walk.Position(now), now)) continue;
+            bool landed = GolemTakeHitLocked(player, hit.Target, hit.Enemy, hit.Monster, attack, now,
+                area: false, reflectedPhysical: false, sequence: sequence);
+                if (attack.Effect == MercenaryFireLightningStrike)
+                    ReleaseMercenaryFireLightningStrike(player, hit.Enemy, hit.Monster, attack, hit.Target.Id, hit.Target.Monster.Walk.Position(now), now, sequence, landed);
+                if (landed) GainStaticEnergy(player, hit.Enemy, hit.Monster, attack);
         }
     }
 
     public static bool GolemTakeHitLocked(Player player, GolemState.Golem g, uint attacker, SpawnedMonster source, MonsterAttack attack, double now, bool area = false,
         bool actorSource = true, bool projectileContact = false) =>
-        GolemTakeHitLocked(player, g, attacker, source, attack, now, area, reflectedPhysical: false, actorSource, projectileContact);
+        GolemTakeHitLocked(player, g, attacker, source, attack, now, area, reflectedPhysical: false, actorSource, projectileContact, MonsterActionSequence);
 
     static readonly RuleTable<SpawnedMonster, TimedBlind> GolemBlind = new();
 
@@ -179,15 +206,16 @@ public static partial class Game
         now >= at && now < at + RecentEvents.WindowSeconds && now - at < RecentEvents.WindowSeconds;
 
     static bool GolemTracksBlockTypes(MonsterModEffects effects) =>
-        effects[Stat.SpellBlockPctIfBlockedAnAttackRecently] != 0 || effects[Stat.AttackBlockPctIfBlockedASpellRecently] != 0;
+        effects[Stat.SpellBlockPctIfBlockedAnAttackRecently] != 0 || effects[Stat.AttackBlockPctIfBlockedASpellRecently] != 0
+        || effects[Stat.SpellBlockPctIfBlockedASpellRecently] != 0;
 
     // A hit on an ally must not run charge theft against the player.
     static void EnemyHitAllyLocked(Player player, uint attacker, SpawnedMonster source, MonsterAttack attack,
         MonsterModEffects defender, long damage, double physical, long chaos, double now)
     {
         if (!GolemBlockAttackerCurrent(player, attacker, source)) return;
-        GainMonsterHitChargesLocked(player.Area, attacker, source, now, player.IncomingHitRandom, attack.Spell && !attack.Secondary);
-        if (attack.GrantsFrenzyOnHit) GrantMonsterChargeLocked(player.Area, attacker, source, ChargeType.Frenzy, now);
+        GainMonsterHitChargesLocked(player.Area, attacker, source, now, player.IncomingHitRandom, attack.Spell && !attack.Secondary, attack.EnduranceChargeOnHitPct);
+        if (attack.GrantsFrenzyOnHit || attack.FrenzyChargeOnHitPct > 0 && RandomRolls.Chance(attack.FrenzyChargeOnHitPct, 100, player.IncomingHitRandom)) GrantMonsterChargeLocked(player.Area, attacker, source, ChargeType.Frenzy, now);
         if (damage <= 0 || defender[Stat.CannotHaveLifeLeechedFrom] != 0) return;
         double elemental = Math.Max(0, damage - chaos - physical);
         LeechFromMonsterHit(source, now, damage, !attack.Spell && !attack.Secondary ? (long)physical : 0,
@@ -258,6 +286,8 @@ public static partial class Game
             if (GolemBlocks.TryGetValue(golem, out var history)
                 && MinionBlockRecent(forSpell ? history.Attack : history.Spell, now))
                 chance += effects[forSpell ? Stat.SpellBlockPctIfBlockedAnAttackRecently : Stat.AttackBlockPctIfBlockedASpellRecently];
+            if (forSpell && history is not null && MinionBlockRecent(history.Spell, now))
+                chance += effects[Stat.SpellBlockPctIfBlockedASpellRecently];
             int per200 = effects[Stat.AttackBlockPctPer200FireHitDamageTakenRecently];
             if (!forSpell && per200 != 0 && GolemFireHits.TryGetValue(golem, out var fireHits))
                 chance += Math.Min(int.MaxValue, fireHits.Amount(FireHitDamage, now) / 200) * per200;
@@ -527,7 +557,8 @@ public static partial class Game
     }
 
     static bool GolemTakeHitLocked(Player player, GolemState.Golem g, uint attacker, SpawnedMonster source,
-        MonsterAttack attack, double now, bool area, bool reflectedPhysical, bool actorSource = true, bool projectileContact = false)
+        MonsterAttack attack, double now, bool area, bool reflectedPhysical, bool actorSource = true, bool projectileContact = false,
+        ushort sequence = MonsterActionSequence)
     {
         if (InGracePeriod(player) || !GolemCurrent(player, g) || g.Monster.Dead || g.Monster.Life == 0) return false;
         if (!reflectedPhysical && !projectileContact && !MonsterAttackCanReach(g.Monster, attack)) return false;
@@ -540,6 +571,7 @@ public static partial class Game
         RefreshGolemLocked(player, g, currentPlayer, now);
         if (g.Monster.Dead || g.Monster.Life == 0 || g.Monster.Effects[Stat.BaseCannotBeDamaged] != 0) return false;
         var m = g.Monster; var effects = m.Effects;
+        if (actorSource && !reflectedPhysical && MercenaryChainHookContact(player, attacker, source, attack, m.Walk.Position(now), now)) return false;
         var random = player.IncomingHitRandom;
         int Player(uint name) => GolemStat(g.Player, name);
         bool stunImmuneWhileBleeding = effects[Stat.CannotBeStunnedWhileBleeding] != 0 && m.Bleeds.BurningAt(now);
@@ -552,10 +584,10 @@ public static partial class Game
             if (GolemBlind.TryGetValue(m, out var blind)) evasion = blind.Apply(evasion, now, GolemBlindImmune(m));
             return evasion;
         }
-        if (!attack.Spell && !attack.Secondary)
+        if (!attack.Spell && !attack.Secondary && !attack.CannotBeEvaded)
         {
             if (effects[Stat.AttacksNeverHitYou] != 0) return false;
-            if (!MonsterAttackCannotBeEvaded(source.Effects, effects.Stats))
+            if (!attack.GuaranteedAccuracy && !MonsterAttackCannotBeEvaded(source.Effects, effects.Stats))
             {
                 int accuracy = MonsterBlindRating(player, attacker, source,
                     source.Effects.Accuracy(Monsters.BaseAccuracy(source.Level) ?? 0), now, currentPlayer);
@@ -585,7 +617,8 @@ public static partial class Game
         long blockLuck = PlayerHitMitigation.BlockLuck(effects.Stats.GetValueOrDefault, attack.Spell, blockedRecently);
         bool blocked = !attack.Secondary && !attack.CannotBeBlockedDodgedOrSuppressed
             && DamageModel.Blocks(GolemBlockChance(player, g, attack.Spell, protective, now, projectileContact, source),
-                blockLuck == 0 ? random.Next(100) : random.NextDouble() * 100, blockLuck > 0, blockLuck < 0);
+                blockLuck == 0 ? random.Next(100) : random.NextDouble() * 100, blockLuck > 0, blockLuck < 0,
+                stable: effects[Stat.LuckyOrUnluckyEffectsAreInsteadUnexciting] != 0);
         if (blocked)
         {
             g.BlockedAt = now;
@@ -600,6 +633,17 @@ public static partial class Game
             if (!reflectedPhysical && g.Definition.Kind == "AnimatedGuardian"
                 && RandomRolls.Chance(effects[Stat.DesecrateOnBlockPctChanceToCreate], 100, random))
                 PlaceGuardianBlockDesecrationLocked(player, g, now);
+            if (!reflectedPhysical && g.Definition.Kind == "AnimatedGuardian"
+                && RandomRolls.Chance(effects[Stat.ConsecrateOnBlockPctChanceToCreate], 100, random))
+            {
+                int radius = effects[Stat.ConsecrateOnBlockBaseRadius] is > 0 and var r ? r : 18;
+                double seconds = effects[Stat.ConsecrateOnBlockDurationMs] is > 0 and var ms ? ms / 1000d : 8.0;
+                int regen = effects[Stat.ConsecrateOnBlockPctLifeRegenPerMinute];
+                var ground = CreateOwnConsecratedGroundLocked(player, m.Walk.Position(now), radius, now + seconds, effects.Stats);
+                if (regen > 0) ground = ground with { LifeRegenerationPerMinutePct = regen };
+                player.FlaskGrounds.Add(ground);
+                PresentNearby(player);
+            }
             int chillOnBlock = effects[Stat.ChillAttackersFor4SecondsOnBlockPctChance];
             int shockOnBlock = effects[Stat.ShockAttackersFor4SecondsOnBlockPctChance];
             if (actorSource && !reflectedPhysical && (chillOnBlock > 0 || shockOnBlock > 0)
@@ -683,6 +727,12 @@ public static partial class Game
                 || effects[Stat.CannotBeStunnedByBlockedHits] != 0))
                 return false;
         }
+        if (actorSource && !reflectedPhysical)
+        {
+            ApplyMercenaryStrikeContact(player, attacker, source, attack, g.Id, m.Walk.Position(now), now, sequence);
+            if (attack.Effect == MercenaryAbsolutionEffect)
+                MarkMercenaryAbsolutionVictim(player, attacker, source, g, now);
+        }
         int CriticalReduction() => effects.NoExtraCriticalDamage ? 100
             : ActorScale.Saturate((long)effects[Stat.BaseSelfCriticalStrikeMultiplierMinusPct]
                 - (source.Poisons.Stacks(now) > 0 ? effects[Stat.ExtraDamageTakenFromCritPlusPctFromPoisonedEnemy] : 0)
@@ -699,7 +749,8 @@ public static partial class Game
         if (!reflectedPhysical) rolled = ApplyPlaguebringerEnemyDamageLocked(player, source, rolled, now);
         if (!reflectedPhysical)
         {
-            int fire = source.Ignites.ActivePhysicalConversion(now);
+            int fire = ActorScale.Saturate((long)source.Ignites.ActivePhysicalConversion(now)
+                + NearbyEnemyPhysToFireAuraLocked(player, source.Walk.Position(now), now));
             int lightning = source.Ailments.ShockPhysicalConversion(now);
             int cold = source.Effects[Stat.BaseFromEnemyPhysicalDamagePctToConvertToCold];
             if (fire > 0 || cold > 0 || lightning > 0)
@@ -727,7 +778,8 @@ public static partial class Game
             + (actorSource && !reflectedPhysical ? DamageTakenFromMonster(source, effects.Stats) : 0);
         if (g.MaximumShield > 0 && g.ShieldPool.Full) increasedTaken += effects[Stat.DamageTakenPlusPctWhileEsFull];
         double taken = MinionFortificationHitFactor(player, g, now)
-            * CompanionshipDamageTaken(player, g, now) * HallowedMonarchDamageTaken(link, currentPlayer) * MinionSoulEaterDamageTaken(g, now);
+            * CompanionshipDamageTaken(player, g, now) * LoyalFewDamageTaken(player, currentPlayer, now)
+            * HallowedMonarchDamageTaken(link, currentPlayer) * MinionSoulEaterDamageTaken(g, now);
         if (area)
         {
             increasedTaken += effects[Stat.AreaDamageTakenFromHitsPlusPct];
@@ -752,8 +804,10 @@ public static partial class Game
         bool suppressed = false;
         if (spellHit && !acrobatics && !attack.CannotBeBlockedDodgedOrSuppressed)
         {
-            suppressed = suppressionChance > 0 && RandomRolls.Chance((int)Math.Min(suppressionChance, 100), 100, random,
-                extraRolls: effects[Stat.SpellSuppressionChanceIsLucky] != 0 ? 1 : 0);
+            suppressed = suppressionChance >= 100
+                || suppressionChance > 0 && DamageModel.Suppresses((int)suppressionChance, random,
+                    lucky: effects[Stat.SpellSuppressionChanceIsLucky] != 0, unlucky: false,
+                    stable: effects[Stat.LuckyOrUnluckyEffectsAreInsteadUnexciting] != 0);
             if (suppressed)
             {
                 prevented = AllySuppressionEffect(effects, suppressedRecently);
@@ -800,7 +854,7 @@ public static partial class Game
         {
             if (effects.IsImmuneTo(type) || (elementalImmune && type is DamageType.Fire or DamageType.Cold or DamageType.Lightning)) continue;
             var resistance = MonsterHitResistance(m, type, default, now);
-            if (!reflectedPhysical) resistance = resistance with { Penetration = Math.Max(0, MonsterPenetration(source.Effects, type)) };
+            if (!reflectedPhysical) resistance = resistance with { Penetration = m.Effects.PreventsPenetration(type) ? 0 : Math.Max(0, MonsterPenetration(source.Effects, type)) };
             if (ninety && DamageTypes.IsElemental(type)) resistance = resistance with { Value = 90, Maximum = 90 };
             bool ignoreLightningResistance = type == DamageType.Lightning
                 && effects[Stat.LightningResistanceDoesNotApplyToLightingDamage] != 0;
@@ -930,7 +984,9 @@ public static partial class Game
                 long share = interceptedCarry + (long)value * interceptedPct;
                 int intercept = (int)(share / 100);
                 interceptedCarry = share % 100;
-                value -= intercept - player.EnergyShield.Damage(intercept, bypass: false, now);
+                int absorbed = intercept - player.EnergyShield.Damage(intercept, bypass: false, now);
+                if (absorbed > 0) player.Frames.Area?.Life.ChangedEnergyShield(player, InstanceProtocol.LifeReasonHit);
+                value -= absorbed;
             }
             if (frostShield && value > 0)
                 value = AbsorbFrostShield(player, m.Walk.Position(now), source.Walk.Position(now), value, now);
@@ -978,6 +1034,12 @@ public static partial class Game
             {
                 StealChargesOnMonsterHitLocked(player, attacker, source, g, now, random);
                 EnemyHitAllyLocked(player, attacker, source, attack, effects, damageAfterInterception, retainedPhysical, retainedChaos, now);
+                if (!attack.Spell && !attack.Secondary && !MonsterDamageSuppressed(source, now))
+                {
+                    MercenaryRelicOnAttackHitLocked(player, source, now);
+                    GainEnemyTraumaLocked(player, attacker, source, attack, now);
+                    GainMercenaryChainRage(player, attacker, source, attack, g.Id, m.Walk.Position(now), now);
+                }
             }
             if (!elementalImmune && !blocksAilments && m.Life > 0)
                 AllyHitAilmentsLocked(player, g.Id, m, source, attack, mitigated, critical, suppressedRecently, lowLifeBefore, now, g);
@@ -1328,9 +1390,12 @@ public static partial class Game
         if (g.Monster.Dead && double.IsFinite(g.ReviveAt)) return;
         g.Monster.Dead = true; g.Monster.Life = 0; g.Monster.ActionGeneration++; g.Pending = null;
         GolemActionClocks.Remove(g);
+        ResolveMercenaryAbsolutionDeath(player, g, now, canReform && !ownerConsumed);
         ClearMinionAfflictionLocked(player, g);
         ClearGuardianDeathsOathLocked(player, g);
+        ClearGuardianBootEffectsLocked(g);
         SyncGuardianTyrantResistance(player, g, 0, now);
+        ClearAllyEquipmentEnemyAuras(player, g.Id);
         player.Minions.StatRevision++;
         MarkPlayerStats(player, PlayerStatStep.Sources);
         MarkPlayerStats(player, PlayerStatStep.Golems);   // the active-minion counts

@@ -50,7 +50,7 @@
 - Conditional jewels: the shared stat-condition engine covers the mapped conditions; the remaining unread or partial
   stat consumers stay listed per row in [unique-jewels.md](../docs/game/unique-jewels.md).
 - Check native threshold tooltips and nearby party grants across socket changes.
-- Timeless jewels are implemented (see §5); remaining work is the per-Devotion stat consumers.
+- Timeless jewels (Legion versions 1–6 and Abyss Historic versions 7–11) and per-Devotion stat consumers are implemented (see §5–6); remaining work is live checks of legacy revisions, Supreme Grandstanding in co-op, and Abyss combat effects.
 - Abyss jewels belong in abyss sockets on items and are a separate feature (see the items status).
 - Cluster jewels (expansion sockets, proxy passives and notables) are a separate PR.
 
@@ -234,9 +234,8 @@
   `DevotionStats` scaling of those mods by `floor(Devotion / 10)`.
 - A Divine Orb preserves the tree identity of all six jewels. A previously invalid Brutal Restraint can
   roll a valid tree again on its next Divine Orb.
-- Remaining: check Supreme Grandstanding in co-op, unmapped cluster cells and all five legacy revisions live.
-- Per-Devotion consumers are still missing for curse duration, minions, totems, brands and mana cost. Future per-node
-  stat overrides are shared with radius unique jewels.
+- Remaining: check Supreme Grandstanding in co-op, unmapped cluster cells, all five legacy revisions, and the 3.29 Abyss
+  Historic keystones/notables live. All Militant Faith per-Devotion stat consumers (`DevotionStats`) are wired.
 - Next done point: exercise the conqueror keystones in live combat and retain the existing alternate-tree replacement.
 
 ### 6. 深渊珠宝与集群珠宝
@@ -249,7 +248,9 @@
   已完成；id 到节点的映射（部分已分配的集群）、核心天赋、半径规则与商人配方尚未完成。
   参考与测量见 [cluster-jewels](../docs/game/cluster-jewels.md)。
 - **Abyss jewels (9):** they fit allocated passive sockets and equipment Abyss sockets (items status); only the
-  Stygian Vise rolls its Abyss socket so far, and the Gaze and Historic effects need their own consumers.
+  Stygian Vise rolls its Abyss socket so far. All four Gaze jewels (`JewelRound5Mechanics`), all five Historic Abyss
+  jewels (versions 7–11), all four Abyss keystones, and all four Reclaimed Malevolence ascendancy notables have server
+  consumers (offline verified; live combat checks remain).
 - **Cluster jewels (8):** the separate cluster-jewel change (in progress, see
   [status/progression.md](../status/progression.md)): the item, nesting by size, allocation of the client's own node ids,
   the theme/notable stats, the keystones, the vendor recipe and the radius rules are in; the id-to-node mapping (partly

@@ -329,7 +329,8 @@ public sealed partial class Program
             if (!WorldLoader.Loaded) Program.LoadClientTables();
             GameTables.Isolated(() => GameData.Open(worldPath));
             WorldLoader.Load();
-            return [.. ItemCrafter.Catalog(Items, Rolls, Bench, StatDescriptions.Load()).Select(l => l.ToJsonString())];
+            StartMods();
+            return [.. ItemCrafter.Catalog(Items, Rolls, Bench, StatDescriptions.Load(), new UniqueCatalog(Items, "data", Rolls)).Select(l => l.ToJsonString())];
         }
         finally
         {

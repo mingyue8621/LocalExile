@@ -106,8 +106,10 @@
   他挥出 `DominusLightningSlam`（羁绊、标记与灵魂效果被跳过）；远处的 Boss 以睡眠状态创建，玩家靠近时唤醒。
   代码：`MavenNucleus.CombatEffect`、`SpawnMonster`。
   文档：[11](../docs/protocol/11-skills.md) §6。
+- Hostile mercenaries resolve staged attacks, steel volleys, timed summons, ground effects and defensive triggers.
 - Incursion totems heal architects, Expedition attacks land in stages and Legion archers fire spreading volleys.
 - Bestiary and Breach attacks, Pit crystals, Frostwing volleys and Tacati's pipes hit players.
+- Hostile mercenary ground effects, ally protection, offerings and returning blades.
 - Renkarr in Silo switches stance at half life and uses his enraged melee attack.
 - Winterfang and Storm Eye revive together when the party engages Solus in Caer Blaidd.
 - Distant Memory guardians pause attacks until their reinforcement wave dies.
@@ -120,7 +122,9 @@
 - Encounter phases and landings: Vinktar staff, Silo sawblade and Matriarch mortar.
 - Lioneye marks siege strikes with flares, Napuatzi's pulse contracts, and Erebix fires four orb patterns.
 - Breaker Toruul's spectral hammers return to their caster ([11](../docs/protocol/11-skills.md)).
-- Bearded Skycaller's Orb of Storms can hit party members who enter its range ([11](../docs/protocol/11-skills.md)).
+- Every monster's Orb of Storms stands, charges from its caster's lightning skills and strikes whoever is in range
+  ([11](../docs/protocol/11-skills.md)).
+- A monster's landed Static Strike discharges around it when its time is over (`MonsterStaticStrike.cs`).
 - Monsters belong to the area instance: re-entering it finds the living ones where they were, with their damage, and
   the dead stay dead; a new instance gets fresh packs.
   Code: `InstanceStore.cs`, `PopulateArea`, Gateway.
@@ -277,6 +281,8 @@
   Authored casts, phases and bars are unchanged.
   Code: `Modules/Core/Game/Monster/AreaEncounterHost.cs`, `EncounterContract.cs`.
   Docs: [actor-runtime](../docs/refactor/actor-runtime.md), [performance](../docs/dev/performance.md).
+- The shared Act 6–10 boss helpers use monster orders in Lockstep and a living viewer if the area runner dies.
+  The encounter host logs individual controller failures and continues with the remaining encounters.
 - Monsters fight back: their first granted effect as a non-pathing skill with MonsterVarieties attack time, reach and
   level damage. Leap goats use their melee swing when their first attack is the leap damage payload.
   Monsters swing when in reach and the player's life goes down after evasion, armour and block;
@@ -407,7 +413,10 @@
   Zorath: four different Eyes in the Map Device open The Lightless Hollow (checked in the client).
   Eyes drop from Ulaman and Amanamu (20%); the Eye of the Inevitable has no source until Kurgal spawns.
   Zorath is immune for 15 s at half life; drops one unique plus Crystalfall Support 10% (ESTIMATED; checked).
-  Historic Abyss jewels and Reclaimed Malevolence carry their mod (checked); their conquered passives are not applied.
+  The Lightless Hollow skull task lets the map owner place four distinct Eyes and consumes them once to spawn Zorath.
+  After the kill the pit skull exchanges four Historic jewels for one Reclaimed Malevolence (not checked live).
+  Historic Abyss jewels and Reclaimed Malevolence apply their alternate-tree substitutions to allocated passives;
+  all four Abyss keystones and all four Reclaimed Malevolence ascendancy notables have consumers (not checked live).
 - Mercenaries & Luminary: Act 3+ campaign and map encounters (`0xa1`/`0xa2`, `0x7b` `0x60`/`0x61`, `0x010c`),
   Take Item/Rucksack, Rematch Warrants, temporary recruits, persistent 3-slot permanent roster (`Mercenary1..3`),
   full `CanMercenaryEquipItem` validation, companion owned-skills/weapon-scaled AI/auras/taunt/recoup/death/revive,
@@ -416,6 +425,8 @@
   and all Scion Luminary ascendancy passives (`Noble Blood`, `Oath of Fealty`, `Golden Glory`, `Loyal Bodyguard`,
   `Bestowed Knighthood`, `Legendary Arms` + unique-slot nodes).
   Hired companions use independent projectile contacts, timed ground effects and minion offerings.
+  Hostile mercenary kits dispatch staged casts, secondary strikes, per-effect projectiles and placed spells.
+  Timed traps, ground effects, armour-based guards and player-to-player chains use the hostile kit model.
   Hired companions resolve equipment triggers, warcries and timed hits in combat (`MercenaryCompanion.cs`).
   Supports roll 3.29 endgame counts from area level 68 with one tier per support by level.
   Guaranteed campaign zones ignore the level gate with no Rucksack; other encounters carry a 2x2 currency/Trarthan
@@ -434,6 +445,10 @@
   A duel won in the campaign recruits for that area and the next two (the map only in maps). A hired Mercenary is the
   owner's minion of kind `0x49` under the default attack, which shows its portrait and life bar top-left.
   Hired followers resolve delayed slams, channelling, temporary allied fighters and hit-triggered effects.
+  Mercenary duels: Wrath adds flat lightning to attacks, Divine Ire converts physical to lightning once and reaches ten
+  stages, and Conflagration arrows detonate nearby with spread scaling and rolled extra projectiles (not checked live).
+  Effective hire level scales traps, accuracy and evasion; Noble Blood scales by level (temporary followers excluded);
+  withdrawal guards a roster slot, wild-exile provenance filters Infamy companions, and escorts join or clear on kill.
   Mercenaries keep their build's armour art and speak during encounters, combat and roster changes.
   Party members can walk through hired followers while enemies still collide with them (not checked live).
   A temporary recruit replaces the permanent follower until dismissal or expiry. Followers can be at most
@@ -454,6 +469,13 @@
   spells use the generic area and projectile shapes. Companion auras apply gear aura area, per-aura effect, pool
   bonuses (defences, resistances, speed, crit), and clear Blasphemy hexes when enemies leave range. Verified live on
   3.29.3d.
+  Companion DoTs route through shield, Soul Link, ailment immunity and death cleanup; Luminary scales companion minions,
+  excludes synthetic Kalandra's Touch copies from Legendary Arms, keeps item auras out of Bestowed Knighthood, restricts
+  Loyal Bodyguard recoup to hits, and wires Golden Glory flask light radius and Link self-effect (not checked live).
+  Shared Player/Mercenary/Animate Guardian equipment auras and uniques cover Perquil's Toe, Kingmaker, Legacy of Fury,
+  Garb of the Ephemeral, Crown of the Tyrant, influenced helmets (#2447), Enmity's Embrace, Marylene's Fallacy,
+  Headhunter, Lioneye's Glare, Kaom's Binding, Timeclasp, Mask of the Tribunal, The Unblinking Eye, Crystallised
+  Omniscience, Squirming Terror, Zahndethus' Cassock and Wake of Destruction (not checked live).
   Docs: [league encounters](../docs/game/league-encounters.md).
 - Mercenary ally-target buffs (Bastion Prismplate, Impenetrable Bastion, Steelskin Ally's guard) reach the owner and
   allies, and hostile duel Mercenaries get their gear defences (not checked live; `MercenaryCompanion.cs`).
@@ -575,6 +597,9 @@
   Hostile uniques use ordinary caster reach for direct spells without a separate delivery mechanic.
   Grand Arena Gladiator Trio skills and monster ChargedBlast charging and explosion visuals are verified live.
   Code: `BossKits`, `BossMoves`, `BossSummons`, `BossForms`, `MonsterKitSkill`, `Monsters.PlanMonsterAi`.
+- Generic boss kit fallback rejects unusable, blocked and out-of-range entries; boss-like actors chase into range and
+  hold an arena leash while recently hit. Held-back population keeps campaign bosses; Malachai's active phases keep
+  basic AI with spawn watchdogs (offline checks).
 - The campaign Trinity has native attacks and two scorpion phases; organ portals use their native domain labels,
   room entrance pads and return pairs; Doedre's soul starts visible on creation and instance restore.
   Exact official AI weights remain unverified.
@@ -585,6 +610,10 @@
 - Act 1–10 boss encounters have dedicated staged controllers (Hillock through Kitava, including Act 6–10 Pantheon gods,
   Ryslatha, Abberath, Tukohama, Shavronne/Brutus, Tolman, General Adus, Basilisk and Plaguewing) and multi-skill AI
   (not all verified live).
+  Controller passivity fixes keep Dominus, Innocence/Avarius, Kitava 5/10, Vaal Oversoul, Doedre, Arakaali, Brine King,
+  Depraved Trinity, Solaris/Lunaris, Piety, Kaom/Daresso and Act 6–10 bosses acting through cooldown gaps and holds
+  (Act 5 Kitava full fight and `SinPickup` + `altClear` dock rescue verified live on 3.29.3d;
+  other Act 2–10 retests pending).
   Casticus summons five ravens, throws a shattering shield and hits with two overlapping Lacerate waves.
   The boss bar turns gold during Avarius's and Innocence's summons, Tukohama's shield and the Brine King's floods.
   Shavronne and Brutus each show their own immunity during the handoff and possession.

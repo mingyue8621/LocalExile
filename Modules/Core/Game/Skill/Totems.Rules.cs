@@ -543,7 +543,11 @@ public static partial class Game
                 if (vitality.LifeLeech.Count > 0) vitality.LifeLeech.Clear(now);
             }
         }
-        if (damagedTotemsDied > 0) TotemsDiedLocked(player, now, CharacterPlayerStats(player), damagedTotemsDied);
+        if (damagedTotemsDied > 0)
+        {
+            SkillDynamic.MarkChanged(player, SkillDynamicKey.TotemLiving);
+            TotemsDiedLocked(player, now, CharacterPlayerStats(player), damagedTotemsDied);
+        }
     }
 
     static IReadOnlyList<GameServer.Core.World.ClientPathfinder.Blocker> TotemPlacementBlockers(Player player,
@@ -1039,6 +1043,7 @@ public static partial class Game
         if (left == 0)
         {
             totem.DiedAt = clock;
+            SkillDynamic.MarkChanged(player, SkillDynamicKey.TotemLiving);
             player.RemoveBlocker(totem.Id);
             MarkPlayerStats(player, PlayerStatStep.TotemAura);
             PresentNearby(player);
@@ -1147,6 +1152,7 @@ public static partial class Game
         var expired = totems.Expire(now);
         if (expired.Count > 0)
         {
+            SkillDynamic.MarkChanged(player, SkillDynamicKey.TotemLiving);
             foreach (var t in expired) player.RemoveBlocker(t.Id);
             PresentNearby(player);
             int owned = expired.Count(t => t.MercenaryOwner is null);
@@ -1186,6 +1192,7 @@ public static partial class Game
         }
         if (poisonDeaths > 0)
         {
+            SkillDynamic.MarkChanged(player, SkillDynamicKey.TotemLiving);
             MarkPlayerStats(player, PlayerStatStep.TotemAura);
             PresentNearby(player);
             SyncRejuvenationAllyZones(player, now);

@@ -161,6 +161,7 @@ public sealed partial class MercenaryModule
     /// mercenary area expiration, spawns reserved NPCs in Town/Hideout, or spawns active companion in combat areas.</summary>
     async Task EnterRoster(Player player)
     {
+        withdrawnMercenaries.Remove(player);
         bool townOrHideout = IsTownOrHideout(player);
         bool isMap = MapDevices.IsMapArea(player.Layout.Hash);
 
@@ -1053,10 +1054,15 @@ public sealed partial class MercenaryModule
                     {
                         ac.EquippedUniqueCount = computed.EquippedUniqueCount;
                         ac.Ward.SetMaximum(computed.MaxWard);
-                        if (ac.ActionSpeedFloorAura != computed.HasActionSpeedFloorAura)
+                        bool floorChanged = ac.ActionSpeedFloorAura != computed.HasActionSpeedFloorAura;
+                        bool perquilsChanged = ac.PerquilsToeAura != computed.HasPerquilsToeAura;
+                        bool kingmakerChanged = ac.KingmakerAura != computed.KingmakerAura;
+                        if (floorChanged || perquilsChanged || kingmakerChanged)
                         {
                             ac.ActionSpeedFloorAura = computed.HasActionSpeedFloorAura;
-                            NotifyActionSpeedFloorChanged(player);
+                            ac.PerquilsToeAura = computed.HasPerquilsToeAura;
+                            ac.KingmakerAura = computed.KingmakerAura;
+                            NotifyCompanionAllyAurasChanged(player, kingmakerChanged);
                         }
                     }
                     var oldKit = activeComp.Kit;

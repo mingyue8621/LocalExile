@@ -17,7 +17,9 @@ public static partial class Game
     public static bool IsStormCall(string? effectId) => effectId is "StormCall" or "StormCallAltX" or "StormCallRoyale";
 
     const double StormCallImpactArtSeconds = 1.5;
-    const int TrarthusBloodArt = 10; // GroundEffects row 136: Blood / stormcall_blood_ground.
+    const int MercenaryGreaterStormCallEffect = 3025;
+    internal const int MercenaryBloodStormCallEffect = 3029;
+    internal const int TrarthusBloodArt = 10; // GroundEffects row 136: Blood / stormcall_blood_ground.
 
     static readonly uint[] StormCallGroundMore =
     [
@@ -376,7 +378,7 @@ public static partial class Game
                 bool Current() => Active && Player.PlayerLife > 0
                     && ReferenceEquals(Player.Area.Monsters.GetValueOrDefault(id), body);
                 var saved = snapshot with { Actor = id, Origin = from };
-                var critical = new SkillCriticalRoll(saved.CriticalExtraRolls);
+                var critical = new SkillCriticalRoll(saved.CriticalExtraRolls, saved.CriticalStable);
                 long delay = ProjectileRuntime.Time(duration);
                 long end = Runtime.Now + delay;
                 foreach (var at in extraAreas.Prepend(aim))

@@ -71,6 +71,10 @@
   回复与药剂等待，客户端也暂停其世界；关闭菜单即恢复。
   代码：`InstancePause.cs`、Gateway（`SetPaused`）。
   文档：[22](../docs/protocol/22-pause.md)。
+- Viridian Wildwood (`AzmeriPlugin` terrain + `AzmeriRules` `0x91` darkness/fuel/wisps): T16+ maps roll Twisted
+  Burrows that open on approach, enter `AzmeriLeagueArea`, burn Sacred Wisp fuel, collect wisps, trigger clearing
+  phenomena, seal one-way on exit, and disperse wisps into `MapWisps` (verified live in Predictive and Lockstep;
+  [wildwood.md](../docs/game/wildwood.md)).
 - Voyage chart modifiers place Wealthy Barrels and empower monsters with Wisps in the affected cells.
 - Retail area/world framing parity: `0x0020` (`preload=0`) before `0x001d`, `0x001d` preloads (`v1`/`v4`/`optc8`),
   `0x0023` mid-instance preloads, `0x0021` hideout/portal/tail flags, awake-on-create `0x02bb` with 23-cell tile wake
@@ -523,7 +527,8 @@
   Verified live (2026-12-07, level 61): the client's tile hash equals the server's and the fort's walls stop the player
   ([011](../docs/re/011-level-generation.md)).
   Elder Guardian and Conqueror maps add their arena as a secondary record (live check for an Elder map, offline
-  for Conqueror; [011](../docs/re/011-level-generation.md)).
+  for Conqueror; [011](../docs/re/011-level-generation.md)). Those arena records are marked `FeatureWorldArea` so
+  map population and transitions stay out of the arena rooms for both map families.
   The Allflame encounter areas (DeepwaterEncounter, DeepwaterEncounterVoyage) are built from the terrain plugin state
   0x1d sends, or the client's default 2 × 2 grid without one ([011](../docs/re/011-level-generation.md) §3c4).
   Verified live (3.29.3d, 2026-11-18): the client's tile hash equals the port's for a one-room chart and a 3 × 3

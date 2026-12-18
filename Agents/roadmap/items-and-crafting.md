@@ -140,12 +140,14 @@ Corruption are gone since 3.27: Vaal Orbs corrupt imprisoned monsters instead.)
   generation rules (`Sockets:` lines are dropped); ordinary default sockets, Tabula's six linked whites, Skin of the
   Loyal's six linked random colours, the 3.29 no-white property, fixed "Has X Sockets" counts and Malachai's all-white
   socket are implemented, awaiting a fresh native check. Skin of the Lords is absent from the generated seed, so it
-  cannot be created until its definition is added. The five synthesis
-  uniques and The Eternal Struggle lack their random implicits; uniques with a choice of variants are one fixed choice, and the variable mods of the 34 uniques the
-  generator lists stay out, `{crafted}` lines too (Cinderswallow Urn's enchant-like rolls).
+  cannot be created until its definition is added. The remaining synthesis uniques (other than Rational Doctrine and
+  Nebulis, which now roll three distinct-stat Synthesis implicits) and The Eternal Struggle lack their random implicits;
+  uniques with a choice of variants are one fixed choice, and the variable mods of the remaining uniques without roll
+  groups stay out (Cinderswallow Urn, Rotmother's Mutiny and Zana's Ingenuity now roll their retail pools).
   Doryani's Delusion's generated variants are its corrupted ones.
-  poedb differs from PoB's current variant on the base of Twyzel, Replica Twyzel, Kitava's Feast and Dissolution of the
-  Flesh, and on Timetwist's roll and Night's Hold's corruption; PoB is kept, and none was seen in the client.
+  poedb differs from PoB's current variant on the base of Twyzel, Replica Twyzel and Kitava's Feast (Dissolution of the
+  Flesh now uses only its single retail base `JewelStr`, and Crown of Eyes only `HelmetInt11`), and on Timetwist's roll
+  and Night's Hold's corruption; PoB is kept, and none was seen in the client.
   Divine and Blessed Orbs find a unique by its name and base, so an item with no matching definition rerolls in Mods.dat.
   evryBuild's Send Item (`tools/LocalExile.Export/ItemSend.cs`) reads a unique's name, base and mods only: it needs
   `Implicits`, `Ranges`, `Fractured`, `Mirrored` and `Influences`, and PoB's "Split" and "Shaper Item" lines.
@@ -172,9 +174,9 @@ Corruption are gone since 3.27: Vaal Orbs corrupt imprisoned monsters instead.)
   [the evidence](../docs/re/annulment-coe.md).
   The four Eldritch Ichors and Embers add tiered Eater/Exarch implicits and have CoE base/tier checks. The Orb of
   Conflict and the Eldritch orbs read the dominant side from the implicit tiers; no separate state is stored.
-  Memory Strands on Originator-map drops use estimated odds (`OriginatorStrandDrops`), raised by the Rose Petals
-  of kills (`OriginatorPetals`, estimated amounts); petal clusters and the Memory Altar lines that add
-  Originator packs, Delirium or an Ultimatum are not implemented.
+  Memory Strands on Originator-map drops use estimated odds (`OriginatorStrandDrops`), raised by collected ground and
+  kill petals (`OriginatorPetals`, estimated amounts); Memory Line maps drop once the three Incarnations are defeated.
+  Petal clusters and the Memory Altar lines that add Originator packs, Delirium or an Ultimatum are not implemented.
   See [the Ichor evidence](../docs/re/eldritch-ichor-coe.md)
   and [the Ember evidence](../docs/re/eldritch-ember-coe.md).
   Saved variable defence bases, local mods and quality now feed the pools.

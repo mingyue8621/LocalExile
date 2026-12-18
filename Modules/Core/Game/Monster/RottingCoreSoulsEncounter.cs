@@ -65,14 +65,14 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
     const int ShavMinions = 4963;            // ShavronneSummonLightningMinions
     const int ShavBrutusSlam = 8514;         // ShavronneGhostBrutusSlam
     const int ShavStormBurst = 6583;         // ShavronneStormBurst
-
     // ShavronneBallLightning (<c>8515</c>) is deliberately not cast here. On 3.29.3c the client builds the ball's
     // projectile art (<c>Metadata/Projectiles/ShavronneBallLightning</c>, Projectiles row 79) and then dereferences a
     // null animation row: live <c>0xc0000005 @ 0x1b31276</c> in <c>Game.patched.exe</c>, twice in <c>2_9_10_2</c>, both
     // at the 11.5 s ball-lightning cast. The attack keeps its charge-up and its three bolts as plain effects (they are
     // spawned below); only the client-side projectile skill is gone, so the fight plays on Storm Burst's cast.
+    const int ShavMelee = 406;               // Melee (bound onto the actor; not in ShavronneSoul's base list)
     static readonly int[] ShavronneEffects =
-        [ShavTeleport, ShavMinions, ShavBrutusSlam, ShavStormBurst];
+        [ShavTeleport, ShavMinions, ShavBrutusSlam, ShavStormBurst, ShavMelee];
 
     static readonly (ushort Row, uint StatId, int PerStack)[] PillarDebuffs =
     [
@@ -297,15 +297,7 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
             }
 
             await EnsureNativeSkills(runner, bossId, boss, DoedreEffects, boundBosses);
-            var pos = boss.Walk.Position(now);
-            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
-            if (target is null) return;
-
             await EnsureBossBar(runner, bossId, boss);
-            boss.Target = target;
-            boss.Aggro = true;
-            boss.EntranceGrace = false;
-
             if (!doedreInit)
             {
                 doedreInit = true;
@@ -314,6 +306,14 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
                 nextZombies = now + 6.0;
                 nextDoedreWarp = now + 10.0;
             }
+
+            var pos = boss.Walk.Position(now);
+            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
+            if (target is null) return;
+
+            boss.Target = target;
+            boss.Aggro = true;
+            boss.EntranceGrace = false;
 
             if (now < boss.BusyUntil || now < boss.FlinchUntil || Formulas.ActionFactor(boss, now) == 0) return;
 
@@ -423,14 +423,7 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
             SyncSavedPhases(runner.Instance, boss, "MaligaroSoul", [66, 33]);
             var phases = boss.LifePhases!;
             var pos = boss.Walk.Position(now);
-            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
-            if (target is null) return;
-
             await EnsureBossBar(runner, bossId, boss);
-            boss.Target = target;
-            boss.Aggro = true;
-            boss.EntranceGrace = false;
-
             if (!maligaroInit)
             {
                 maligaroInit = true;
@@ -456,6 +449,13 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
                 MarkPhaseCompleted(runner.Instance, "MaligaroSoul", idx);
                 phases.Finish();
             }
+
+            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
+            if (target is null) return;
+
+            boss.Target = target;
+            boss.Aggro = true;
+            boss.EntranceGrace = false;
 
             if (now < boss.BusyUntil || now < boss.FlinchUntil || Formulas.ActionFactor(boss, now) == 0) return;
 
@@ -553,15 +553,8 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
             }
 
             await EnsureNativeSkills(runner, bossId, boss, ShavronneEffects, boundBosses);
-            var pos = boss.Walk.Position(now);
-            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
-            if (target is null) return;
-
             await EnsureBossBar(runner, bossId, boss);
-            boss.Target = target;
-            boss.Aggro = true;
-            boss.EntranceGrace = false;
-
+            var pos = boss.Walk.Position(now);
             if (!shavInit)
             {
                 shavInit = true;
@@ -574,6 +567,13 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
                 nextBallLightning = now + 10.5;
                 nextTornadoTick = now + 1.0;
             }
+
+            var target = NearestLivingTarget(runner, pos, now, maxRange: 115, awakeId: bossId);
+            if (target is null) return;
+
+            boss.Target = target;
+            boss.Aggro = true;
+            boss.EntranceGrace = false;
 
             // Roaming ShavronneTornadoDaemon lightning cyclone tracking players.
             if (tornadoActive && now >= nextTornadoTick)
@@ -622,9 +622,11 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
                 var dest = shavTeleportSpots.Count > 0
                     ? shavTeleportSpots[rng.Next(shavTeleportSpots.Count)]
                     : RingSpot(runner, aim, rng.NextDouble() * Math.Tau, 24);
-                await CastAction(runner, bossId, boss, ShavronneEffects, ShavTeleport, dest, now, DamageType.Lightning, 0.9, 12, "ShavronneSoul", forceSpell: true);
-                await TeleportBoss(runner, bossId, boss, dest, now);
-                return;
+                if (await CastAction(runner, bossId, boss, ShavronneEffects, ShavTeleport, dest, now, DamageType.Lightning, 0.9, 12, "ShavronneSoul", forceSpell: true) is not null)
+                {
+                    await TeleportBoss(runner, bossId, boss, dest, now);
+                    return;
+                }
             }
 
             // Charged lightning ring burst: the old ShavronneBallLightning[8515] cast, played on Storm Burst's cast because
@@ -661,8 +663,18 @@ internal sealed class RottingCoreSoulsEncounter : IEncounter
                 }
             }
 
-            if (Distance(pos, aim) > 42)
+            // Basic melee/chase fallback so Shavronne never stands idle at close range between specials.
+            double distance = Distance(pos, aim);
+            if (distance <= 16)
+            {
+                if (await CastAction(runner, bossId, boss, ShavronneEffects, ShavMelee, aim, now,
+                        DamageType.Physical, 1.0, 14, "ShavronneSoul", forceSpell: false) is { } melee)
+                    hits.Add(new(now + melee.Attack.Seconds * 0.45, bossId, boss, melee.Attack, aim, 13, null));
+            }
+            else
+            {
                 await Chase(runner, bossId, boss, aim, now, "ShavronneSoul");
+            }
         }
 
         async Task StepHits(Player runner, double now)
