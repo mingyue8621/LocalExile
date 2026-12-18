@@ -371,8 +371,8 @@ public static partial class Game
         {
             // Every boss's later form appears where the first fell — on the connection that runs the instance's monsters,
             // or it stands where it appeared and never acts (SharedMonsters: an instance monster's AI runs on the runner).
-            // Malachai is not one of these: his first form submerges at 70% instead of dying, and the second is raised
-            // behind his rift (MalachaiPortal).
+            // Malachai is not one of these: his first form leaves at his 50% quest threshold and the second form is
+            // brought by its FormsRule (Act4.cs On.Forms → FormQuestBosses at the fitted mapboss2 point).
             Console.WriteLine($"[gateway] {player.Connection.Remote} {m.Label} died: its second form {form.Name} appears");
             // The new form cannot be hurt while it takes shape, plays its emerge/transform clip when present
             // (e.g. BossMerveil2's merveil_transformed, 2.666 s), opens with its teleport when it has one, and the body
@@ -414,8 +414,6 @@ public static partial class Game
                 }
             }
         }
-        // Malachai's second form leaves the death portal the campaign's last fight ends with.
-        if (variety.Id == MalachaiSecond) await OpenMalachaiDeathPortal(player, at);
         // A room NPC this death frees (Quests.NpcRule.FreedBy) or transitions via committed kill flags (minion/merc
         // kills commit quest flags directly via CommitQuestFlags without going through SetQuestFlags): update both
         // quest objects/chests and quest NPCs so TransitionedBy NPCs (e.g. Helena climbing out of the vines) and

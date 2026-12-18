@@ -482,17 +482,6 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::DoedreSewers.Area, global::DoedreSewers.Tick));
         GameEvents.ObjectUse.Add(module.Manifest.Id, global::DoedreSewers.Use);
         GameEvents.PlayerStatSources.Add(module.Manifest.Id, global::DoedreSewers.PlayerStats);
-        // Malachai (Act 4): the first form submerges at 70% instead of dying, the platform's own way down appears then,
-        // and the second rises in the room below with the three hearts that keep him alive.
-        GameEvents.AreaTick.Add(id, GameEvents.InArea(global::Game.MalachaiArea, player => global::Game.MalachaiTick(player)));
-        GameEvents.TransitionHidden.Add(id, global::Game.MalachaiGateHidden);
-        // Kitava (Act 5): at 50 % the first form gives way to the second, whose chest opens for the heart that has to be
-        // destroyed between them (KitavaActFive.cs). The rooftop's own portal and the ladder are its GateShown (Quests.cs).
-        GameEvents.PlayerLeaving.Add(id, (player, _) =>
-        {
-            global::Game.LeavingMalachaiPortal(player);
-            return Task.CompletedTask;
-        });
         module.Lifetime.Own(global::DoedreSewers.CleanupOnUnload());
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::DoedreSewers.Leaving(player));
         GameEvents.AreaTick.Add(id, GameEvents.Always((player, _) => global::DoedreCurseZones.Tick(player)));
