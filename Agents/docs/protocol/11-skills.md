@@ -2736,7 +2736,7 @@ Static inspection of the pinned 3.29.3b client establishes these virtuals (wire 
 
 Classification follows GrantedEffects.ActiveSkill to ActiveSkills.ActiveSkillTypes and ActiveSkillType.Id.
 Aura type row 38 has FlagStat row 3003, giving wire key 3004.
-All 17 supported ordinary self auras are typed Aura, as are Pride (the enemy aura) and the unsupported Flesh and Stone,
+All 17 supported ordinary self auras are typed Aura, as are Pride (the enemy aura) and Flesh and Stone,
 Vaal Haste and banners.
 Reservation alone is insufficient: Heralds, Arctic Armour, Tempest Shield, Petrified Blood and Blood and Sand
 are not Aura.
@@ -2791,8 +2791,9 @@ Death while suspended cleared intent, and resurrection did not restore a phantom
 Initial attempts exposed observer gaps for null-GEPL basic actions and creation-only Mana, not gameplay failures.
 Evidence is in local `logs/phrecia-completion/own-aura304-20261027-111846` with exact artifact versions and hashes.
 Native grey-icon prediction, persistent restricting equipment and another client's party effects remain unverified.
-11881 is consumed only by this restriction; complete Lone Messenger, Rampager, Phrecia admission, party/minion auras,
-general reservations, banners, enemy auras and Vaal systems remain separate work.
+11881 also drives Lone Messenger's single-Herald limit, 50% more Herald buff effect, 100% more Herald hit damage
+(combat and secondary panel, also reading 11067), 50% more Herald damage over time (11902), and 25% more Herald minion
+damage (11903). Rampager, Phrecia admission, and remaining Vaal systems remain tracked separately.
 A foreign-source packet non-removal control establishes no party aura executor or gameplay behavior.
 
 ## 10d. Strike skills: spirit strikes and the previous location
@@ -3413,7 +3414,7 @@ BuffDefinitions row 1873 is `trauma`, with a countdown and stack count. The nati
 - **Flesh and Stone and Blood and Sand** share one persisted stance (`AuraCatalog.FleshAndStone*`): recasting switches
   both without releasing reservation, and `/auras off <name|effectId|all>` turns them off. Blood and Sand changes melee
   area damage and area; Flesh and Stone uses the gem's distance-dependent more physical hit damage and less incoming hit
-  damage.
+  damage, with Sand Stance's hit reduction scaled by `BuffEffectOnSelfPlusPct` (excluding generic aura effect, 3.25+).
   Each skill has its own buff rows: Blood and Sand `blood_stance`/`sand_stance` (1308/1309), Flesh and Stone
   `blood_armour`/`sand_armour` (1325/1326, Flesh/Stone). With one row for both, the client drew the two skills as one
   Blood Stance with 2 stacks. The `BloodSandArmour` backend reads its `Buff+0x80` list unchecked and crashes the client
@@ -3891,26 +3892,19 @@ evidence and limits: [Paladin](../game/paladin.md#link-skills).
    Overload (BuffDefinitions row 606, returned one-based by `0x14245b6a0`), not an aura UI event or a
    network opcode. Sending a standalone 0x25f packet is invalid and is not needed for aura indicators.
   Tempest Shield (row 112, `TempestShieldBuff`) additionally requires a two-word counted list: art variation,
-  hide-user-buff flag. `0x1417a9410` dereferences `Buff+0x80` and its second word before any length check;
+  alternate-shield flag. `0x1417a9410` dereferences `Buff+0x80` and its second word before any length check;
   `0x1417a9e70` passes the first word to MiscEffectPacks variation lookup. Empty-list activation reproduced
   an access violation at `0x1417a945f`. The base shield visual uses `[0, 0]`.
   Both the source and received buff instantiate this behaviour and require the list, even with source display disabled.
-  The two words are the caster's `skill_art_variation` and `skill_hide_user_buff_effects` (the Tempest Shield Skin
-  MTX's values, e.g. Celestial/Fungal; an earlier note read the second word as an alternate-shield flag).
-  Every path that sends such a buff builds it from `AuraCatalog.BehaviourData`: the player's own aura, the aura a peer
-  shares (the caster's values), and a monster's (`MonsterSkills.ShowAuras` source buff and `BuffSelf` received buff).
-  A monster has no skin, so it sends the base `[0, 0]`; `AuraCatalog.BehaviourDataOfRow` serves those row-only paths.
-  The client holds one skill and one row for it, but several GrantedEffects names: `MonsterTempestShield` 1576,
-  `WbTempestShield` 1574, `PerandusTempestShield` 1575, `TempestShieldMercenary` 1571/1572, all ActiveSkills 217 at
-  their own stat set. `MonsterSkills.Family` strips the `Monster` prefix and maps the warband, Perandus and mercenary
-  names to `TempestShield`, so the stone statue bosses, the warband lightning monsters and the Perandus guard bosses
-  all resolve to row 112; without it the latter two resolve to no row at all (`wb_tempest_shield`).
+  Activation, active revalidation, and retaliation bolts enforce `ActiveSkillTypes.RequiresShield`.
 
   Temporal Rift (row 1915, `ChronomancerBuff`) also dereferences its list immediately: `0x141f83180`
   allocates the sample ring from word 0, and `0x141f832b0` reads the interval in milliseconds from word 1.
   An empty list reproduced an access violation at `0x141f831b1`. The server uses `[42, 100]`, retaining
   41 samples over four seconds; these sampling parameters are server choices, not captured retail traffic.
-  Both source and received buff packets carry these two words.
+  Both source and received buff packets carry these two words. Its level-scaled `base_cooldown_speed_+%` stays
+  skill-local (with `TemporalRiftCooldownSpeedPlusPct` scoped), 20% quality grants `debuff_time_passed_+%`, casting
+  waits its unmodified 250 ms cast time, and recall broadcasts `PlayerLifeUpdate` when life changes.
 - **Implemented effects.** Purity of Elements/Fire/Ice/Lightning add their resistances; Clarity and Vitality
   add their flat regeneration; Precision adds flat accuracy and increased critical strike chance; Haste adds
   attack, cast and movement speed. Generic
@@ -3951,17 +3945,9 @@ evidence and limits: [Paladin](../game/paladin.md#link-skills).
   physical damage over time. The buff is removed with the aura, the monster's death or the player's death.
   Live 2026-11-01: a level-20 Pride in a helmet showed `Auras: Pride (0 flat, 50%)`, the Rhoa received `0x01c1` with
   BuffDefinitions 1331, and `0x01c2` removed it when Pride was toggled off; death cleared both.
-- **Not implemented yet.** Casting one of these logs that its reservation is known but its effect is not implemented and does not
-  reserve mana:
-  - **Heralds:** Ash, Ice and Thunder need on-kill/overkill/shatter/storm effects; Agony and Purity need minions.
-  - **Banners:** Defiance, Dread and War need the planted banner, stages and their pulses.
-  - **Curse auras:** Blasphemy-style skills need the curse system.
-  - **Partial effects:** Purity of Elements' elemental-ailment immunity is not applied. Purity of Fire/Ice/Lightning
-    max-resistance values are read at the gem's level (0 at level 1).
-  - **Masteries:** Mana6, Reservation3 (life efficiency), Reservation4 (area) and Reservation5 (self aura effect) are mapped;
-    Reservation1 (damage per aura), Reservation2 (max resistances with reserved life and mana) and Reservation6 (aura
-    duration) are not. Skill-specific reservation efficiency/effect stats are not modelled.
-  - **Systems:** party/minion auras and reservation-declining or special supports.
+- **Additional reservation systems.** Heralds, Banners, Blasphemy curse auras, party/minion auras, Purity of Elements'
+  full elemental ailment immunity (including `ImmuneToScorch`, `ImmuneToSap`, and `CannotGainBrittle`), and the
+  Reservation masteries are now implemented; remaining gaps are tracked in `Agents/status/skills-and-combat.md`.
 - **Life reservation.** GEPL `LifeReservationFlat` / `LifeReservationPercent` share the active aura's source identity
   with Mana reservation. A character stat paired with `base_skill_no_reservation` on the skill's `ActiveSkills` row
   waives both pools. Otherwise `base_skill_reserve_life_instead_of_mana` moves the Mana reservation to Life.
