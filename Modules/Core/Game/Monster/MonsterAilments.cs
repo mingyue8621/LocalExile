@@ -1233,7 +1233,7 @@ public static partial class Game
         bool meleeAttack = false, bool closeRangeBowKnockback = false, bool playerAilmentOwned = true, DecayContact decay = default,
         bool meleeStrike = false, bool fleeFromHitOrigin = false, bool defaultWeaponAttack = false,
         bool weaponAllDamageChills = false, string? who = null, DamagePacket? maceChillDamage = null,
-        bool secondaryHit = false, TotemState.Totem? sourceTotem = null, bool hallowHandledByMelee = false,
+        bool secondaryHit = false, TotemState.Totem? sourceTotem = null, bool hallowHandledByMelee = false, uint? witherAttacker = null,
         Func<uint, int>? playerLookup = null, Func<uint, int>? skillLookup = null, double? ailmentAreaOverride = null,
         DamagePacket? precomputedTaken = null, HitAilmentContext? context = null)
     {
@@ -1764,7 +1764,7 @@ public static partial class Game
         }
         if (needWither)
         {
-            uint? witherSource = owned ? player.Id : null;
+            uint? witherSource = witherAttacker ?? (owned ? player.Id : (uint?)null);
             if (chaosSkill && fullWitherSeconds > 0)
                 ApplyWitherStacksLocked(m, WitheredMaxStacks, WitherDurationSeconds(fullWitherSeconds, calc.WitherGet),
                     calc.WitherGet, now, witherSource, AreaRng(player), playerAilmentOwned, owned ? player : null);
@@ -2032,13 +2032,27 @@ public static partial class Game
             EndConversionTrap(player, id, m, now, packets ??= []);
         if (BearTraps.TryGetValue(m, out _))
             BearTrapChangesLocked(player, id, m, now, packets ??= []);
-        // A knockback is presented before the ailment-idle skip: an idle monster still moves.
+        // A knockback or pull slide is presented before the ailment-idle skip: an idle monster still moves.
         if (m.KnockbackPending is (int kx, int ky))
         {
             m.KnockbackPending = null;
             string log = $"0x0f8 monster 0x{id:x} ({m.Label}) knocked back to ({kx}, {ky})";
             if (plan is null) (packets ??= []).Add((MonsterPositionCorrection(id, m, (kx, ky)), log));
             else (plan.Knockbacks ??= []).Add((id, m, (kx, ky), log));
+        }
+        if (m.SlidePending is (int sx, int sy, float slideSeconds, int slideGen))
+        {
+            m.SlidePending = null;
+            if (!m.Dead && m.Life > 0
+                && m.ActionGeneration == slideGen
+                && m.KnockbackPending is null && m.NativeKnockbackPending is null)
+            {
+                string log = GameServer.Core.Diagnostics.ServerTrace.Packets
+                    ? $"0x01ba monster 0x{id:x} ({m.Label}) pulled to ({sx}, {sy}) in {slideSeconds:0.000}s"
+                    : "";
+                if (plan is null) (packets ??= []).Add((InstanceProtocol.MoveTo(id, sx, sy, slideSeconds, InstanceProtocol.FollowTerrain), log));
+                else (plan.Slides ??= []).Add((id, m, (sx, sy), slideSeconds, slideGen, log));
+            }
         }
         var a = m.Ailments;
         const ushort HoarfrostBuffRow = 2513;

@@ -169,15 +169,24 @@ public static partial class Game
         internal static void DetonateStormBurst(StormBurstChannel burst, bool valid, Action<StormBurstOrb, int, double, string> hit)
         {
             long at = burst.ReleasedAt!.Value;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
             foreach (var orb in burst.Orbs)
             {
-                orb.Remove?.Invoke();
-                if (!valid || at >= orb.Expires) continue;
-                // The release is the orb's last zap: StormBurstHit scales every zap, this one included, by the
-                // remaining-zap bonus the client tables carry (see ZapMore).
-                hit(orb, burst.ExplosionRadius, 1, "release");
+                try
+                {
+                    orb.Remove?.Invoke();
+                    if (!valid || at >= orb.Expires) continue;
+                    // The release is the orb's last zap: StormBurstHit scales every zap, this one included, by the
+                    // remaining-zap bonus the client tables carry (see ZapMore).
+                    hit(orb, burst.ExplosionRadius, 1, "release");
+                }
+                catch (Exception error)
+                {
+                    failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
             }
             burst.Orbs.Clear();
+            failure?.Throw();
         }
 
         // storm_burst_new_damage_+%_final_per_remaining_teleport_zap (9019, 75 at every gem level, see the shipped

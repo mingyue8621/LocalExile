@@ -462,12 +462,16 @@ public static partial class Game
         {
             spawns = MapScarabBosses.ReplacePacks(spawns, mapMods, player.Seed,
                 (x, y, clearance) => layout.WalkableFor(x, y, clearance) && !layout.InFeatureArea(x, y), notes);
+            MapScarabBosses.AddAwakeningGroup(spawns, mapMods, MapRunOf(player)?.Area.Tier ?? 0,
+                player.Seed, layout.WalkableFor, notes);
             MapStatMonsters.AddUnstableTentacleFiends(spawns, mapMods, player.Seed,
                 (x, y) => x >= 0 && y >= 0 && x < layout.GridW && y < layout.GridH
                     && layout.WalkableFor(x, y, 0) && (scatterable is null || scatterable(x, y)));
             MapStatMonsters.AddTotems(spawns, mapMods, player.Seed,
                 (x, y) => x >= 0 && y >= 0 && x < layout.GridW && y < layout.GridH
                     && layout.WalkableFor(x, y, 0) && (scatterable is null || scatterable(x, y)));
+            MapStatMonsters.AddTricksters(spawns, mapMods, player.Seed,
+                (x, y) => layout.WalkableFor(x, y, 0) && (scatterable is null || scatterable(x, y)));
             MapStatMonsters.AddSynthesisBoss(spawns, area.Bosses, mapMods, player.Seed,
                 (x, y, clearance) => layout.WalkableFor(x, y, clearance) && !layout.InFeatureArea(x, y));
         }
@@ -570,6 +574,8 @@ public static partial class Game
         "Metadata/Monsters/Bandits/BanditRangedTornadoShotPetrified",
         "Metadata/Monsters/Bandits/BanditSwordShieldPetrified",
         "Metadata/Monsters/LeagueHeist/Robot/RobotMannequinRefinery",
+        "Metadata/Monsters/EyeSpawner/EyeSpawnerEmergePiety",
+        "Metadata/Monsters/Malachai/BeastHeartSubArea",
     };
 
     static readonly HashSet<string> AllowedBanditCampGuards = new(StringComparer.OrdinalIgnoreCase)

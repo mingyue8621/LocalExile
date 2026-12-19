@@ -320,9 +320,12 @@ public static partial class Game
         }
         if (MinionSoulEaterStacksLocked(golem, now) is > 0 and int souls)
         {
-            AddStat(Stat.AttackSpeedPlusPct, 5 * souls);
-            AddStat(Stat.CastSpeedPlusPct, 5 * souls);
-            AddStat(Stat.CappedActorScalePlusPct, Math.Min(souls, 50));
+            int inherited = InheritedSoulEaterStacks(golem, now);
+            int other = souls - inherited;
+            var inheritance = golem.InheritedMods.Effects;
+            AddStat(Stat.AttackSpeedPlusPct, 5 * other + inherited * inheritance[Stat.GrantAttackSpeedPlusPctToAuraOwnerOnDeath]);
+            AddStat(Stat.CastSpeedPlusPct, 5 * other + inherited * inheritance[Stat.GrantCastSpeedPlusPctToAuraOwnerOnDeath]);
+            AddStat(Stat.CappedActorScalePlusPct, Math.Min(other + inherited * inheritance[Stat.GrantActorScalePlusPctToAuraOwnerOnDeath], 50));
         }
         if (link.MainHandCrit is int linkedCrit)
         {
@@ -705,7 +708,11 @@ public static partial class Game
         {
             var summon = SummonFamilyStats(golem.Definition.Kind, playerStats);
             if (golem.AnimatedLingeringBlade && golem.Definition.Kind is "AnimatedWeapon" or "VaalAnimatedWeapon")
+            {
                 GolemAdd(values, Stat.AdditionalBaseCriticalStrikeChance, Get(Stat.AnimatedEtherealBladesHaveAdditionalCriticalStrikeChance));
+                GolemAdd(values, Stat.AttackMinimumAddedPhysicalDamage, GolemStat(golem.Own, Stat.AttackMinimumAddedPhysicalDamageForEtherealBlades));
+                GolemAdd(values, Stat.AttackMaximumAddedPhysicalDamage, GolemStat(golem.Own, Stat.AttackMaximumAddedPhysicalDamageForEtherealBlades));
+            }
             AddStat(Stat.DamagePlusPct, summon.Damage);
             AddStat(Stat.BaseResistAllElementsPct, summon.Resistance);
             AddStat(Stat.AttackAndCastSpeedPlusPct, summon.Speed);
@@ -1154,7 +1161,8 @@ public static partial class Game
             var types = new HashSet<int>();
             if (spell) types.Add(1);
             else { types.Add(0); if (melee) types.Add(19); }
-            if (Raw(Stat.IsAreaDamage) != 0) types.Add(7);
+            bool areaDamage = Raw(Stat.IsAreaDamage) != 0 || effect is 9927 or 9928;
+            if (areaDamage) types.Add(7);
             if (projectileSkill) types.Add(2);
             var supportStats = golem.Own.Select(p => (Id: p.Key, p.Value))
                 .Where(p => multistrike || p.Id != Stat.SupportMultipleAttackDamagePlusPctFinal).ToArray();
@@ -1210,7 +1218,7 @@ public static partial class Game
                     double increase = (double)mods[Stat.DamagePlusPct] + animatedWeaponDamage + devourDamage + shieldLeechIncrease
                         + (secondary ? 0 : spell ? mods[Stat.SpellDamagePlusPct] : mods[Stat.AttackDamagePlusPct]
                             + ArcaneMight.Increase(key => mods[key] + Raw(key)))
-                        + (areaHit || Raw(Stat.IsAreaDamage) != 0 ? mods[Stat.AreaDamagePlusPct] : 0)
+                        + (areaHit || areaDamage ? mods[Stat.AreaDamagePlusPct] : 0)
                         + (zombieSlam ? Own(Stat.ZombieSlamDamagePlusPct) + GolemStat(playerStats, Stat.ZombieSlamDamagePlusPct) : 0);
                     increase += against.HitIncreased + contactMods.HitIncrease;
                     if ((path.History & DamageTypeHistory.Physical) != 0) increase += contactMods.Physical;
@@ -1252,6 +1260,8 @@ public static partial class Game
                     double physicalMore = (path.History & DamageTypeHistory.Physical) != 0
                         ? Math.Max(0, 1 + Own(Stat.ActiveSkillMinionPhysicalDamagePlusPctFinal) / 100.0) * zombiePhysicalMore : 1;
                     double auraMore = spell ? Math.Max(0, 1 + mods[Stat.SpellDamageAuraSpellDamagePlusPctFinal] / 100.0) : 1;
+                    if (!secondary && types.Contains(19) && (path.History & DamageTypeHistory.Physical) != 0)
+                        auraMore *= Math.Max(0, 1 + mods[Stat.WarBannerPhysicalDamagePlusPctFinalWithMeleeSkills] / 100.0);
                     if ((path.History & DamageTypeHistory.Cold) != 0)
                         auraMore *= Math.Max(0, 1 + mods[Stat.HatredAuraColdDamagePlusPctFinal] / 100.0);
                     if (spell && (path.History & DamageTypeHistory.Lightning) != 0)
@@ -1291,6 +1301,7 @@ public static partial class Game
                 if (Raw(Stat.MainHandBaseMaximumAttackDistance) is > 0 and var baseDist) range = baseDist;
                 if (!variety.RangedWeapon && Raw(Stat.MeleeWeaponRangePlus) is > 0 and var extraRange) range += extraRange;
             }
+            if (!spell && catalog.IsStrike(effect)) range += Own(Stat.MeleeRangePlus);
             if (golem.Definition.Kind == "HolyArmament") range += Own(Stat.MinionMeleeRangePlus);
             if (effect == EldritchEyeChannel) range = EldritchEyeBeamLength;
             if (effect == 9638) range = Math.Max(range, Raw(Stat.SmiteLightningTargetRange));

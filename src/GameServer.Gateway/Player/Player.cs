@@ -263,6 +263,7 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     public IReadOnlyList<MonsterDebuffSpec> HitDebuffs { get; init; } = [];
     public int UnnerveOnHitPct { get; init; }
     public int IntimidateOnHitPct { get; init; }
+    public int VulnerabilityOnHitPct { get; init; }
     /// <summary>A body summoned for the skill uses it (a monster's totem): its action is sent without the totem flags,
     /// as the player's totem proxy is, so it plays the skill rather than another summon.</summary>
     public bool Proxy { get; init; }
@@ -282,6 +283,7 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     public MonsterFirstBlow? FirstBlow { get; init; }
     public int ProjectileFormCriticalIncreasePct { get; init; }
     public bool ProjectileContact { get; init; }
+    public int? WeaponBaseCriticalChance { get; init; }
     public int FortifyOnMeleeHitPct { get; init; }
     public int FortifyOnMeleeHitMilliseconds { get; init; }
     public int TraumaDurationMs { get; init; }
@@ -292,9 +294,12 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     public int FrenzyChargeOnHitPct { get; init; }
     public int FrenzyPhysicalDamagePerCharge { get; init; }
     public int FrenzyAttackSpeedPerCharge { get; init; }
+    public int FrenzyMoreAttackDamagePerCharge { get; init; }
+    public int FrenzyMoreAttackSpeedPerCharge { get; init; }
     public bool AlwaysStuns { get; init; }
     public bool CannotBeStunnedDuringAction { get; init; }
     public bool CannotBeKnockedBackDuringAction { get; init; }
+    public bool CannotDieDuringAction { get; init; }
     public bool CannotStun { get; init; }
     public bool CannotBeBlockedDodgedOrSuppressed { get; init; }
     public bool CannotBeEvaded { get; init; }
@@ -1014,6 +1019,7 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public double SwingOrderedAt;
     public int? StunImmuneSwing;
     public int? KnockbackImmuneSwing;
+    public int? UndyingSwing;
     public DamageType? LastWildStrikeElement;
     public DamageType? LastElementalHitElement;
     // A known ordinary melee clip's contact and recovery, measured before action speed. The generation prevents
@@ -1068,6 +1074,10 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public ushort HinderBuff;
     // Knocked back by a hit (Game.KnockbackOnHitLocked): the cell the AI tick presents with a Teleport, null when none.
     public (int X, int Y)? KnockbackPending;
+    // Pulled smoothly by Vaal Cyclone (Game.PullVaalCycloneTargets): presented with 0x01ba MoveTo by the area AI tick,
+    // independent of the caster's lifetime so co-op observers still see the committed slide if the caster transfers.
+    // Carries ActionGeneration so a later knockback or displacement supersedes both pending and already-planned slides.
+    public (int X, int Y, float Seconds, int Generation)? SlidePending;
     // Pending native 0x1af knockback presentation (Client/Game.exe 0x141e9d030) to fold into the hit's ActionHit packet.
     public readonly record struct NativeKnockback(byte Angle, short SpeedMod, short DistanceMod);
     public NativeKnockback? NativeKnockbackPending;
@@ -1285,6 +1295,15 @@ public sealed class SpawnedMonster(string label, PlayerWalk walk, int aggroRange
     public Player? Target;
     /// <summary>The player whose hit landed on it last: an ignite, bleed or poison that kills it is theirs (SharedKills.cs).</summary>
     public Player? LastHitBy;
+    public Func<Player, double, int>? CaptureRitualTribute;
+    public int RitualTributeAtDeath { get; private set; }
+
+    public void RecordRitualTributeAtDeath(Player player, double now)
+    {
+        if (CaptureRitualTribute is not { } capture) return;
+        RitualTributeAtDeath = capture(LastHitBy ?? player, now);
+        CaptureRitualTribute = null;
+    }
     // Its corpse was consumed (a kill explosion, the Kitava tattoo, a Devour-supported killing blow) and its object
     // removed. Owned by the area's frame.
     public bool CorpseConsumed;
@@ -2387,8 +2406,8 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
             ushort was = _channelSkill;
             _channelSkill = value;
             if (was == value || ChannelMovement.Skill == 0 || was != ChannelMovement.Skill) return;
+            // The speed change is applied by SetChannelSkill with the caller's frame time, not wall-clock here.
             ChannelMovement = default;
-            ApplyMovementSpeed();
         }
     }
     ushort _channelSkill;
@@ -2414,6 +2433,8 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public double LockstepChannelAimAt;
     /// <summary>Whether the next lockstep frame owes a moving channel a cursor update.</summary>
     public ((int X, int Y) Aim, double At)? LastLockstepChannelAim;
+    /// <summary>The last cursor sent to a lockstep moving channel with 0x01ad (dedupe for responsive retargets).</summary>
+    public (int X, int Y)? LastLockstepChannelSentAim;
     /// <summary>The instance this connection is in (its number), for a portal back to it.</summary>
     public ulong InstanceNumber { get; init; }
     /// <summary>When Auth created that instance (Unix ms). A reused number has another time.</summary>

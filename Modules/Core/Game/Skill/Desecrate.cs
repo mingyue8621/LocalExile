@@ -52,15 +52,13 @@ public static partial class Game
     public static async Task<bool> SpawnDesecratedCorpses(Player player, IReadOnlyList<(int X, int Y)> areas,
         Queue<uint> corpses, int count, int maximum, byte level, int lifePlusPct, Func<bool> current, uint? summoner = null)
     {
-        EnsureSpectreBankLoaded(player);
-        var area = player.Area.Monsters.Values.Where(m => m.Variety is { Supported: true } && m.Variety.LifeData.IsUsableAsCorpse(0)
-            && m.Rarity != MonsterRarity.Unique && (m.Hostile || player.Summons.Fighters.Values.Any(g => g.Monster == m && g.Definition.Kind == "Spectre")))
-            .Select(m => m.Variety!);
-        var bank = player.Summons.SpectreBank.Select(id => Monsters.Find(id))
-            .OfType<MonsterCatalog.Variety>()
-            .Where(v => v.Supported && v.LifeData.IsUsableAsCorpse(0));
-        MonsterCatalog.Variety[] pool = [.. area.Concat(bank).Where(v => !ItemisedCorpses.Bodies.Contains(v.Row))
-            .DistinctBy(v => v.Row)];
+        MonsterCatalog.Variety[] pool = [.. player.Area.Monsters.Values
+            .Where(m => m is { Hostile: true, CreatedAsCorpse: false, Rarity: not MonsterRarity.Unique }
+                && m.Variety is { Supported: true } v && v.LifeData.IsUsableAsCorpse(0)
+                && !ItemisedCorpses.Bodies.Contains(v.Row))
+            .Select(m => m.Variety!).DistinctBy(v => v.Row)];
+        var random = AreaRng(player);
+        bool hideout = HideoutCatalog.ByArea(player.Layout.Hash) is not null;
         if (pool.Length == 0 && Monsters.Find("Metadata/Monsters/Zombies/Zombie") is { Supported: true } fallback) pool = [fallback];
         if (pool.Length == 0) return false;
         int total = count * areas.Count;
@@ -70,8 +68,10 @@ public static partial class Game
             double angle = Math.Tau * (i % count) / count;
             var at = (centre.X + (int)(Math.Cos(angle) * 6), centre.Y + (int)(Math.Sin(angle) * 6));
             if (!player.Layout.WalkableFor(at.Item1, at.Item2, 0)) at = centre;
-            await SpawnSkillCorpse(player, pool[AreaRng(player).Next(pool.Length)], level, at, corpses,
-                maximum, current, lifePlusPct: lifePlusPct, summoner: summoner);
+            var spectral = RecentSpectralCorpse(player, random, hideout);
+            var chosen = spectral ?? pool[random.Next(pool.Length)];
+            await SpawnSkillCorpse(player, chosen, level, at, corpses,
+                maximum, current, spectral: spectral is not null, lifePlusPct: lifePlusPct, summoner: summoner);
         }
         return true;
     }
@@ -94,6 +94,8 @@ public static partial class Game
                 increased += (double)Get(placed.Mine ? Stat.MineDamagePlusPct : Stat.TrapDamagePlusPct) + Get(Stat.TrapOrMineDamagePlusPct);
             if (totem) increased += Get(Stat.TotemDamagePlusPct);
             double more = ghorrMore * Math.Max(0, 1 + Own(Stat.SupportAreaConcentrateAreaDamagePlusPctFinal) / 100d)
+                * Math.Max(0, 1 + Own(Stat.SupportBrandDamagePlusPctFinal) / 100d)
+                * Math.Max(0, 1 + Own(Stat.SupportSpellCascadeDamagePlusPctFinal) / 100d)
                 * Math.Max(0, 1 + Own(Stat.SupportVoidManipulationChaosDamagePlusPctFinal) / 100d)
                 * Math.Max(0, 1 + Own(Stat.SupportRapidDecayDamageOverTimePlusPctFinal) / 100d)
                 * Math.Max(0, 1 + Own(Stat.SupportEfficacyDamageOverTimePlusPctFinal) / 100d)

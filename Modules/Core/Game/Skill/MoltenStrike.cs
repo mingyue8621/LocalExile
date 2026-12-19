@@ -101,14 +101,17 @@ public static partial class Game
     internal const int MercenaryVaalMoltenStrikeEffect = 3731;
     const ushort MoltenStrikeFifthAttackBuffRow = 2353;
 
-    static void ReleaseMercenaryVaalMoltenStrike(Player player, uint id, SpawnedMonster monster, MonsterAttack attack,
+    internal static bool IsMercenaryMoltenStrike(int? effect) => effect is >= 3723 and <= 3725;
+
+    static void ReleaseMercenaryMoltenStrike(Player player, uint id, SpawnedMonster monster, MonsterAttack attack,
         ProjectileVector origin, (int X, int Y) target, double now, ushort sequence)
     {
         if (!MonsterPresent(player, id, monster) || !monster.CanFight(player) || MonsterDamageSuppressed(monster, now)) return;
         var catalog = SkillsFor(player);
         const string metadata = "Metadata/Projectiles/MoltenStrikeChunk";
         if (catalog.Projectile(metadata) is not { } art) return;
-        var own = GolemData.Skill(catalog, MercenaryVaalMoltenStrikeEffect, monster.Level).Stats;
+        if (attack.Effect is not int effect) return;
+        var own = GolemData.Skill(catalog, effect, monster.Level).Stats;
         int Get(uint stat) => own.GetValueOrDefault(stat);
         int count = Math.Max(1, Get(Stat.BaseNumberOfProjectiles));
         int chains = Get(Stat.MoltenStrikeProjectilesChainWhenImpactingGround) == 0 ? 0 : Math.Max(0, Get(Stat.NumberOfChains));
@@ -127,7 +130,10 @@ public static partial class Game
         int seed = AreaRng(player).Next();
         var peers = AreaPlayers(player).Where(peer => ReferenceEquals(peer.Area, area) && monster.CanFight(peer)).ToArray();
         var at = ((int)Math.Round(origin.X), (int)Math.Round(origin.Y));
-        ReleaseMercenaryProjectiles(player, peers, id, monster, attack, projectile, null, at, forward, sequence, use =>
+        var ballAttack = IsMercenaryMoltenStrike(effect)
+            ? attack with { Damage = attack.Damage.Scale(DamageFactor(Get(Stat.ActiveSkillHitAilmentDamageWithProjectilePlusPctFinal))) }
+            : attack;
+        ReleaseMercenaryProjectiles(player, peers, id, monster, ballAttack, projectile, null, at, forward, sequence, use =>
         {
             var random = new Random(seed);
             var targets = new ProjectileVector[use.Profile.Count];
@@ -522,7 +528,7 @@ public static partial class Game
                 int witheredElemental = WitheredElementalHitTaken(m, player.Id, now, playerStats);
                 var (damage, resistance, mitigated, takenRules) = ResolveMonsterHit(m, rolled, critical, attack: true, now,
                     resonance.Mods, PenetrationAgainst(player, id, now, resonance.Penetration),
-                    damageRoll.InvertsResistance(AreaRng(player), Stat(global::Stat.TreatEnemyResistancesAsNegatedOnElementalDamageHitPctChance)), AreaRng(player), additionalElementalTakenPct: witheredElemental);
+                    damageRoll.InvertsResistance(AreaRng(player)), AreaRng(player), additionalElementalTakenPct: witheredElemental);
                 var taken = MonsterTakenComponents(m, mitigated, spell: false, now, takenRules);
                 if (critical) damage = DamageModel.CriticalDamage(damage, multiplier);
                 double more = repeatMore * splashMore.GetValueOrDefault(id, 1);
@@ -680,7 +686,7 @@ public static partial class Game
                 }
                 if (skillStats.GetValueOrDefault(global::Stat.SupportBluntChanceToTriggerShockwaveOnHitPct) > 0)
                     TriggerShockwaveLocked(player, skillId, supported, hand, weapon,
-                        SwingWeaponCritical(player, hand), m.Walk.Position(now), now);
+                        SwingWeaponCritical(player, hand), m.Walk.Position(now), now, id);
                 if (pyreTarget)
                     TriggerPyreLocked(player, skillId, supported, hand, weapon, SwingWeaponCritical(player, hand), mAt, now);
                 if (goreShockwave is { } gore)
@@ -743,13 +749,13 @@ public static partial class Game
         (int X, int Y) playerAt, (int X, int Y) aim, SkillCriticalRoll criticalRoll, ushort sequence,
         uint repeatsLeft, double releaseDelay, double repeatMore, IReadOnlyList<ProjectileVector> hitOrigins,
         Random random, bool fifthAttack, bool cryExerted, int otherWarcryExertions,
-        int? rallyingDamage, bool ancestralExerted, AttackHand? weaponHand = null)
+        int? rallyingDamage, bool ancestralExerted, AttackHand? weaponHand = null, ProjectileUse? prepared = null)
     {
         if (hitOrigins.Count == 0) return 0;
         ProjectileUse baseUse;
         try
         {
-            baseUse = CaptureGemProjectile(player, session, skillId, gem, aim, criticalRoll, weaponHand: weaponHand, sequence: sequence,
+            baseUse = prepared ?? CaptureGemProjectile(player, session, skillId, gem, aim, criticalRoll, weaponHand: weaponHand, sequence: sequence,
                 repeatsLeft: repeatsLeft, releaseDelay: releaseDelay, cryExerted: cryExerted,
                 otherWarcryExertions: otherWarcryExertions, rallyingDamage: rallyingDamage, ancestralExerted: ancestralExerted);
         }
@@ -770,7 +776,7 @@ public static partial class Game
         {
             int fifthExtra = Math.Max(0, Merged(Stat.MoltenStrikeEvery5thAttackFireXAdditionalProjectiles));
             int fifthMorePct = Merged(Stat.MoltenStrikeEvery5thAttackProjectilesDamagePlusPctFinal);
-            totalCount += fifthExtra;
+            if (Merged(Stat.MaximumNumberOfProjectilesToFireIs1) == 0) totalCount += fifthExtra;
             if (fifthMorePct != 0) damageScale *= Math.Max(0, 1 + fifthMorePct / 100.0);
         }
         if (damageScale != 1)

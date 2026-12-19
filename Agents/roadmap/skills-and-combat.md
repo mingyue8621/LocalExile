@@ -57,6 +57,7 @@
 - **已完成区域修复：** Cyclone 的 `/set_aoe` 最终半径现在会下发给客户端并与命中判定共用；见状态与 protocol/11-skills.md（实机核对待做）。
 - Bladefall of Trarthus needs a live check of prop breaks and co-op cleanup. Predictive rain can outlast mana exhaustion.
 - Check converted hits and overlapping damage over time in a party with hired allies, minions and totems.
+  Compare delayed Mirage Warrior hits from both clients when the summoner leaves the area.
   Confirm that a blocked damage type leaves unrelated damage and non-damaging effects intact.
 - In a party, check exposure credit and Wither stack expiry when a hired mercenary and a converted monster hit
   the same enemy. Compare attack and spell poison when the enemy already has stacks.
@@ -139,6 +140,10 @@
 - Verify Frost Bomb debuff duration independently of detonation time and Lightning Trap shock and sap in game.
 - Verify Ice Nova of Deep Freeze with repeat supports.
 - **Cyclone's area:** check the `/set_aoe` radius live.
+- **Lockstep combat audit:** live-verify Cyclone cursor tiers/100 ms repath, Multistrike Flicker chains and Vaal
+  Cyclone pulls in the real client. Check Static Strike beam refresh/chain order with a second observer.
+- **Cyclone of Tumult in predictive:** the client gets the stage count (stat and buff) but does not slow down per stage.
+  Done when: the client slows down like the walker does, and predictive applies the per-stage movement speed again.
 
 ### 玩家的真实属性
 
