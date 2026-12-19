@@ -329,7 +329,9 @@ public sealed class TriggeredSummonTests
             var stats = gs.Stats!.ToDictionary(kv => kv.Key, kv => kv.Value);
             Assert.Equal(1, stats[Stat.SpellHasTriggerFromCraftedItemMod]);
             Assert.Equal(1, stats[Stat.SpellUncastableIfTriggerable]);
-            Assert.Equal(1, stats[OwnAuraRestriction.SkillDisabled]);
+            // Upstream keeps executable trigger payloads on skill_unusable (+0xb1, manual use refused) instead of
+            // skill_disabled_by_stat (+0xb0), because the client's triggered 0x1ce factory requires +0xb0.
+            Assert.Equal(1, stats[Stat.SkillUnusable]);
             Assert.NotNull(Game.GemSkillInstanceDisabled(f.Player, entry.Effect, entry.Id));
         }
 
