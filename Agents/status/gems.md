@@ -257,9 +257,10 @@
 - **斩杀（Culling Strike）。** 近战、范围与投射物命中会在生命 10% 时斩杀；Cull the Weak 按其自身份额斩杀普通与魔法敌人，
   Pacifism 的命中会留下 1 点生命（[25](../docs/protocol/25-gem-supports.md)）。
 - **Imbued supports.** A skill gem's imbued support (`items.support_gem_index`) is saved with the gem, shown on it by
-  the client, and supports only that gem as if linked, at level 1 (ESTIMATED: Path of Building writes 3.28 imbues so),
-  both effects of a two-effect row (Hextouch, Cast on/while triggers). One imbued gem per item. 3.29 has no way to
-  imbue, so new imbues come only from imports or mods.
+  the client, and supports that gem, the other skills linked to it in the item and a skill the item grants, as in 3.28,
+  at level 1 (estimated from Path of Building's 3.28 imbues). Rows with two support effects keep both (e.g. Hextouch).
+  A host restored with multiple imbued gems uses only the one in the lowest socket. Hybrid supports that grant an
+  active skill (e.g. Impending Doom or Shockwave) are ignored when imbued. 3.29 imbues come from imports or mods.
 
 - **Culling Strike.** Melee, area and projectile hits cull at 10% Life; the target-state conditions (burning, frozen,
   cursed, marked, poacher's-marked and under 10% Life) cull too, flat Life and Mana on cull are granted, Cull the Weak

@@ -7,10 +7,6 @@ using GameServer.Core.Protocol.Login;
 // Lockstep.Differences.cs, not here.
 public static partial class Game
 {
-    // A lockstep channel's aim is walked to at most this often. The client re-aims per packet as the cursor moves, and a
-    // path search for each of those stalled every input behind it (live 2026-11-21). One per 50 ms keeps up with the aim
-    // updates an aimed predictive channel sends (C→S 0x197, every 80 ms) with room to spare.
-    const double ChannelAimSeconds = 0.05;
     // Stationary aimed channels coalesce ground aim updates on a 50 ms gate; CycloneChannelled::Tick repaths every 100 ms.
     const double StationaryChannelAimInterval = .05;
     const double CycloneRepathInterval = .10;
@@ -214,17 +210,6 @@ public static partial class Game
             else
             {
                 Console.WriteLine($"[gateway] {player.Connection.Remote} <= 0x018e skill 0x{click.SkillId:x4} at ({aim.X}, {aim.Y}), flags 0x{click.Flags:x4}, u8 {click.Extra}");
-                // A channelled skill's button held down: the client re-sends the same use (0x18e) as the cursor
-                // moves, in place of the 0x197 a predictive client sends (live 2026-11-21: no 0x197/0x198/0x199 at
-                // all from a lockstep client, only these repeats). It is a re-aim, not a new start: the channel
-                // runs on and Cyclone walks toward the new point. Starting it again ended the channel and began
-                // the whirl afresh several times a second, so the player turned on the spot and never followed the
-                // cursor.
-                if (player.ChannelSkill != 0 && player.ChannelSkill == click.SkillId && player.LockstepSkill.Held)
-                {
-                    ReaimLockstepChannel(player, aim);
-                    return true;
-                }
                 ClearFreshLockstepMovePress(player);
                 player.LockstepHold.Clear();
                 // Delve Flare/Dynamite are built-in HUD skills, not gems: a lockstep client sends them as 0x018e
@@ -366,45 +351,6 @@ public static partial class Game
     // current action can be cancelled. So the Move waits in the queue, and when the completion starts it (0x141e95f10),
     // 0x141e9b860 discards its path. The player stands. Only a new press (0x400) asks again.
 
-    // A lockstep client's held channel is aimed anew. It has no 0x197: the button being down re-sends the skill (0x18e)
-    // as the cursor moves, and 0x192 carries the newest target. Both come here. Only the aim is noted — the walk to it
-    // (ChannelAimedAt, a path search) and the 0x1ad that answers it belong to the frame pass, because this runs in the
-    // read handler with the area's combat lock held: a search per packet stalled every input behind it (0x192 took
-    // 303 ms, 0x18e 440 ms, and the client's walk stuttered — live 2026-11-21).
-    static void ReaimLockstepChannel(Player player, (int X, int Y) aim)
-    {
-        player.LockstepSkill.Update(aim);
-        player.LockstepChannelAim = aim;
-        player.LastChannelUpdateAt = AreaTime(player);
-        player.LockstepChannelAimPending = true;
-    }
-
-    // The channel's newest aim is set up for walking, at most once per ChannelAimSeconds and only when the cursor has
-    // moved since the last setup; true when the aim is answered (the frame owes the client a 0x1ad). Runs in the frame
-    // pass: the search it may do is the reason the aim is not applied where it is read.
-    public static bool ApplyLockstepChannelAim(Player player, double at)
-    {
-        if (!player.LockstepChannelAimPending || player.ChannelSkill == 0) return false;
-        var aim = player.LockstepChannelAim;
-        if (aim == player.LockstepChannelAimedAt)
-        {
-            // The cursor has not moved since the last setup: answer it, walk nothing.
-            player.LockstepChannelAimPending = false;
-            return true;
-        }
-        if (at - player.LockstepChannelAimAt < ChannelAimSeconds) return false;
-        ChannelAimedAt(player, aim.X, aim.Y, at);
-        player.LockstepChannelAimedAt = aim;
-        player.LockstepChannelAimAt = at;
-        player.LockstepChannelAimPending = false;
-        return true;
-    }
-
-    // Both of these decide whether a use on an object still owns the button press: upstream's ground-pickup rule
-    // extended to the stationary interactables (chest, stash, waypoint, transition), which release the press once their
-    // walk-up finishes rather than once an item is gone.
-
-    // Upstream's corpse-raise targeting (0x18f): a raise keeps the corpse it was aimed at, any other press drops it.
     // Both ground-update forms change the same held aim. Release skills such as Scourge Arrow
     // consume their own aim before the next frame, while moving channels repath on the frame clock.
     static void UpdateHeldChannelAim(Player player, (int X, int Y) aim)
@@ -417,7 +363,6 @@ public static partial class Game
         player.LastChannelUpdateAt = now;
         if (HeldLockstepAimedChannel(player))
         {
-            player.LockstepChannelAim = hold.Aim;
             player.LockstepChannelAimPending = true;
             AimChannelTriggers(player, aim);
         }
@@ -544,6 +489,7 @@ public static partial class Game
                 player.LockstepActionStartedAt = 0;
                 player.LockstepActionScheduledAt = 0;
                 player.LockstepActionBackswingUntil = 0;
+                player.LockstepActionBackswingSnapped = false;
                 player.LockstepUse = null;
                 ClipCombos.Remove(player);
                 return;
@@ -574,18 +520,26 @@ public static partial class Game
             var channelAimAtRelease = player.LockstepSkill.Aim;
             if (player.LockstepSkill.ChannelReleased() is { } channel)
             {
-                endedMovingChannel = player.ChannelMovement.Skill != 0 && player.ChannelMovement.Skill == player.ChannelSkill;
-                if (player.LockstepChannelAimPending)
-                {
-                    AimChargedDash(player, channelAimAtRelease, at);
-                    AimBladeFlurry(player, channelAimAtRelease);
-                    AimDivineIre(player, channelAimAtRelease);
-                    AimStormbind(player, channelAimAtRelease);
-                    AimPulseChannel(player, channelAimAtRelease);
-                }
                 ended = channel;
-                player.LockstepChannelAimPending = false;
-                channelLanding = EndChannel(player, at);
+                // A delayed release must not end a replacement channel or hold its owner.
+                if (player.ChannelSkill == 0 || player.ChannelSkillSequence == channel)
+                {
+                    endedMovingChannel = player.ChannelMovement.Skill != 0 && player.ChannelMovement.Skill == player.ChannelSkill;
+                    bool releaseBlocked = PlayerActionBlocked(player, at, at);
+                    // The client's last tick before the 0x1ae may have laid a path, which the stop's own tick still walks.
+                    if (endedMovingChannel && !releaseBlocked) RepathLockstepCyclone(player, frameStart);
+                    if (player.LockstepChannelAimPending)
+                    {
+                        AimChargedDash(player, channelAimAtRelease, at);
+                        AimBladeFlurry(player, channelAimAtRelease);
+                        AimDivineIre(player, channelAimAtRelease);
+                        AimStormbind(player, channelAimAtRelease);
+                        AimPulseChannel(player, channelAimAtRelease);
+                    }
+                    player.LockstepChannelAimPending = false;
+                    channelLanding = EndChannel(player, at);
+                    if (endedMovingChannel && !releaseBlocked) HoldForChannelEndClip(player, frameStart);
+                }
             }
             else if (HeldLockstepAimedChannel(player) && !PlayerActionBlocked(player, at, at))
             {
@@ -594,31 +548,15 @@ public static partial class Game
                     && player.ChannelMovement.Skill == player.ChannelSkill;
                 if (movingWalk)
                 {
-                    // CycloneChannelled::Tick repaths every 100 ms even when the cursor cell stays fixed, so speed
-                    // tiers (16/12/8/4 cells) and the deadzone re-evaluate as the player approaches the aim point.
-                    bool repathDue = player.LastLockstepChannelAim is not { } previous
-                        || at - previous.At >= CycloneRepathInterval - 1e-9;
+                    // The path due now is the one the client's last tick laid, so it goes before this frame's 0x01ad.
+                    RepathLockstepCyclone(player, frameStart);
                     if (player.LockstepChannelAimPending && player.LastLockstepChannelSentAim != aim)
                     {
-                        // 0x01ad target updates and CwC trigger aim stay responsive; walk repath waits for the 100 ms cadence.
                         AimChannelTriggers(player, aim);
                         channelAim = (player.ChannelSkillSequence, aim);
                         player.LastLockstepChannelSentAim = aim;
                     }
-                    if (repathDue && (player.LockstepChannelAimPending || player.Walk.Moving(at)
-                        || player.LastLockstepChannelAim is not { } last || aim != last.Aim))
-                    {
-                        ChannelAimedAt(player, aim.X, aim.Y, at);
-                        double repathAt = player.LastLockstepChannelAim is { } prev
-                            ? prev.At + Math.Floor((at - prev.At + 1e-9) / CycloneRepathInterval) * CycloneRepathInterval
-                            : at;
-                        player.LastLockstepChannelAim = (aim, repathAt);
-                        player.LockstepChannelAimPending = false;
-                    }
-                    else if (!player.Walk.Moving(at) && player.LastLockstepChannelAim is { } settled && aim == settled.Aim)
-                    {
-                        player.LockstepChannelAimPending = false;
-                    }
+                    player.LockstepChannelAimPending = false;
                 }
                 else if (player.LockstepChannelAimPending)
                 {
@@ -746,22 +684,26 @@ public static partial class Game
                     moveFromClient = StrikeRunning(player, frameStart);
                     EndShieldChargeIfInterrupted(player);
                     CancelMeleeRepeats(player, at);
-                    // A moving channel (Cyclone) walks on these Moves: they are the channel's own walking, not another
-                    // action. Ending it here — as a Move outside a channel does — restarted the whirl and dropped the
-                    // walk every time the cursor moved, and the player turned on the spot without following it (live
-                    // 2026-11-21). The channel keeps its action token, so its sweeps and the 0x1ae stay its own.
-                    bool channelWalk = player.ChannelMovement.Skill != 0
-                        && player.ChannelMovement.Skill == player.ChannelSkill
-                        && player.PaidChannel is { } paid && paid.Skill == player.ChannelSkill;
-                    if (channelWalk) action = player.PaidChannel!.Action;
-                    else
+                    action = Interlocked.Increment(ref player.ActionCount);
+                    SetChannelSkill(player, 0, at);
+                    // Late Move-cancel after a spell's contact sets Actor +0x2a0 to the remaining cast duration
+                    // (0x141e947d0 -> 0x141942f00), gating subsequent non-Move actions while allowing Move.
+                    if (player.LockstepCastWindow is { } cast && frameStart >= cast.Start + cast.LateFrom)
                     {
-                        action = Interlocked.Increment(ref player.ActionCount);
-                        SetChannelSkill(player, 0, at);
-                        // Late Move-cancel after a spell's contact sets Actor +0x2a0 to the remaining cast duration
-                        // (0x141e947d0 -> 0x141942f00), gating subsequent non-Move actions while allowing Move.
-                        if (player.LockstepCastWindow is { } cast && frameStart >= cast.Start + cast.LateFrom)
-                            player.LockstepActionBackswingUntil = Math.Max(player.LockstepActionBackswingUntil, cast.Start + cast.Duration);
+                        double castEnd = cast.Start + cast.Duration;
+                        if (castEnd > player.LockstepActionBackswingUntil)
+                        {
+                            player.LockstepActionBackswingUntil = castEnd;
+                            player.LockstepActionBackswingSnapped = false;
+                        }
+                    }
+                    // Actor's gate reads +0x2a0 before its tick runs it down, so what waits for it starts with the first
+                    // frame that begins after it, where an action queued behind a whole clip starts inside the clip's last.
+                    if (!player.LockstepActionBackswingSnapped && player.LockstepActionBackswingUntil > frameStart)
+                    {
+                        player.LockstepActionBackswingUntil = frameStart + frameLen
+                            * Math.Ceiling((player.LockstepActionBackswingUntil - frameStart) / frameLen - 1e-6);
+                        player.LockstepActionBackswingSnapped = true;
                     }
                     player.LockstepCastWindow = null;
                     // A Move taken inside a totem placement's hold does not end that hold: the next cast still
@@ -822,6 +764,43 @@ public static partial class Game
                 still: () => PlayerActionCurrent(player, action));
             if (moved) await CloseInteractionsIfMovingAway(player, target, AreaTime(player));
         }
+    }
+
+    // A finished Cyclone goes on as the rig's ChannelEnd clip at its natural pace (0.208 s for the Witch, Duelist and
+    // Templar, 0.166 s for the rest; attack speed does not scale it). Actor's gate (0x141e941a0) lets a Move cut it, and
+    // queues any other action to its end. Live 2026-12-22: the next Cyclone's 0x01ab came a frame after the 0x01ae, the
+    // client started it five frames later, and its walk trailed the server's by up to 18 cells.
+    static void HoldForChannelEndClip(Player player, double frameStart)
+    {
+        string fallbackAo = Environment.GetEnvironmentVariable("Game_PLAYER_AO") ?? SkillsFor(player).ClassFor(player.Character.ClassRow).AnimatedObject;
+        string ao = WornMorph(player)?.Model ?? fallbackAo;
+        var weapon = AnimationWeaponProfileFor(player);
+        var clip = Animations.ActionClip(ao, weapon, "ChannelEnd", 0)
+            ?? (ao != fallbackAo ? Animations.ActionClip(fallbackAo, weapon, "ChannelEnd", 0) : null);
+        if (clip is { } found)
+        {
+            double end = frameStart + found.LengthMs / 1000.0;
+            if (end > player.LockstepActionBackswingUntil)
+            {
+                player.LockstepActionBackswingUntil = end;
+                player.LockstepActionBackswingSnapped = false;
+            }
+        }
+    }
+
+    // CycloneChannelled::Tick (0x141d47910) counts 0.1 s down from zero, so it paths (0x141d47c60) in the action's first
+    // tick and every 100 ms after, a fixed cursor cell included: speed tiers and the deadzone change on the way. The Actor
+    // ticks after Positioned has walked the frame, so a path laid in frame N takes its first step in N + 1. The server
+    // lays it at the start of N + 1, toward the target the client had in N (the 0x01ab's, then each 0x01ad's).
+    // Live 2026-12-22: laid at the start of N, the server led by a frame through the whole channel, and the first Move
+    // after it put the client 1-2 cells forward.
+    static void RepathLockstepCyclone(Player player, double frameStart)
+    {
+        if (player.LastLockstepChannelAim is not { } last || frameStart - last.At < CycloneRepathInterval - 1e-9) return;
+        var aim = player.LastLockstepChannelSentAim ?? last.Aim;
+        ChannelAimedAt(player, aim.X, aim.Y, frameStart);
+        player.LastLockstepChannelAim = (aim, last.At
+            + Math.Floor((frameStart - last.At + 1e-9) / CycloneRepathInterval) * CycloneRepathInterval);
     }
 
     // The estimate runs ahead of the client -- a round trip and the client's two frames (LockstepClientCell) -- and an

@@ -31,22 +31,16 @@ public sealed class CycloneChannelReaimTests
         Assert.Equal(channel, player.ChannelSkill);
         Assert.Equal(generation, player.ChannelGeneration);
         Assert.Equal(action, player.ActionCount);
-        // The aim is the client's cell plus the click's offset. The read handler only notes it: the walk to it is a path
-        // search, and one per packet stalled every input behind it (live 2026-11-21: 0x18e took 440 ms).
+        // The aim is the client's cell plus the click's offset. The read handler only notes it: the frame pass walks to
+        // it and answers with the 0x1ad.
         Assert.Equal((130, 105), player.LockstepSkill.Aim);
-        Assert.Equal((130, 105), player.LockstepChannelAim);
         Assert.True(player.LockstepChannelAimPending);
-        // The frame applies it once and answers it with a 0x1ad; the walk is set up for the new point.
-        Assert.True(Game.ApplyLockstepChannelAim(player, 1.0));
-        Assert.Equal((130, 105), player.LockstepChannelAimedAt);
-        Assert.False(player.LockstepChannelAimPending);
-        Assert.True(player.LastChannelUpdateAt >= 0);
     }
 
-    // A moving cursor re-aims several times a frame: the path search happens at most once per ChannelAimSeconds, and the
-    // last aim is kept until it is applied (so the cursor's final cell is never lost).
+    // A moving cursor re-aims several times in a row: the newest aim is kept for the frame pass, which throttles the
+    // path search (StationaryChannelAimInterval / CycloneRepathInterval).
     [Fact]
-    public void The_aims_path_search_is_throttled_and_the_last_aim_is_kept()
+    public void Repeated_aim_updates_keep_the_newest_aim_for_the_frame_pass()
     {
         var player = new Player(new(1, "cyclone-throttle", 400, 400, 100, 100, null, []), 1, 1)
         {
@@ -61,24 +55,13 @@ public sealed class CycloneChannelReaimTests
         player.LockstepSkill.Channelling(0x8001);
 
         Game.OnLockstepRequest(player, InstanceProtocol.LockstepMoveUpdateId, Aim(20, 0));
-        Assert.True(Game.ApplyLockstepChannelAim(player, 1.0));
-        Assert.Equal((120, 100), player.LockstepChannelAimedAt);
+        Assert.Equal((120, 100), player.LockstepSkill.Aim);
+        Assert.True(player.LockstepChannelAimPending);
 
-        // Ten milliseconds later, a new cell: the search waits, and the aim stays owed.
+        // Ten milliseconds later, a new cell replaces it and the aim stays owed.
         Game.OnLockstepRequest(player, InstanceProtocol.LockstepMoveUpdateId, Aim(24, 0));
-        var newest = player.LockstepChannelAim;
-        Assert.False(Game.ApplyLockstepChannelAim(player, 1.01));
+        Assert.Equal((124, 100), player.LockstepSkill.Aim);
         Assert.True(player.LockstepChannelAimPending);
-
-        // Once the interval is over, the newest cell is the one the walk is set up for.
-        Assert.True(Game.ApplyLockstepChannelAim(player, 1.06));
-        Assert.Equal(newest, player.LockstepChannelAimedAt);
-
-        // Another aim right after is throttled too, and the one after the interval is applied.
-        Game.OnLockstepRequest(player, InstanceProtocol.LockstepMoveUpdateId, Aim(30, 0));
-        Assert.False(Game.ApplyLockstepChannelAim(player, 1.061));
-        Assert.True(player.LockstepChannelAimPending);
-        Assert.True(Game.ApplyLockstepChannelAim(player, 1.12));
     }
 
     // Anything else still starts an action of its own (and ends the channel), as before.
@@ -126,11 +109,7 @@ public sealed class CycloneChannelReaimTests
         Game.OnLockstepRequest(player, InstanceProtocol.LockstepMoveUpdateId, Aim(20, -6));
 
         Assert.Equal((120, 94), player.LockstepSkill.Aim);
-        Assert.Equal((120, 94), player.LockstepChannelAim);
         Assert.True(player.LockstepChannelAimPending);
-        // The read handler notes the aim; the frame walks to it and answers with the 0x1ad.
-        Assert.True(Game.ApplyLockstepChannelAim(player, 1.0));
-        Assert.Equal((120, 94), player.LockstepChannelAimedAt);
         Assert.Equal(0x8001, player.ChannelSkillSequence);
         // The held button itself keeps the channel alive: a lockstep client has no 0x197 to refresh the aim silence, so a
         // still cursor used to release a held Cyclone after a second (the whirl vanished mid-fight).

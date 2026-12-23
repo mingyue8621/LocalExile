@@ -140,7 +140,7 @@
 - Verify Frost Bomb debuff duration independently of detonation time and Lightning Trap shock and sap in game.
 - Verify Ice Nova of Deep Freeze with repeat supports.
 - **Cyclone's area:** check the `/set_aoe` radius live.
-- **Lockstep combat audit:** live-verify Cyclone cursor tiers/100 ms repath, Multistrike Flicker chains and Vaal
+- **Lockstep combat audit:** live-verify Cyclone cursor tiers, Multistrike Flicker chains and Vaal
   Cyclone pulls in the real client. Check held Flicker as a pack dies and another target enters range.
   Check Static Strike beam refresh/chain order with a second observer.
   Profile post-kill frames that still exceed the 33 ms Lockstep budget in PerfBench.
