@@ -123,6 +123,8 @@
   Docs: [07](../docs/protocol/07-latency-visibility-movement.md) §6.
 - Area transitions in every area, with their destinations, models (the arch highlighted on hover), rotation and
   height.
+  Generated gates retain their mirror and scale.
+  The Slave Pens ladder faces the highlight to Overseer's Tower.
   In a layout the Gateway generates, each exit leads where the graph node of its room says: "entranceN" to
   Connections[N − 1], "teleportN" to the "telepadN" slot as a gate within the area (the Upper Prison's way to the
   Warden's Quarters, boss arenas).

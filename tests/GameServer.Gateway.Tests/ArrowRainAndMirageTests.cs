@@ -495,6 +495,8 @@ public class ArrowRainAndMirageTests
         "RighteousFireEnemyDps", BindingFlags.NonPublic | BindingFlags.Static)!;
     static readonly MethodInfo RighteousFireTimedSupportFactorMethod = typeof(Game).GetMethod(
         "RighteousFireTimedSupportFactor", BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo RighteousFireBaseDpsMethod = typeof(Game).GetMethod(
+        "RighteousFireBaseDps", BindingFlags.NonPublic | BindingFlags.Static)!;
 
     // MinionAilmentHit is a private nested record struct on Game; its default (all-zero) instance reproduces the
     // pre-conditions call path without any elemental/poison chance bonus (2026-12-16 upstream 24c62a2dc added the
@@ -510,7 +512,9 @@ public class ArrowRainAndMirageTests
         var stats = new Dictionary<uint, int>(Game.CharacterPlayerStats(c));
         var supported = (Game.SupportedGem?)CurrentRighteousFireSkillMethod.Invoke(null, [c, rf]);
         double perSecond = supported is { } gem
-            ? (double)RighteousFireEnemyDpsMethod.Invoke(null, [c, rf, stats, gem.Stats])!
+            ? (double)RighteousFireEnemyDpsMethod.Invoke(null, [c,
+                    (double)RighteousFireBaseDpsMethod.Invoke(null, [c, rf, gem.Stats, false])!,
+                    stats, gem.Stats])!
                 * (double)RighteousFireTimedSupportFactorMethod.Invoke(null, [rf, now, seconds, false])!
             : 0;
         var dot = new SkillDamageContext(SkillHitKind.Spell, stats).OverTime(new DamageOverTime(DamageType.Fire, perSecond, seconds));

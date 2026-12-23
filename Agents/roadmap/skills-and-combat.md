@@ -9,10 +9,17 @@
 自身光环限制有原生成对增益、加成、保留、重登与死亡对照。
 请验证原生灰图标预测与更广的城镇/战斗/换角色往返。
 挂起/恢复生命周期是明确的 LocalExile 策略；见 protocol/11-skills.md 第 10c 与 13 节。
+- Compare minion spawn positions near obstacles during repeated casts and triggered summons.
+- Check the rise timing of alternate zombie and skeleton models with a second player.
+- Compare Kinetic Rain orb retirement on burst and expiry from a second client.
+- Check Flame Wall visuals on slopes and at doors with a second player.
+- Compare the first Firestorm impact against alternate skill effects at high cast speed.
+- Check Orb of Storms placement at ledges and across moving terrain with a second client.
 - Compare a guardian and a hired companion against the same rare monster in a party. Check reflected
   damage and who receives each debuff when a projectile lands after its attacker leaves the area.
 
 - Check overlapping ground effects and self-damage in a party as players change areas and minions leave auras.
+  Compare Fire Trap's burning radius and expiry on the caster's screen and a party member's screen.
   Check the Berserking ragestorm from a second player's view during movement and area changes.
 
 - Verify hybrid flask queues, tincture cooldowns and charge-triggered uses in a party through pauses, belt changes
@@ -96,6 +103,8 @@
   resummoning.
 - Check minion path retries in crowds, shifted ground damage against shields and hits near mark expiry in party play.
 - Verify shared cooldown recovery after gear swaps and compare ailment damage and leech before and after a freeze ends.
+- Compare Bladefall's landing spread near walls with a mine and a second player.
+- Check Blade Blast's secondary effects with alternate skill art and retained blades.
 - Check Bladefall of Trarthus prop breaks and co-op cleanup when the last volley spends the remaining mana.
   Predictive rain can outlast mana exhaustion.
 
