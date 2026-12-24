@@ -695,6 +695,9 @@
 - Permanent Achievements (S→C 0x124–0x127, C→S 0x123): tracks permanent achievement items (`SetId == 2`), persists
   progress account-wide, syncs packed bitsets on entry and panel open, and emits completion toasts (not yet checked live).
 - League unlocks sync Player +0x1e8, AwardDisplay (0x01d5), and 0x0018 book/remaining notices (live check pending).
+- Atlas cluster jewel support (mod-supplied tables, themes, marker stat and also-grant mappings) is wired
+  (live PoE 3.29.3d cluster ring allocation, atomic subtree refund, and relog verified; standalone mod owns content).
+  Docs: [cluster jewels](../docs/game/cluster-jewels.md).
 
 - Missing passive nodes refund on load when both graph and table agree. Incomplete Atlas presets stay protected.
 
