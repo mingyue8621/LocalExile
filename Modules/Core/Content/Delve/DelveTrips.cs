@@ -170,12 +170,12 @@ public sealed partial class DelveModule
 
     // Leaving the wake radius does not defeat a defender.
     static bool DefenderAlive(GameArea area, uint id) =>
-        (area.Monsters.TryGetValue(id, out var monster) || area.DormantMonsters.TryGetValue(id, out monster))
+        (area.Monsters.TryGetValue(id, out var monster) || area.DormantRoster.TryGetValue(id, out monster))
         && monster.OriginallyHostile && !monster.Dead && monster.Life > 0;
 
     static void RetireEncounterMonster(GameArea area, InstanceState instance, uint id)
     {
-        if (area.Monsters.Remove(id, out var monster) || area.DormantMonsters.Remove(id, out monster))
+        if (area.Monsters.Remove(id, out var monster) || area.DormantRoster.Remove(id, out monster))
         {
             monster.Life = 0;
             monster.Dead = true;
@@ -483,8 +483,7 @@ public sealed partial class DelveModule
         if (!valid() || player.PlayerLife == 0 || trip.Completed || !trip.Finished
             || !trip.DestinationCleared(id => DefenderAlive(player.Area, id))) return;
         if (!DelveMine.Change(attempt.Account, m => m.Pending?.Id == attempt.Plan.Id ? m.Finish(attempt.Plan.Id) : null)) return;
-        WorldOf(modPlayer).CharacterData.Change(DepthKey,
-            text => Math.Max(int.TryParse(text, out int deepest) ? deepest : 0, trip.Depth).ToString());
+        RecordDeepestDepth(WorldOf(modPlayer), trip.Depth, CharacterName(player), player.Character.League);
         if (!trip.TryComplete(false)) return;
             // shortcut: exact tier factors are unpublished, replace these estimates when measured.
             double chamberFactor = attempt.Plan.DestinationFeature switch

@@ -166,6 +166,7 @@ static partial class QuestobjectsRules
         if (!helenaForPlayer && Npcs.Place(new NpcCatalog.Placement(HelenaClaimNpc, helenaAt.X, helenaAt.Y, helenaRot)) is { Supported: true } helena)
             await SpawnNpc(player, helena, helenaAt.X, helenaAt.Y, helenaRot);
 
+        bool clearedBefore = state.Cleared;
         if (isStandaloneClaimArea)
         {
             state.Entered = true;
@@ -176,13 +177,19 @@ static partial class QuestobjectsRules
             // LivingHostilesInBounds counts both live monsters and HeldBackMonsters, and CheckHideoutClaimCleared waits
             // until PopulateArea has settled before clearing the claim.
             await CheckHideoutClaimCleared(player, state);
+            if (!state.Cleared && !AccountUnlockedHideouts(player).Contains(state.Claim.AreaId))
+                await MissionTrackers.SendHideoutTracker(player, (ushort)state.Claim.Row, Quests.HideoutFound, "HideoutMissionQuest");
         }
-        if (state.Cleared)
+        if (clearedBefore)
         {
             var missing = new List<string>(2);
             if (!ClientHasQuestFlag(player, Quests.HideoutFound)) missing.Add(Quests.HideoutFound);
             if (!ClientHasQuestFlag(player, Quests.HideoutCleared)) missing.Add(Quests.HideoutCleared);
             if (missing.Count > 0) await SetQuestFlags(player, missing);
+            if (!AccountUnlockedHideouts(player).Contains(state.Claim.AreaId))
+                await UnlockHideoutForPlayer(player, state.Claim.AreaId, $"cleared {state.Claim.Name}");
+            await MissionTrackers.SendHideoutTracker(player, (ushort)state.Claim.Row, Quests.HideoutCleared, "HideoutMissionComplete",
+                clearQuestFlagId: Quests.HideoutFound);
         }
     }
 
@@ -196,6 +203,10 @@ static partial class QuestobjectsRules
             if (!InsideBounds(player.Walk.Position(now), state.Bounds)) return;
             state.Entered = true;
             state.EnteredAt = now;
+            if (!ClientHasQuestFlag(player, Quests.HideoutFound))
+                await SetQuestFlags(player, [Quests.HideoutFound]);
+            if (!AccountUnlockedHideouts(player).Contains(state.Claim.AreaId))
+                await MissionTrackers.SendHideoutTracker(player, (ushort)state.Claim.Row, Quests.HideoutFound, "HideoutMissionQuest");
         }
         // Clearing is what claims it, so the room has to be entered first and either have held a hostile (the usual
         // hideout) or have had a moment to spawn its guards (a hideout whose packs never came): otherwise an empty
@@ -234,6 +245,8 @@ static partial class QuestobjectsRules
             if (!ClientHasQuestFlag(peer, Quests.HideoutCleared)) flags.Add(Quests.HideoutCleared);
             if (flags.Count > 0) await SetQuestFlags(peer, flags);
             await GrantClaimedHideout(peer, state.Claim);
+            await MissionTrackers.SendHideoutTracker(peer, (ushort)state.Claim.Row, Quests.HideoutCleared, "HideoutMissionComplete",
+                clearQuestFlagId: Quests.HideoutFound);
         }
     }
 
