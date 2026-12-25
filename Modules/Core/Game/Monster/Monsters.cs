@@ -271,6 +271,7 @@ public static partial class Game
     internal static int MonsterRadiusPercent(SkillCatalog catalog, int effect, int level, MonsterModEffects? effects)
     {
         int final = effect is MonsterPulse.Viper or ArchitectBloodExplosion
+            or MonsterCandidateCues.OakRain or MonsterCandidateCues.AliraRain
             ? GolemData.Skill(catalog, effect, level).Stats.GetValueOrDefault(Stat.ActiveSkillAreaOfEffectRadiusPlusPctFinal)
             : 0;
         return (100 + GeometryRadiusPercent(effects ?? MonsterModEffects.None)) * (100 + final) / 100 - 100;
@@ -306,7 +307,10 @@ public static partial class Game
             var (speed, radius) = MonsterRainStats(rain, effects ?? MonsterModEffects.None);
             stats = [.. stats, (Stat.ArrowRainFallSpeedPlusPct, speed), (Stat.TotalSkillAreaOfEffectRadiusPlusPctIncludingFinal, radius)];
         }
-        if ((MonsterCombos.GuardConeArrow(effect) || ArchitectStomps.IsStomp(effect) || MonsterPulse.Applies(effect) || effect == ArchitectBloodExplosion)
+        // The client sizes a Bladefall's volley rectangle by this stat (0x14193efd0).
+        if ((MonsterCombos.GuardConeArrow(effect) || ArchitectStomps.IsStomp(effect) || MonsterPulse.Applies(effect)
+            || effect is ArchitectBloodExplosion
+                or MonsterCandidateCues.OakRain or MonsterCandidateCues.AliraRain || IsMonsterBladefall(effect))
             && MonsterRadiusPercent(SkillsFor(player), effect, level, effects) is int percent and not 0)
             stats = [.. stats, (Stat.TotalSkillAreaOfEffectRadiusPlusPctIncludingFinal, percent)];
         if (!attack.Proxy) return stats;
@@ -329,6 +333,11 @@ public static partial class Game
         IReadOnlyList<(uint, int)> Art(IReadOnlyList<(uint, int)> stats) =>
             catalog.ArtVariation(effect) is int art and > 0 && Stat.SkillArtVariation is var key
                 && stats.All(s => s.Item1 != key) ? [.. stats, (key, art)] : stats;
+        // Maligaro's cascade is cast as a spell (RottingCoreSoulsEncounter passes forceSpell), so its record needs the
+        // cast time too: the client scales the clip to virtual_base_spell_cast_time_ms (0x1419ea070), and a clip of
+        // length 0 mostly skips the contact event that starts the cascade.
+        if (effect == RottingCoreSoulsEncounter.MaligaroCascade)
+            attack = attack with { Spell = true, Seconds = catalog.CastTimeMs(effect) / 1000d };
         if (effect == TempleScholarIncinerate)
             return Art(WithBehaviourVariation(player, effect, (attack with { Seconds = attack.Seconds / TempleIncinerateStageCount }).SkillStats()));
         if (attack.Projectile is not null) return Art(MonsterProjectileSkillStats(player, effect, level, attack));
@@ -373,6 +382,16 @@ public static partial class Game
         if (attack.Summon is null && attack.Trap is null && catalog.ActionHash(effect) == ChargedBlastAction)
             return [.. own, (Stat.SkillRepeatCount, 0)];
         var raw = catalog.EffectStats(effect, level);
+        // The client runs a trigger cascade from the skill record alone: without the cascade's stats it reads every
+        // cascade stat as 0 and places no spike.
+        // The effect number is enough: the only records holding one are those whose spikes the server builds (the
+        // archers' combo and the Rotting Core's bind of Maligaro's soul). A generic kit leaves a bare cascade out, so
+        // KraitynArcher and the other Maligaro varieties that list 8429 / 8481 never send it.
+        if (MonsterCandidateCues.IsArcherCascade(effect) || effect == RottingCoreSoulsEncounter.MaligaroCascade)
+        {
+            var sent = own.Select(s => s.Item1).Concat(MonsterSkillStatsNotSent).ToHashSet();
+            return [.. raw.Where(s => !sent.Contains(s.Item1)), .. own];
+        }
         // The client receives final stats without running the Nova targeting calculator.
         if (attack.Spell && !attack.AreaAtSelf && catalog.IsNova(effect)
             && raw.Any(s => s.Item1 == Stat.NovaSpellsCastAtTargetLocation && s.Item2 != 0))
@@ -1773,7 +1792,7 @@ public static partial class Game
         if (owned is null && damagedLife < life)
             await SendWorldRecord(player, id, InstanceProtocol.LifeUpdate(id, damagedLife.Value), !log ? null : $"0x01b1 monster 0x{id:x} life {damagedLife}/{life}");
         if (!friendly && QuestKillCommitOutput is null)
-            await BrineKing.EnsureArenaMiddleAsync(player, variety, x, y);
+            await BrineKing.EnsureArenaMiddleAsync(player, variety);
         if (!friendly && MonsterControllers.For(variety) is { } controller
             && player.Area.Monsters.TryGetValue(id, out var boundMonster))
             await controller.Bind(player, id, boundMonster);
@@ -3773,6 +3792,16 @@ public static partial class Game
             double delay = .4 * seconds;
             double release = player.Connection.LockstepClient ? LockstepShotAt(startedAt, delay) : startedAt + delay;
             LaunchMonsterProjectile(player, id, m, a, cloneArrow, action, projectileAim, release, seq);
+            return false;
+        }
+        if (IsMonsterBladefall(a.Effect))
+        {
+            int effect = a.Effect!.Value;
+            ShowMonsterBladefall(player, id, m, effect);
+            // Wait for the client's own start point: an interruption before it cancels the volleys, not one after it.
+            double start = startedAt + seconds * MonsterBladefallStart(effect);
+            if (ContinueMonsterAction(ref player, await WaitSharedMonsterAction(player, id, m, action, start)))
+                ReleaseMonsterBladefall(player, id, m, a, beamOrigin, areaAim, seq, effect, startedAt, seconds);
             return false;
         }
         if (a.Effect == MercenaryBladefallEffect)
@@ -6686,21 +6715,8 @@ public static partial class Game
         TrimLeechLocked(player);
         // The enemy must already be bleeding or have the required stacks before this hit applies its own.
         int conditionalMaim = blocked ? 0 : ConditionalMonsterMaimChance(player, a, m.Effects, now);
-        var incomingAilments = MergeMonsterModAilments(a.Ailments, m);
-        if (attackHit)
-            incomingAilments = incomingAilments with
-            {
-                Attack = true,
-                IgniteChance = ActorScale.Saturate((long)incomingAilments.IgniteChance
-                    + incomingAilments.SourceStat(Stat.AttackIgniteChancePct)),
-            };
         // Snapshot before this hit applies freeze or takes the victim across the low-life threshold.
-        if (incomingAilments.SourceStat(Stat.AlwaysShockLowLifeEnemies) != 0
-            && CriticalOnLowLife((uint)lifeBefore, player.PlayerMaxLife, stats))
-            incomingAilments = incomingAilments with { ShockChance = 100 };
-        else if (spellHit && incomingAilments.SourceStat(Stat.SpellChanceToShockFrozenEnemiesPct) is int frozenShockChance and not 0
-            && player.ElementalAilments.Magnitude(PlayerElementalAilments.Kind.Freeze, now) > 0)
-            incomingAilments = incomingAilments with { ShockChance = ActorScale.Saturate((long)incomingAilments.ShockChance + frozenShockChance) };
+        var incomingAilments = IncomingHitAilments(player, m, a, (uint)lifeBefore, stats, now);
         bool preventDamagingAilments = !blocked && BlindedEnemyModifier(player, m, now,
             Stat.EnemiesBlindedByYouCannotInflictDamagingAilments, reduction: false) != 0;
         if (preventDamagingAilments) incomingAilments = incomingAilments with { NeverIgnite = true };
@@ -6711,7 +6727,11 @@ public static partial class Game
         // Retail PoE: suppressing a spell also reduces damaging ailments (ignite, bleed, poison) inflicted by that hit.
         double suppressionAilmentFactor = suppressed ? Math.Max(0, 100.0 - Math.Max(0, suppression.Effect)) / 100.0 : 1.0;
         var ailmentBaseHit = suppressionAilmentFactor < 1 ? dotBaseHit.Scale(suppressionAilmentFactor) : dotBaseHit;
-        if (!BlockedByCursedEnemyAilmentImmunity(m, stats, now) && !IsMonsterExtinguished(m, now)
+        if (m.Hostile && !blocked && player.PlayerLife > 0 && !player.Immune && !InGracePeriod(player)
+            && AilmentBearerLocked(player, player.Id, here) is { } bearer)
+            RedirectHitAilmentsLocked(player, bearer, id, m, a, PlayerDamageTaken.Landed(rolled, StatOf, avoided), dotBaseHit,
+                monsterCritical, isAreaHit, a.ProjectileContact);
+        else if (!BlockedByCursedEnemyAilmentImmunity(m, stats, now) && !IsMonsterExtinguished(m, now)
             && !MonsterSuppressedByLinkBeamLocked(player, m, stats, now)
             && CanInflictAilmentFromSpellHit(suppressed, stats))
         {
@@ -7110,6 +7130,26 @@ public static partial class Game
         // Retail PoE 3.29: Cast when Stunned Support triggers "when Stunned or when you Block a Stunning Hit".
         RecordIncomingHitTriggers(player, 0, now, stunned: true, attacker: attacker);
         return new(player.ProjectileEpoch, action, player.HitRecovery.Until, seconds, stunnedNearby);
+    }
+
+    // What a monster's hit can inflict on the player, from the state they were in before it.
+    static PlayerElementalAilments.HitSettings IncomingHitAilments(Player player, SpawnedMonster m, MonsterAttack a,
+        uint lifeBefore, IReadOnlyDictionary<uint, int> stats, double now)
+    {
+        var ailments = MergeMonsterModAilments(a.Ailments, m);
+        if (!a.Spell && !a.Secondary)
+            ailments = ailments with
+            {
+                Attack = true,
+                IgniteChance = ActorScale.Saturate((long)ailments.IgniteChance + ailments.SourceStat(Stat.AttackIgniteChancePct)),
+            };
+        if (ailments.SourceStat(Stat.AlwaysShockLowLifeEnemies) != 0
+            && CriticalOnLowLife(lifeBefore, player.PlayerMaxLife, stats))
+            return ailments with { ShockChance = 100 };
+        if (a.Spell && !a.Secondary && ailments.SourceStat(Stat.SpellChanceToShockFrozenEnemiesPct) is int frozenShockChance and not 0
+            && player.ElementalAilments.Magnitude(PlayerElementalAilments.Kind.Freeze, now) > 0)
+            return ailments with { ShockChance = ActorScale.Saturate((long)ailments.ShockChance + frozenShockChance) };
+        return ailments;
     }
 
     static PlayerElementalAilments.HitSettings MergeMonsterModAilments(PlayerElementalAilments.HitSettings skill, SpawnedMonster m) =>
