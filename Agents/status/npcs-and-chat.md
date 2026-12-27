@@ -218,6 +218,7 @@
   队长在线时队伍状态可跨模块重载存活。屏幕外的任务仍为模拟；交易、升华构建与高级战术 AI 尚未做
   （聊天只做了一半：机器人会在区域本地聊天里偶尔说一两句，但不会读也不会回）。
   见 LocalExile-Mods 仓库 `mods/playerbots/README.md`（玩法与尚未实现的部分都在那里）。
+- Local checks cover interrupted talks, rewards and stations, plus offer recovery after refused travel or reconnect.
 - Mods can make an NPC speak a voice line by `NPCTextAudio` Id with `VoiceLines.Play` (S→C 0x1c7), including new lines a
   client mod adds with LocalExile-ClientExtender `voiceLines` (row from the server's
   `Client/Mods/.merged-cache/content-row-map.json`; wrong for a client with other client mods).
@@ -254,6 +255,8 @@
   Tarkleigh's a1q4 Glyph Reward on 2026-10-26.
   See [quest rewards](../docs/protocol/17-npcs.md#quest-dialogue-and-first-rewards-2026-10-25).
 - NPC sale visibility: offered items are hidden from the main inventory and shown only in Your Offer.
+  Sales and trades reject overlapping or out-of-bounds placements on the 12×5 offer grid
+  (covered by server fixtures; live check waived).
   Their original cells/items remain reserved in the durable save;
   take-back/cancel restores the view, disconnect/crash preserves items, and acceptance exchanges items/payment in one
   save.

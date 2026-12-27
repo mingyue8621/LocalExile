@@ -17,6 +17,28 @@
 - **已知：** `Program.TickRate`（30/s）只约束攻击时间；命中用计时器，AI 用一个 100 ms 循环。
   队列/锁/发送的时序与共享的每轮阻挡索引已实现；但还没有统一的副本循环。
 - **完成标准：** 每个副本一个 30 Hz 循环，驱动移动估算、AI 与战斗。
+- In live co-op, check same-ID replacements during join, item pickup after leaving and returning to range,
+  and re-entry after daemon expiry in both network modes.
+  Stagger three players’ first frames and check that expiring effects disappear for all three in either caster order.
+  Check that a late entrant sees current life and buffs without a second create or a repeated animation.
+  Show and hide a private object twice before the next frame and check that its replacement and peer copies survive.
+  A replacement should inherit no life, stats or buffs from the previous object.
+  Have a late joiner watch a summon update and disappear, then cancel a transfer with projectiles in flight.
+  Confirm the player stays visible to peers and the old totem and its beams disappear.
+  Check that a mercenary's ballistas disappear for both players when the owner leaves or the module reloads.
+  On travel and reload, check that Desecrate, Slipstream, tethers, melee impacts and Winter Orb mortars disappear.
+  Check predictive skill-bar restoration after a whole skill-list refresh and the maze return portal for bots.
+
+- Continuous player recovery has its own 16 ms elapsed-game-time loop (regeneration, flasks and self RF);
+  native ES regeneration, source removal and transfer/relog controls pass.
+  Broader recovery and self RF visual verification remains separate.
+  See Status and protocol/20-damage.md.
+- Same-character concurrent/relog connections still need an explicit stat-publication owner and ordering contract.
+  The closed/retired connection guard and its limits are in
+  [character stat lifecycle](../docs/dev/character-stat-lifecycle.md).
+- **Known:** `Program.TickRate` (30/s) only bounds attack times; hits use timers, the AI a 100 ms loop.
+  Queue/lock/send timings and shared per-pass blocker indexes are implemented; there is no unified instance loop yet.
+- **Done when:** one 30 Hz loop per instance drives movement estimates, AI and combat.
 
 ### 其余客户端报文布局
 ### Client-unprovable retail polish trigger tables
@@ -363,6 +385,8 @@
   swap places between client and server ([07](../docs/protocol/07-latency-visibility-movement.md) §5, "Open").
 - **Predictive desync:** Shield Charge's first step and the map device walk need tracing. Two monsters can
   swap places when racing for one cell ([07](../docs/protocol/07-latency-visibility-movement.md) §5, "Open").
+  Live checks on 3.29.3d still need to cover held Leap Slam after skipped startup and a rejected leap mid-walk.
+  Observer traces are pending for long-range Groundbreaking and Whirling Blades on crossing targets beside walls.
 - **Lockstep network mode:** the server decides every action and the client plays it back by server frames, each
   action start putting the client on the server's cell, which ends the parted copies of a crowd.
   It is the default way of playing (a client is served in it until it sends predictive messages); network parity is not verified
@@ -376,6 +400,24 @@
     two players.
     `PerfBench` covers dense area hits, stat refresh and lockstep request/frame response against retail figures;
     the reported Dunes stall near a strongbox still needs a matching trace.
+    A 3.29.3d trace is pending for held Move Only past barrels, quest chests, strongboxes and Rhoa nests,
+    through Goatmen and Dreadwheels, and during repeated default attacks.
+    Check Move queued at contact on repeated forced bow and wand shots.
+    Co-op cases include a stun or kill over a gap and leaving during a leap, charge or recovery.
+    In a 3.29.3d Predictive replay the server landed Fetid Maw earlier when Chill expired in windup or flight.
+    Live checks remain for 30% Hinder starting or expiring during a charge with a 75% movement bonus.
+    A Lockstep observer should see Bear Trap stop a charge.
+    On 3.29.3d, Void Sphere pulls during windup and flight interrupted Fetid Maw's leap before it hit.
+    Live checks remain for a Shield Charge push, Chain Hook of Angling and Frostblink on the landing frame.
+    Pending live checks cover a reload in flight and Chill or death during a Rhoa charge windup.
+    Co-op traces are pending for a stun or kill between a late viewer's monster create and first movement replay.
+    They include a blocked last step, a join, a runner change or the shooter leaving between a stun and TakeHit.
+    Pending live reload checks include the first frame of a charge or leap and a stun waiting for projectile output.
+    The original viewer and a late joiner both need a stop after a blocked step and a runner change.
+    A live check remains for the view from the death screen after a monster leap or charge stops mid-action.
+    Three-player checks after the target leaves include both join orders, a dead runner and retargeting at contact.
+    Live checks are pending for a windup stun, a Predictive charge target with a Lockstep observer,
+    charges interrupted by Vaal Cyclone and corpse removal inside Void Sphere.
     Left: the same measurements on 3.29.3c; steps that fall exactly on a frame's end (the client decides them with
     its float accumulator); two places where the generated walk grid is not the client's; the King in the Mists,
     which moves during its skills on the client; monsters' and minions' hits, still written at the frame's start;

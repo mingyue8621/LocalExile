@@ -14,6 +14,7 @@ public static partial class Game
     // framework's: Program.RunWorldFrames. What the rules do at each frame end is here.
     public static async Task LockstepFrameEnded(Player player, double nextFrameStart)
     {
+        FinishTravelFlinches(player);
         SendLockstepDefaultAttack(player);
         await StartLockstepActions(player, nextFrameStart);
         await ProbeLockstepLatency(player);

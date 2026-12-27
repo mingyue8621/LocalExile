@@ -1634,9 +1634,12 @@ public class ArrowRainAndMirageTests
                 Game.SupportedProjectileHit(c, spell.Id, area: false)[DamageType.Chaos].Min, 6);
         }
         Hands(null, null);
+        // Dual-wielding unarmed comes from Hollow Palm Technique (upstream b96f149ed8): both stats are needed.
+        b.StatOverrides[Stat.KeystoneHollowPalmTechnique] = 1;
         b.StatOverrides[Stat.UnarmedCountsAsDualWielding] = 1;
         Assert.Equal(1, Stats()[Stat.IsDualWielding]);
         Assert.Equal(ringDamage, Stats().GetValueOrDefault(Stat.DamagePlusPct));
+        b.StatOverrides.Remove(Stat.KeystoneHollowPalmTechnique);
         b.StatOverrides.Remove(Stat.UnarmedCountsAsDualWielding);
 
         Hands("Rusted Sword", "Imperial Claw");
