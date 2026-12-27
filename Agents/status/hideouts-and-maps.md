@@ -242,6 +242,7 @@
 
 ## 部分实现
 - Olmec's Sanctum wing gates and central totems work ([maps](../docs/game/maps.md#in-this-server-today)).
+- Olmec's Sanctum central totems work ([maps](../docs/game/maps.md#in-this-server-today)).
   Precinct and Whakawairua Tuahu use their boss rooms. Olmec waits for all wings and the Infector for the last wave.
 
 ## Partly working
@@ -252,6 +253,8 @@
   box affixes, Essence corruption/skills/balance and other dedicated engines remain incomplete and log diagnostics (#505).
 - Ultimatum: four paid objectives, choice time stop, independent party votes/rewards, ten player debuffs and four Lightning Rune tiers; [limits](../docs/game/league-encounters.md#ultimatum).
 - Ultimatum: trials, hazards and Inscription; [calibration](../docs/game/league-encounters.md#ultimatum).
+- Olmec's four wing doors and late-entry return passed live on production `48530ee95e` with the route fix.
+  The newer main integration is checked offline ([maps](../docs/game/maps.md#in-this-server-today)).
 - Hideout NPCs use HideoutNPCs.dat (Eagon 1493), unified scenes, plaque 0x0018/icon, 0x015f trackers (live pending).
 
 - Delve_Main embeds Hub/Azurite1_Q and real nodes. Dormant defenders still count. The Blood Altar uses native gates,
@@ -313,6 +316,7 @@
   (Black Knight, Admiral Valerius, Sasan), SQLite persistence (`settlers_village.sql`), and Waypoint tunables
   (`settings.json`, retail `1.0` defaults); see [30](../docs/protocol/30-settlers-kingsmarch.md).
   The recombinator keeps fractured mods only from the base item and clears intangibility.
+  Placed Recombinators in your own hideout open the Recombinator window after walk-up once unlocked (live in 3.29.3d).
   Reward claims check page and item, Rog tracks the full queue, and each map device keeps its own funded time.
   Production finishes input boundaries, preserves unprocessed time across saves, and suppresses unchanged snapshots.
   Worker, farm and treasury commands settle older production in bounded batches before applying their changes.
@@ -397,7 +401,7 @@
   and can be re-entered; a Rogue's Marker portal closes once used.
   Signing takes the contract and its Markers; the portal stays across leaving the harbour and a relog.
   A wing starts with its map revealed. The alert bar keeps its level at the entrance and is hidden outside wings.
-  Chests open in place and drop their loot at their model's drop_loot event.
+  Chests open in place and drop their loot at their model's drop_loot event, else like ordinary chests.
   Chest item counts, unidentified gear, gem quality and essence/oil stacks: Estimated from retail samples
   (not checked live).
   Rogues sit at their max job levels (3.27+); contracts grant no rogue job XP and send no 0x0277 line.
@@ -491,10 +495,8 @@
   animated weapon drops, Corrupting Tempest and Lethality are active. Other apparitions, Maven,
   the fatal timer, portal decay, solo mode, Void on
   death and league-completion requirements do not.
-- Voidborn Reliquary (Atlas module, `VoidbornReliquary`): the key's recipe opens `ClassicTreasury_Cosmic`, where a Relic
-  Vault (`ForgottenReliquaryCosmic`) drops one foil unique (item level 75) from world.db `voidborn_reliquary_outcomes`
-  (poewiki's trade-observed list, weighted by entries x `unique_weights`). Not checked live; the other reliquary keys'
-  vaults stay empty.
+- Reliquary vaults (Atlas module, `ReliquaryVaults`): the Voidborn and ten pinnacle boss keys open a Relic Vault
+  that drops one foil unique (the Ancient, Timeworn and Vaal vaults stay empty).
 - Divination Scarab of Pilfering: default bosses steal cards, gain per card, heal, and return them stacked and doubled.
 - Named scarabs: Multitude adds Atlas packs and Evolution promotes normal packs during map population.
   Adversaries' paired rares, Domination/Cloister, Ambush, Essence and Terrors use retained population.
@@ -616,6 +618,9 @@
   A failed board save lets the same area retry its division credit. An offline rollback test verified one credit.
   After Act 9 Highgate, Jun opens raids at the division’s earned level from a hideout or a completed map mission.
   Leaders in level 78+ safehouses can drop a Syndicate Medallion and a veiled division unique.
+  Leader and Mastermind uniques use the shared veiled slot helper; veiled rares drop in Acts 9–10 and maps.
+  Waiting divisions activate on player arrival; field Jun wakes in range and resolved Jun moves between divisions.
+  Board portraits reveal per division without repeating prison turns, and Research spawns an exit portal beside Jun.
   Riker's rank three Transportation chest can add Cloak of Tawm'r Isley (not checked live).
   Research supports Cadiro deals. Rank-specific benches offer socket, card and talisman crafts.
   Fifteen Standard and ten Ruthless rewards use timed crafting supplies.

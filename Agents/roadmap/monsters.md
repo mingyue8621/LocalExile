@@ -38,6 +38,7 @@
   每个新组件都用 `scripts/re/frida/check-components.js` 核对。
 - **完成标准：** 区域里的怪物与官方游戏一致（词缀、稀有度加成、破土、Boss 血条）。
 - Compare mercenary beacon and smoke mine visuals during party play.
+- Check armour on bandit champions and the Frostfire Mage during movement and attacks.
 - Compare mercenary beacon, smoke mine and projectile explosion visuals during party play.
 - Compare the Wild Hellion's burning ground radius with Harvest encounter footage.
 - Check Daresso's Dream cage animations and distant wave targeting with players at opposite gates.

@@ -507,7 +507,7 @@
   allies, and hostile duel Mercenaries get their gear defences (not checked live; `MercenaryCompanion.cs`).
 - Ritual: maps and Act 2 campaign altars, waves, Tribute, Favour window, Vessels, Scarabs, Atlas, and Omens.
   Empty arenas and stranded survivors no longer hold the next altar locked (offline checks, live retest pending).
-  Ritual excludes managed Harbinger actors from capture and revival.
+  Ritual excludes managed Harbinger and Betrayal actors/structures from capture and revival.
   Waves, daemons and their summons hold drops until the ritual ends, then drop them stacked.
   Docs: [league encounters](../docs/game/league-encounters.md).
 - Forbidden Sanctum: Foyer (Relic Altar Ctrl+click, Locker, slot unlocks), 4 floors with airlocks/hub handoff and the
@@ -522,6 +522,7 @@
 - Native variety weapons, helmets, back attachments, `MonsterArmours` slots, and deterministic non-zero `Actor`
   animation seeds (`+0x21c`) reach ordinary monster inventories/creation; explicit equipment overrides remain
   authoritative. Native appearance references resolve; rendered model parity remains unverified.
+  Bandit armour requires an exact mesh match to keep player meshes off the bandit skeleton.
 
 - Betrayal combos, Hillock's leap and Stitched Brute wheel attacks follow their clip contacts in automated checks.
 - Native ranged actions receive final projectile counts, including `MonsterProjectileSpell` and `rolling_magma`
@@ -665,7 +666,8 @@
 - Act 5 Kitava uses hand contacts for slams, swipes and debris, shows a gold bar during immunity, exposes the heart
   twice and destroys the Sign before [Sin's rescue](../docs/game/campaign/act5.md).
 - In [Act 7](../docs/game/campaign/act7.md), Maligaro's life bar returns after both Black Death and Fidelitas.
-- Doedre: cauldron and effluent modes; AI tuning provisional ([Act 8](../docs/game/campaign/act8.md)).
+- Doedre: cauldron and effluent modes; Harvest curse zones centre on `DoedreArenaMiddle`; AI tuning provisional
+  ([Act 8](../docs/game/campaign/act8.md)).
 - Erythrophagia (Phantasmagoria map boss) lays out her Vulnerability, Temporal Chains and Enfeeble curse zones
   around the arena middle and curses players inside; the zones' layout follows a live-game screenshot.
 
@@ -887,6 +889,12 @@
   reachable from the arrival; barrels, pots and urns break when a projectile lands or a swing reaches them.
   Code: `BrineKing.cs`, `CampaignBossHelpers.cs`, `MapStrongboxes.cs`, `EssenceEncased.cs`, `MonsterPacks.cs`,
   `CampaignChests.cs`.
+- Boss/kit targeting against minions and Purity sentinels: boss/kit monsters select executable kit attacks and consume
+  cooldowns when targeting a minion or companion (`GolemEnemyOrderLocked`/`CompanionEnemyOrderLocked`); `MinionTactics`
+  enforces `CannotBeTauntedWhenTauntedMs`; untaunted Purity sentinels do not permanently lock aggro on unique bosses.
+  Checked live on 3.29.3d (`d68d54dcdc`, 2026-12-25: Brutus kit vs skeletons, Sentinel of Purity `SentinelHolySlam`,
+  clean aggro handoff back to player; taunt-cooldown expiry edge verified by code/metadata audit).
+  Code: `GolemDamage.cs`, `Luminary.cs`, `MinionTactics.cs`.
 
 ## Not working yet
 

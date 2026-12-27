@@ -68,32 +68,43 @@ public sealed class BanditAllyTests
     {
         using var camp = new Camp(BanditChoices.Alira);
         var alira = BanditChoices.Alira;
+        // Upstream now gates the vote on the talk being available; the stored row asks for the amulet's Killed flag,
+        // which a character standing before an undecided lord does not have yet. Open the vote with the same script row
+        // stripped of that gate, and own the area's frame: the vote entry points are frame work since upstream and the
+        // test has no driver.
+        var vote = camp.VoteTalk with { RequiredFlags = [], ExcludedFlags = [] };
+        var previous = GameArea.Own(camp.Player.Area);
+        try
+        {
+            camp.Player.TalkingTo = 9001;
+            Assert.True(await BanditChoices.OpenVote(camp.Player, 9001, camp.Speaker, vote));
+            await BanditChoices.VoteAnswer(camp.Player, help: true);
 
-        Assert.True(await BanditChoices.OpenVote(camp.Player, 9001, camp.Speaker, camp.VoteTalk));
-        await BanditChoices.VoteAnswer(camp.Player, help: true);
+            // The help quest and the ally flag are the character's; no fight was started.
+            var saved = CharacterSaves.Load(camp.Player.Character.Name!)!.QuestFlags!;
+            Assert.Contains(alira.Ally, saved);
+            Assert.Contains(alira.Started, saved);
+            Assert.False(camp.Instance.HasState("QuestObjects.BanditFight"));
 
-        // The help quest and the ally flag are the character's; no fight was started.
-        var saved = CharacterSaves.Load(camp.Player.Character.Name!)!.QuestFlags!;
-        Assert.Contains(alira.Ally, saved);
-        Assert.Contains(alira.Started, saved);
-        Assert.False(camp.Instance.HasState("QuestObjects.BanditFight"));
+            // Server-side it is no longer a hostile: it is not ordered about, and it takes no damage.
+            Assert.True(camp.Leader.QuestAlly);
+            Assert.False(camp.Leader.Hostile);
+            Assert.True(camp.Leader.Invulnerable);
 
-        // Server-side it is no longer a hostile: it is not ordered about, and it takes no damage.
-        Assert.True(camp.Leader.QuestAlly);
-        Assert.False(camp.Leader.Hostile);
-        Assert.True(camp.Leader.Invulnerable);
+            // The client is told team 0 (S->C 0x1be), the switch a Conversion Trap uses, so it is not a target.
+            var teams = camp.Packets(InstanceProtocol.SetTeamId);
+            Assert.NotEmpty(teams);
+            Assert.Contains((ushort)0, teams);
 
-        // The client is told team 0 (S->C 0x1be), the switch a Conversion Trap uses, so it is not a target.
-        var teams = camp.Packets(InstanceProtocol.SetTeamId);
-        Assert.NotEmpty(teams);
-        Assert.Contains((ushort)0, teams);
-
-        // The choice is permanent: the lord offers no second vote, and its rivals' camps are no longer held.
-        camp.Outbox.Clear();
-        Assert.True(await BanditChoices.OpenVote(camp.Player, 9001, camp.Speaker, camp.VoteTalk));
-        Assert.DoesNotContain(camp.Outbox, p => BinaryPrimitives.ReadUInt16BigEndian(p) == InstanceNpcs.VoteDisplayId);
-        Assert.False(BanditChoices.Held(camp.Player, BanditChoices.Oak));
-        Assert.False(BanditChoices.Held(camp.Player, BanditChoices.Kraityn));
+            // The choice is permanent: the lord offers no second vote, and its rivals' camps are no longer held.
+            camp.Outbox.Clear();
+            camp.Player.TalkingTo = 9001;
+            Assert.True(await BanditChoices.OpenVote(camp.Player, 9001, camp.Speaker, vote));
+            Assert.DoesNotContain(camp.Outbox, p => BinaryPrimitives.ReadUInt16BigEndian(p) == InstanceNpcs.VoteDisplayId);
+            Assert.False(BanditChoices.Held(camp.Player, BanditChoices.Oak));
+            Assert.False(BanditChoices.Held(camp.Player, BanditChoices.Kraityn));
+        }
+        finally { GameArea.Own(previous); }
     }
 
     [Fact]

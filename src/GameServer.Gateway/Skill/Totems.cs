@@ -111,6 +111,8 @@ public sealed class TotemState
         /// (Ancestral Blademaster).</summary>
         public int OwnerAttackSpeed, OwnerMeleeDamage, OwnerPhysAsFire;
         public double NextCast;
+        /// <summary>Its one paid volley has been released. Kept here because it must outlive a module reload.</summary>
+        public bool VolleyReleased;
         public SingleUseCooldownState? Cooldown;
         public ushort Sequence;
         public uint Life = maxLife;

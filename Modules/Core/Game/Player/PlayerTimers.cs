@@ -70,6 +70,27 @@ public static partial class Game
     public static Task AreaDelay(Player player, double seconds, CancellationToken stopping = default) =>
         AreaDelayCore(player, seconds, stopping, playerOwned: false);
 
+    /// <summary>Runs <paramref name="commit"/> once in the area's frame: after <paramref name="seconds"/> of its time,
+    /// or at once when the timer is dropped (a rules reload), where <see cref="AreaDelay"/> never goes on.
+    /// For publishing what is already committed.</summary>
+    public static void CommitAfter(GameArea area, double seconds, Action<GameArea> commit)
+    {
+        if (area.Driven && !area.Owned) area.Defer(Schedule);
+        else Schedule(area);
+
+        void Schedule(GameArea here)
+        {
+            if (CombatLifetime is not { IsActive: true } source) { commit(here); return; }
+            here.Timers.Add(new AreaTimer
+            {
+                EndFrame = here.Frame + AreaDelayFrames(seconds),
+                Source = source,
+                OnEnd = _ => commit(here),
+                OnCancel = () => commit(here),
+            }, here.Frame);
+        }
+    }
+
     static Task PlayerAreaDelay(Player player, double seconds, CancellationToken stopping = default) =>
         AreaDelayCore(player, seconds, stopping, playerOwned: true);
 
@@ -85,7 +106,7 @@ public static partial class Game
         AreaTimer? scheduled = null;
         CancellationTokenRegistration reg = default;
         if (stopping.CanBeCanceled)
-            reg = stopping.Register(() => { Volatile.Read(ref scheduled)?.Cancel(); done.TrySetCanceled(stopping); });
+            reg = stopping.Register(() => { done.TrySetCanceled(stopping); Volatile.Read(ref scheduled)?.Cancel(); });
         InArea(player, a =>
         {
             if (stopping.IsCancellationRequested || (playerOwned && player.Closed)) { reg.Dispose(); return; }

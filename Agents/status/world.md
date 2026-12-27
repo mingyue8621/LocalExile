@@ -79,6 +79,8 @@
   from the tile placements; during the three waves the gates close and the portals show outside them, and clicking
   one walks to the portal and fade-teleports inside (co-op join past closed gates); clearing or wiping hides them
   and unlocks the gates (verified live with two clients; `artifacts/daresso-pit-coop-live-2026-12-18.log`).
+- Daresso's Dream final pit: the shut gates open as a living player approaches them (checked on a client with one
+  player at the west gate; a second player only in a server scene; [act4.md](../docs/game/campaign/act4.md)).
 - Voyage chart modifiers place Wealthy Barrels and empower monsters with Wisps in the affected cells.
 - Retail area/world framing parity: `0x0020` (`preload=0`) before `0x001d`, `0x001d` preloads (`v1`/`v4`/`optc8`),
   `0x0023` mid-instance preloads, `0x0021` hideout/portal/tail flags, awake-on-create `0x02bb` with 23-cell tile wake
@@ -357,6 +359,7 @@
   handles pickup/attack recovery, corpse collision and ground melee/chest approach;
   crowd and predictive gaps remain ([07](../docs/protocol/07-latency-visibility-movement.md) §6).
 - Mao Kun: Fairgraves starts the crew and Fairgraves, Never Dying directly (8 Booty Chests / ghostly phase pending).
+- Chests, breakables, quest containers and strongboxes drop loot the frame after they open (not checked live).
 - Both temple plates unlock one [Twilight's End](../docs/game/campaign/act8.md) reward per character.
 
 - A survivor can claim the remaining Voyage lanterns without taking map ownership. The handoff trigger is estimated.
@@ -422,8 +425,7 @@
   Magic+ boxes spawn unidentified (poewiki); Wisdom or activating identifies them, rolling currency refuses them.
   The Upper Prison's secret wall hides a rare Chemist's Strongbox (flasks; mods ESTIMATED; robot-checked). Strongbox
   Rogue Exiles spawn on ambush.
-  The Vaalsmithed Firestorm, Caustic Arrow and Flameblast daemons and the Of the Vaal suffix's Blade Vortex daemon act
-  (`StrongboxDaemonSpells.cs`); the other Vaalsmithed daemons remain open (roadmap, "Vaal Vessels").
+  The Of the Vaal and most Vaalsmithed daemons act (`StrongboxDaemonSpells.cs`).
   Currency changes a closed
   box (C→S 0x74, live: Transmutation, Alteration, Regal, Chaos), Annulment, Divine and Chance (which may make it
   unique, at our 5%) included; a Vaal Orb corrupts it and its contents; unique boxes take none (our choice). The orb is
@@ -552,6 +554,7 @@
   The Gateway generates them (`server_level_areas`); a live capture of each (2026-11-19, a one-room chart and a 3 × 3
   Voyage) matches the port in walk and projectile grids, cell heights and doodads
   (`levelgen walk`, `heights`, `doodads`).
+  Allflame start capsules search radial reachable offsets away from the Bathysphere; deck exit clears env under fade.
   An unattended tour of every WorldAreas row with a topology (2026-10-27, `scripts/re/levelgen/tourloop.py`, which
   restarts and logs in the client by itself) left 234 of the 1932 rows with no client-side level to match: 17 without a
   topology, 202 that need data from the server (Incursion temples, Delve cells and biomes, Heist contracts, Synthesis
@@ -725,6 +728,7 @@
   3.29: the Hive Fortress escape pulse is a physical, blockable hit (15% of life ESTIMATED; checked in the client).
   3.29.2: no Abyss inside a Breach Hive's area; the rest of a campaign area keeps its Abyss (robot-checked).
   Ground Hives in maps and from the Act 6 Mud Flats use their room's stabiliser and exclude Unstable Breaches.
+  Dimensional Foothold converts a rolled Breach into a ground Hive with walkable placement fallback.
   Delve's Breach rooms (DelveFeatures row 8, depth 10+) hold an Unstable Breach at the depth's level.
   A stabilising Breach that releases its boss plays the hand's draw-in effect (robot-checked).
   Ailith's Freeze Pulse freezes for 3 s (ESTIMATED; Hinder not modelled; robot-checked on Hiveborn).
@@ -754,9 +758,12 @@
   只有任务 a1q1 与 a1q4 有脚本；客户端的任务追踪器由标记构建。
 - 传送到一个没有该种子 `-Walkmaps` 抓取的生成区域，会把玩家放到任意格子（沉没通道，seed 1）；
   任务标记由到访过的区域与传送点推导，而不是来自任务（[16](../docs/protocol/16-waypoints.md) 的 "Open"）。
+- Strongboxes: the Vaalsmithed Volcanic Fissure daemon does not act ([roadmap](../roadmap/world.md), "Vaal Vessels").
 - Area transitions of a generated area the Gateway does not generate itself need a `-Walkmaps` capture for its seed.
-  Exits the game opens later are not modelled: "teleportNdisabled" gates (an arena's way in, a shortcut back) are
-  created open.
+  Exits the game opens later are mostly not modelled: "teleportNdisabled" gates (an arena's way in, a shortcut back)
+  are created open, except where an encounter gates them itself or a quest rule (`DisabledTeleportRule`) opens
+  them, for example in the Desert Spring map (`MapWorldsDesertSpring`, `MapAtlasOasis`), where they stay closed
+  until both Shakari bosses are dead.
   An "entranceN" with no object of its own (the portal to Highgate after Malachai, Weylam's boat) is an exit without a
   model at its point, there from the start.
   Quest objects with extra components are sent as plain AreaTransition, so The Twilight Strand's gate appears without
