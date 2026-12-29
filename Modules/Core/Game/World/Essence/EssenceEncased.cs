@@ -132,7 +132,7 @@ public static partial class MapEssences
             conn.Instance?.World.MonsterOrigins.TryRemove(id, out _);
             if (!conn.Area.Monsters.Remove(id, out var monster)) continue;
             monster.Dead = true; monster.Life = 0; monster.ActionGeneration++;
-            foreach (var member in members) await SendWorldRemoval(member, id, "essence encased ends");
+            foreach (var member in members) await SendWorldDestroy(member, id, "essence encased ends");
         }
     }
 }

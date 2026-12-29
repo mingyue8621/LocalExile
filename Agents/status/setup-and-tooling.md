@@ -255,6 +255,7 @@
   reward piles stay on catalogue sizes. Subscribers run before inventory/stash locks are taken, so they may read
   another store without deadlocking.
   `InstancePacks` lets them change an instance's packs before the draw.
+  Mods can read reflected ailments while active and use `PlayerDeath.Cause` for deaths such as an expired Offering.
   `DropRoll.AddTransform` can use the kill or preview's random stream in registration order with existing transforms.
   Changes to `DerivedStats`, pool, source and skill subscriptions refresh the affected player stats on the next frame.
   A mod runs in every league unless it requires listing. On unload the host releases its subscriptions and switches
@@ -395,6 +396,31 @@
   离线测试：`test_nullifier.py`、`test-nullifier-mutex.cjs`、`test_client_control.py`、`test_live_client_only.ps1`。
   代码：`scripts/dev/nullifier.js`、`nullifier.py`、`nullifier-measure.ps1`、`nullifier-bench.py`、`nullifier-tour.py`。
   文档：[无头客户端](../docs/dev/headless-client.md)。
+- In-game bug reporting (`/bug`, `Game.BugReports`): captures redacted local drafts with 4-character short codes,
+  co-op ownership checks, per-player cooldowns, and off-frame relay submission; mods call `Game.BugReports.CaptureAsync`
+  and `SubmitAsync`. Unit-tested locally; live client confirmation flow not yet verified.
+  Code: `src/GameServer.Gateway/BugReport/`, `Modules/Core/Game/BugReports.cs`.
+  Docs: [bug reporting](../docs/dev/bug-reporting.md).
+
+- Cheap session clients: `live.ps1 -Session S` starts every session client through `scripts/dev/nullifier.py`, which
+  spawns it in its session folder inside a kill-on-close job, with a Frida agent that gives its two-copies mutexes
+  session-local names (so it never takes one of the two Global\PoERunMutexA/B slots the user's client needs), keeps
+  its window from taking focus, never lets it confine, move, capture or hide the user's mouse, install global input
+  hooks or register background raw input, and sets below-normal priority and EcoQoS; `-Nullifier` adds the engine's
+  own Null renderer (no GPU device; the agent fixes the Null index buffer's missing format, which crashed area entry),
+  working-set trimming, the allocator returning freed memory at once (mimalloc `purge_delay=0`) and the Null buffers'
+  unused CPU copies left uncommitted until touched. `live.ps1 -Agent` starts the servers and one such client (port
+  block picked automatically when none is recorded). New sessions default to the cheap DirectX 11 preset. Live
+  2026-10-31: login, play, slash commands, chat, `/tp`, waypoint travel and `/goto` with both renderers; DirectX 11
+  preset 4.3 GB commit, 1.7 GB VRAM; Null (lean defaults) 1.58 GB commit (1.93 GB before), no GPU memory, ~20 % of a
+  core in town, 5–9 % standing after travel (a normal client: 7.5 GB, 3.4 GB VRAM, 37 %). The coverage tour
+  (`nullifier-tour.py`: every act's town and a combat area, the Act 1 boss area, a map, the hideout, a fight with the
+  default attack in each combat area) passed 27/27 under Null with the lean defaults; startup movies are skipped
+  (`--nologo`) and the loading-screen movies close by themselves. The game database cannot be shared between clients:
+  loaded tables hold process-specific pointers (headless client §6).
+  Offline tests: `test_nullifier.py`, `test-nullifier-mutex.cjs`, `test_client_control.py`, `test_live_client_only.ps1`.
+  Code: `scripts/dev/nullifier.js`, `nullifier.py`, `nullifier-measure.ps1`, `nullifier-bench.py`, `nullifier-tour.py`.
+  Docs: [headless client](../docs/dev/headless-client.md).
 
 ## 尚未实现
 

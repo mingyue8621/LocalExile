@@ -77,6 +77,12 @@ Confirmed `0x016b` choices start a wave. Early withdrawal uses `0x016a`. The las
 because the client disables the decision buttons without a next reward.
 Leaving or dying during a started trial forfeits that challenger's rewards; survivors continue the shared trial.
 Monster loot is held during a fighting round and drops stacked around the altar when the round succeeds; a failed round forfeits it.
+The client sinks a dead trial member by itself (1 s wait, then the 10 s `corpse_sink_time_ms` of
+`UltimatumMonsterBase.ot`); a removal cuts the sink short, so the corpse is removed 12 s after its kill work and death
+message settle. Members still alive when a round or the trial ends are disintegrated and removed; that state
+does not sink (`SetPreventCorpseSinking`). Hostile monsters that came from a member (summons, on-death spawns, revived
+monsters, Desecrate corpses, and theirs) are treated as the trial's (whether their often non-Ultimatum types sink is
+not seen).
 
 The client binds the HUD during area entry. Include ruleset 114 in the initial area message.
 `0x016d` names two manager-1 inventories, next reward first and earned rewards second. An absent inventory
@@ -87,7 +93,8 @@ The objective bar reads the big-endian float sent in `0x0164` kind 3. The handle
 writes to instance +0xd7d4, read at `0x14069cd3b`. Clear it for spectators and after the fight.
 `UltimatumRules` (row 114) sub 0 binds the preview inventory at decision boundaries (`0xffffffff` on teardown);
 sub 3 carries one signed byte (`0x141760b30`), sent as `[0x03, 0x00]` once on entry (including ongoing trials)
-and once on personal or trial exit. Wave ends send `0x0163` type 9 with zero. Rune arrows are sent only when
+and once on personal or trial exit. Leaving the ring sends `0x0163` type 9 with 5 s remaining; re-entry, forfeiture,
+and wave end clear it to zero. Rune arrows are sent only when
 their cells change; exit sends one empty list. Survival base durations grow by round (15 to 24 s over waves
 1-7, +2 s thereafter) before the map time stat. Row 12 (`TimedSurvivalWavesGolems`) uses the elemental Golem
 population (excluded under Ruinous Wager until elemental Ruin Golems are supported).
@@ -134,7 +141,8 @@ Reload restores each challenger's Ruin count. Check for seven stacks again after
 and before banking the round. A final hit can land during cleanup.
 The Ruin archer's Blast Rain (5292) times five impacts from arrow release. Each checks nearby
 challengers independently, even if the original target has left the area.
-Native votes use `0x0170`. A choice holds the instance clock and sends the client pause and Ultimatum stop-time flags;
+Native votes use `0x0170`. Round 1 choice leaves the world unpaused; Rounds 2+ hold the instance clock and send the
+client pause (`0x01d3`). The `0x016f` Trialmaster override byte is set when `live.Run.BossRound` is true;
 Escape-menu unpause cannot release the module hold. Reload restores participants and their individual entitlements.
 Several players can capture separate circles; standing together never multiplies one circle's progress.
 
@@ -253,8 +261,9 @@ start an arm; kills of monsters created 62 to 85 cells from a piece did, one cre
 
 3.29: Abyss is the only source of Abyss Jewels and Stygian Vises (Vise from Ulaman and Amanamu, every kill, poewiki), so no other
 reward pool rolls them. No Abyss spawns inside a Breach Hive (3.29.2): the Breach module answers
-`GameEvents.LeagueContentBlockedAt` for the Hive's area (its purple area once placed, else the outer wall ring's reach
-round its planned centre), and the Abyss skips spots and arm cells there; the rest of the area keeps its Abyss. A map's
+`GameEvents.LeagueContentBlockedAt` for the Hive's area (its wall/spawner footprint once placed, else the outer wall
+ring's reach round its planned centre), and the Abyss skips spots and arm cells there; the rest of the area keeps its
+Abyss. A map's
 manual Hive whose centre is not known before placement keeps the whole map clear of Abyss (defensive fallback).
 Without a scarab, the final pit of an area of level 78 or more can open the Abyssal Depths ("rarely" on the wiki; 10%
 ESTIMATED, `abyss.natural_depths.chance_pct`), rolled once per encounter and following its monster family (Lich). Like

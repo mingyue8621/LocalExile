@@ -1293,6 +1293,9 @@ public partial class Program
                 ciphers.Send.Process(rented.AsSpan(0, totalLength));
                 long writeAt = Stopwatch.GetTimestamp();
                 try { await stream.WriteAsync(rented.AsMemory(0, totalLength)).ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException
+                    && e is not OutputWriteFailedException)
+                { throw new OutputWriteFailedException(e); }
                 finally { performance.Elapsed(LatencyPhase.SocketWrite, writeAt); }
             }
             finally
@@ -1642,6 +1645,9 @@ public partial class Program
                     Ciphers.Send.Process(rented.AsSpan(0, total));
                     long writeAt = Stopwatch.GetTimestamp();
                     try { await stream.WriteAsync(rented.AsMemory(0, total)).ConfigureAwait(false); }
+                    catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException
+                        && e is not OutputWriteFailedException)
+                    { throw new OutputWriteFailedException(e); }
                     finally { perf.Elapsed(LatencyPhase.SocketWrite, writeAt); }
                     if (published is not null)
                         foreach (var entry in published) entry.Commit();
@@ -1827,7 +1833,11 @@ public partial class Program
             }
             ciphers.Send.Process(buffer.AsSpan(0, bytes.Length));
             long writeAt = Stopwatch.GetTimestamp();
-            ValueTask write = stream.WriteAsync(buffer.AsMemory(0, bytes.Length));
+            ValueTask write;
+            try { write = stream.WriteAsync(buffer.AsMemory(0, bytes.Length)); }
+            catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException
+                && e is not OutputWriteFailedException)
+            { throw new OutputWriteFailedException(e); }
             if (!write.IsCompletedSuccessfully)
             {
                 transferred = true;
@@ -1862,6 +1872,9 @@ public partial class Program
             ciphers.Send.Process(rented.AsSpan(0, bytes.Length));
             long writeAt = Stopwatch.GetTimestamp();
             try { await stream.WriteAsync(rented.AsMemory(0, bytes.Length)).ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException
+                && e is not OutputWriteFailedException)
+            { throw new OutputWriteFailedException(e); }
             finally { performance.Elapsed(LatencyPhase.SocketWrite, writeAt); }
         }
         finally
@@ -1878,6 +1891,9 @@ public partial class Program
         try
         {
             try { await write.ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException
+                && e is not OutputWriteFailedException)
+            { throw new OutputWriteFailedException(e); }
             finally { performance.Elapsed(LatencyPhase.SocketWrite, writeAt); }
         }
         finally
@@ -2022,3 +2038,6 @@ public partial class Program
     public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ConnectionCiphers, PacketHistory> PacketHistories = new();
     public static PacketHistory HistoryFor(ConnectionCiphers ciphers) => PacketHistories.GetValue(ciphers, _ => new());
 }
+
+/// <summary>Thrown when writing packets to the client socket fails with a transport/disposal error.</summary>
+public sealed class OutputWriteFailedException(Exception inner) : IOException(inner.Message, inner);
