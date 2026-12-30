@@ -3772,21 +3772,28 @@ public static partial class Game
         int flurryInterruption = player.ActionInterruptionGeneration;
         var incinerate = aimedPulse?.Incinerate;
         bool stormBurst = aimedPulse is not null && IsStormBurst(SkillsFor(player).EffectId(gem.Effect));
-        bool firstStagePaid = snipe || initialCostPaid && (flameblast is not null || deathWish is not null || scorchingRay || incinerate is not null);
+        bool firstStagePaid = snipe
+            || initialCostPaid && (flameblast is not null || deathWish is not null || incinerate is not null);
         ChargedDashChannel? dash;
         lock (LevelUpdatesFor(player).Gate) dash = CurrentChargedDash(player);
         bool OwnsChannel() => player.ChannelGeneration == generation && player.ChannelSkill == skillId && player.ActionCount == action;
         async Task EndPaidChannel(double now)
         {
             (int X, int Y)? dashLanding;
+            bool lockstep;
             lock (LevelUpdatesFor(player).Gate)
             {
                 if (!OwnsChannel()) return;
                 dashLanding = EndChannel(player, now);
                 ClearPaidChannel(player);
                 MarkPlayerStats(player, PlayerStatStep.Sources);
-                if (!player.Connection.LockstepClient) return;
-                player.LockstepSkill.Clear();
+                lockstep = player.Connection.LockstepClient;
+                if (lockstep) player.LockstepSkill.Clear();
+            }
+            if (!lockstep)
+            {
+                await EmitPredictiveChannelFinished(player, generation, channelSequence, dashLanding);
+                return;
             }
             await SendWorldRecord(player, player.Id, ChannelFinishedRecord(player, channelSequence, dashLanding),
                 $"0x01ae {gem.Name} 0x{channelSequence:x4} ended");
@@ -3811,8 +3818,17 @@ public static partial class Game
         }
         try
         {
-            if (initialCostPaid && aimedPulse is not null && !scorchingRay && incinerate is null)
-                await AimedPulse(aimedPulse, 0);
+            if (initialCostPaid && aimedPulse is not null && incinerate is null)
+            {
+                if (scorchingRay)
+                {
+                    if (SupportedChannelSeconds(player, skillId) is double startInterval)
+                        PayScorchingRayPulse(
+                            player, aimedPulse, gem.Effect, action, startInterval, 0, lycia?.Pact.DamageMore ?? 1);
+                }
+                else
+                    await AimedPulse(aimedPulse, 0);
+            }
             if (dash is not null) StartChargedDashWave(player, dash, channelStarted);
             if (IsWinterOrb(gem.Effect))
             {
@@ -3926,20 +3942,9 @@ public static partial class Game
                 else if (!PayMana(player, skillId, out cost, out lifeCost, 100, useSpell: false, triggered: true,
                              channelSeconds: now - channelStarted, upfront: false))
                 {
-                    if (dash is not null || divineIre || stormbind || incinerate is not null || stormBurst) await EndPaidChannel(now);
-                    else
-                    {
-                        lock (LevelUpdatesFor(player).Gate)
-                        {
-                            if (!OwnsChannel()) return;
-                            SnipeReleasedByInput(player, now);
-                            _ = ReleaseBladeFlurry(player, now);
-                            SetChannelSkill(player, 0, now);
-                            player.ChannelGeneration++;
-                            StartPaidChannelRecovery(player, player.PaidChannel, now);
-                            ClearPaidChannel(player);
-                        }
-                    }
+                    await EndPaidChannel(now);
+                    await SendPlayerMana(player, "channel stopped");
+                    return;
                 }
                 else
                 {
@@ -5269,7 +5274,7 @@ public static partial class Game
             breakdown = breakdown?.Scale(ratio);
         }
         int beforeEs = afterWard;
-        int lifeDamage = AnyMonsterEsState
+        int lifeDamage = AnyMonsterEsState || m.LifeConvertedToShield
             ? AbsorbMonsterEnergyShieldLocked(hitArea, m, afterWard, chaosDamage, AreaTime(player))
             : afterWard;
         if (!dot && lifeDamage != beforeEs && beforeEs > 0)
@@ -6306,9 +6311,10 @@ public static partial class Game
             have = player.Character.Experience;
             if (have < needed) await GainExperience(player, needed - have, $"quest: {m.Label} killed, level {level}");
         }
-        if (MonsterGrantsKillFlaskCharges(m))
+        int speciesFlaskPct = SpeciesFlaskChargesPct(player, m);
+        if (MonsterGrantsKillFlaskCharges(m, speciesFlaskPct))
             await GainKillCharges(player, m.Rarity, $"{m.Rarity} {m.Label} 0x{id:x} killed",
-                flaskChargesPct, MarkedKillFlaskGain(player, m));
+                flaskChargesPct, MarkedKillFlaskGain(player, m), speciesFlaskPct);
         await DropLoot(player, m, at, firstBossKill);
     }
 

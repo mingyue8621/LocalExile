@@ -67,6 +67,7 @@ public sealed class PortalsModule : IModule
                 _ = RunMapPortalTimer(timed, module);
             return Task.CompletedTask;
         });
+        GameEvents.Kill.Add(module.Manifest.Id, SirusKilled);
         GameEvents.PlayerDied.Add(module.Manifest.Id, (player, _) =>
         {
             ClearMapDeviceWindow(player);
@@ -118,10 +119,11 @@ public sealed class PortalsModule : IModule
                         for (int i = 0; i < 250 && !player.Closed && !player.Connection.LockstepClient; i++) await Task.Delay(10);
                         Console.WriteLine($"[gateway] {player.Connection.Remote} 区域生成：帧已启动={player.Connection.WorldOutput.Started} lockstep={player.Connection.LockstepClient}，开始放置传送门/摆设");
                         if (player.Closed || player.Layout.Hash != area || player.InstanceNumber != instance) return;
-                        // 上游顺序：装置（含按钮与碰撞、宠物、装饰）→ 终局城镇装置 → 地图返回门 → 回城门 → 跟随装置实例 → 地图门。
+                        // 上游顺序：装置（含按钮与碰撞、宠物、装饰）→ 终局城镇装置 → 地图返回门 → Sirus 出口 → 回城门 → 跟随装置实例 → 地图门。
                         await Step("藏身处装置", () => global::Game.SpawnHideoutDevice(player));
                         await Step("终局城镇装置", () => global::Game.SpawnEndgameTownDevice(player));
                         await Step("地图返回门", () => SpawnMapReturnPortal(player));
+                        await Step("Sirus 出口", () => ShowSirusExit(player));
                         await Step("回城门", () => SpawnTownPortals(player));
                         // 藏身处实例在最后一个人离开六分钟后消失，装置也跟着消失：那一局的传送门原本立在那里，
                         // 现在跟随角色来到脚下这个实例，所以要在摆门之前把它们挪过来。

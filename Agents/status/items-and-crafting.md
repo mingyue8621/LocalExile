@@ -664,6 +664,9 @@
   automated coverage. The old live check (2026-10-21) predates these admission checks; native re-acceptance is pending.
   See [13](../docs/protocol/13-items.md), "Orb of Augmentation", and
 - Unique-flask mechanics; Oriath explosion parity, Sap, Brittle and Replica Rumi's Petrified remain open.
+- A monster variety's own positive flask charge bonus applies on its kill (Hyrri's Ambusher, `KaomArcherEmerge`:
+  +200% in the client's `MonsterFlaskRecoveryIncreaseKaomSummon`; the Elder guardians' minions +100% and +150%); not
+  checked with the client.
 - Monster drops check pickup sight and seek floor around blocked kills such as Doedre's cauldron.
 - Filled Coffins serialize the [NecropolisCorpse component](../docs/protocol/13-items.md#2-the-item-data).
 - Retail 3.29 loot parity, checked live (maps, strongboxes, chests, party, Valdo, T17): separate player, area, party
