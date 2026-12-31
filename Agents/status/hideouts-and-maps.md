@@ -125,7 +125,8 @@
   so the client ends on it; the lists are sorted; the budget adds node-granted points (Unwavering Vision). A refund
   spends one respec point (`atlas.respec`, starting at 0) and an Orb of Unmaking (Kirac's shop) grants one
   ([15](../docs/protocol/15-progression.md) §2; not yet tried live). Trees II and III unlock at 50 and 100 completed
-  bonus objectives through league flags 329-332, per character; a locked tab is refused. A map's area stats take the active preset's
+  bonus objectives (the 100 regular maps; not checked live) through league flags 329-332, per character; a locked
+  tab is refused. A map's area stats take the active preset's
   nodes (HardMode vectors in a HardMode league) composed by the tree's own rules (`AtlasStats`: Wandering Path, Grand
   Design, Unfettered Concentration, mod effect per mod and per fragment), with rarity-gated packs and Meticulous
   Appraiser resolved in the list; the vital/deadly keystones' monster life and damage, the map's card and scarab
@@ -136,8 +137,8 @@
   maps use their tier as the area level (tier + 67). Layouts marked for a specific item require their designated map key or named map, and special map keys are refused on ordinary layouts.
   Atlas progress (2026-11-29): killing the map's final WorldAreas boss completes its AtlasNode, shared per
   account and league (migrated from legacy saves); S→C 0x1a4 and one chat line mark it the first time only. Area entry
-  sends one 0x1a3 carrying saved completed
-  maps in the revealed mask and bonus-completed maps in the bonus mask so uncompleted maps stay fogged and uncounted,
+  sends one 0x1a3 carrying saved completed maps in the revealed mask and bonus-completed regular maps in the
+  bonus mask so uncompleted maps stay fogged and uncounted,
   with each Voidstone corner revealed by an adjacent completion or a socketed stone (Eater and Exarch verified live),
   along with the 0x3d presets and 0x3c tree names before 0x21, so login does not announce every saved map. First map
   completion also grants league quest flag 295 (`CompletedMap`) so the Atlas opens zoomed out to scale 0.5. A completion
@@ -269,6 +270,7 @@
   reach effects that accept kills by the player's proxies.
 
 - On entry, the map device drops expired runs before showing portals to owners or guests (live check pending).
+- Allflame: the Lost Ruins rooms place seven corrupted Vaal Vessels each ([03](../docs/protocol/03-area-and-world.md)).
 - The Faridun map stats (3.29 data, used by 3.30's Mirage) act where an area has them: Afarud Shrines, Opalescent
   Strongboxes, Afarud packs guarding strongboxes and an Astral-touched map boss (the mod and its Astrally Empowered
   buff). Live 2026-12-16 (robot, 3.29.3d): all four show and act, and so do the boss's nova and astral mines
@@ -349,7 +351,8 @@
   Rose Petals stay scoped to the Memory map instance, never showing in Hideouts, Towns or non-Memory maps.
   Memory Line maps and Originator influence require the three Incarnations in an Atlas map (not checked live).
   Envoy encounters, Maven witnessing and Crucible (`0x7b` `0x52`, `0x0298`, Ruleset 112; the Brine King checked live,
-  Varhesh and The Hollow Lady in a scripted client run; other bosses and claiming the reward not checked live),
+  Varhesh and The Hollow Lady in a scripted client run, the Crucible's held bosses and releases live; other bosses,
+  claiming the reward and the Crucible in a party not checked live),
   Eldritch influence packs and
   Altars (`0x028e`, Ruleset 99), Zana/Eagon Memory Tears (`0x7b` `0x42`, `0x0297`), Astrolabes (`0x0075`/`0x0076`),
   Memory Vaults (reward choices persist per quadrant; shaped runs settle on replacement; the Zealot's Vault offers
@@ -482,6 +485,11 @@
   The Coward's Trial fights its floors as waves at the rooms' spawners: 6 a floor and one per extra-wave mod.
   A wave has 5 monsters and one more each wave, and a floor's last wave brings a rare Necromancer (our sizes).
   Oba's Cursed Trove fights its five rooms under Oba's timer, and its fifth room completes the map.
+  The rooms' planned monsters and essence monsters rise one level per room after the first (essence not checked live).
+  The treasure room's two Ornate boxes roll their mods at area level +5 (not checked live).
+  Strongbox contents and guards, and Tormented Spirits, keep area level (not checked live).
+  Doomed is removed after the fifth room completes the map, and the countdown is kept over a reload (`UniqueMapFloors`;
+  seen live over a same-map reload).
   Each floor's way on opens once it is clear (`UniqueMapFloors`).
   Oba's treasure room has its two rare Ornate and three unique strongboxes.
   `MapModExtras`: map ground patches, restless dead, boss experience, flask charges every 3 s, random ailment immunity.
@@ -539,8 +547,9 @@
   Client checks cover Farric Hellion fire spray, the Farric Ursa ambush and Saqawine Retch corpse consumption.
   In Craiceann's Cove the boss burrows between path markers, emerges, roars and summons up to six
   rewardless minions. The shared burrow state seals the Cove entrance until the boss surfaces.
-  The regular cave exit stays available. Killing the boss drains the pool and opens the shortcut
-  for the instance. The seal and drain timing are estimates.
+  The cave's way back stays available and its unpaired disabled gate stays hidden.
+  Killing the boss drains the pool for the instance.
+  The seal and drain timing are estimates.
   Selection weights, party capture chance, full-store replacement and Fumes placement retain local approximations
   ([encounter boundaries](../docs/game/league-encounters.md#bestiary-and-sulphite-scarab-boundaries)).
   Essence supports Vaal corruption, Adaptation transfers, low-life enrage, Decay, Toughness (damage-taken, not life),
@@ -669,14 +678,15 @@
   seeds; Corpse-Grown (Faridun) seeds replace Tier 3 seeds wherever `map_harvest_%_chance_for_faridun_seed` is granted.
   Harvest monsters use staged attacks, including Namharim's traps and ambushes and Janaar's dash and screech.
   Tier 4 bosses in the Overgrown Grove also drop Crystallised Rancour (80% ESTIMATED; not checked in the client).
-  Tier 4 bosses drop the Sacred Blossom, which opens `HarvestLeagueBoss`: the soul tree starts Oshabi's four colour
-  phases (Sacred first) and their adds, the Root Wall cage held by the walls' bodies (sent unblocked); her death sets
+  Tier 4 bosses drop the Sacred Blossom, which opens `HarvestLeagueBoss`: the soul tree starts Oshabi's five colour
+  phases (Orange -> Blue -> Green -> Red -> Orange at 80/60/40/20% life) and their adds, the Root Wall cage held by
+  the walls' bodies (sent unblocked); her death sets
   `HarvestOshabiDefeated`, opens the Groveseed Altar (Oshabi Bloodline) and drops her world.db rewards. The 3.13 Heart of the Grove, which rarely puts her in a map's grove, is the mod `harvestheartofthegrove` in LocalExile-Mods.
   Live 2026-11-18 (tier 16 Cage): the gate labelled "The Sacred Grove" leads in and back; the grove needs the client's
   HarvestRules ruleset (listed in 0x1d), without which an Extractor crashes the client once targetable; a Collector shows its
   seed list, one click hatched 23 Vivid monsters and withered the pair, and their lifeforce reached the Horticrafting
   Station. The Sacred Blossom fight records Oshabi's Atlas node once per account and league.
-  Oshabi's fight ran in the client from the soul tree to the altar (four colours, adds, rewards, Bloodline
+  Oshabi's fight ran in the client from the soul tree to the altar (five colour phases, adds, rewards, Bloodline
   selector). Not compared with a retail capture: Oshabi's state sequence (soul tree progression, interactable, emerge, energy and colour stages, death; her emerge,
   travelling and repeat_fight states).
 
@@ -971,6 +981,8 @@
   `Modules/Core/Content/Deepwater`, with its guesses marked G there ([03](../docs/protocol/03-area-and-world.md) §8,
   [12](../docs/protocol/12-quests.md) §5).
   In co-op, a lantern dropped in darkness moves near a light when possible. Chat explains how to take control.
+  Blessings of the Deep from the five Offerings and the Altar of the Deep
+  ([league encounters](../docs/game/league-encounters.md)).
   Verified live (3.29.3d, 2026-11-19): a Chart's six lanterns, its collapse and ride up, a Voyage's Bathysphere called
   from a capsule and its three-stage descent, the haul on the deck and in the inventory on The Sovereign after a relog,
   the corpses without a GEAL error.

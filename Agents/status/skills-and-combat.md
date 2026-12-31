@@ -3090,6 +3090,8 @@
 - Server checks cover shared cooldowns, skill modifiers, target conditions and leech (see the combat roadmap).
 
 - Minion damage per five Dexterity uses final Dexterity before the owner receives the 100% or 150% share.
+- Projectile hits from converted monsters, ally NPCs and Akoya spirits stun with the shooter
+  monster's stun stats (not checked live).
 
 - Recent Mana payments scale damage, costs, Surge and curses. Indigon caps its spell bonus at 2000%.
 
@@ -4095,6 +4097,7 @@
   corpse explosion art; Exsanguinate chain range uses floating-point scaling; Divine Ire beam includes caster origin,
   Void Sphere skips knockback-immune/untargetable targets, Hydrosphere syncs ailment visuals on hit, and Tornado skips
   untargetable chase targets.
+- Item Impending Doom (Scorn, weapon trees, Hungry Loop): Doom Blast on cast, totem, cursed-ground hexes; Scorn seen.
 - Co-op-broadcast map ground patches (burning, desecrated, chilled, shocked, and Consecrated Ground monster
   regeneration with `CannotRecoverLife` checks and `0x01b1` life updates), Doomsower and socketed-gem elemental
   resistances, Mageblood left+right union with `WithFlaskSlotEffect` and map flask Onslaught through

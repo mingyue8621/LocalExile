@@ -230,7 +230,11 @@
      (Pantheon rare mods, rare fracture-on-death, highly fishy),
      and account+league shared Chart
      Locker / charted storage (`Inventories.__col6` = 1) once an account-wide inventory store exists.
-     Presentation left: dynamic placement weights for barnacle/sea-mine traps, altars, shrines, and brine coral
+     Blessing altars left: live checks of the other stat effects, a stat after a reload,
+     co-op, the orb change and the rarity effect.
+     Also left: calibrating their guessed spawn weights and placement.
+     Not built: the combinations that also empower, and mercenaries' Blessings.
+     Presentation left: dynamic placement weights for barnacle/sea-mine traps, shrines, and brine coral
      (server-only spawn weights), miniboss burrow states, rowboat animation, encounter chest open-clip loot waits,
      and live checks of Cressie's pool leap, lantern handoff on death and cleanup on reload.
   3. Deferred niche crafting orbs: Resonator leftovers.
@@ -266,11 +270,10 @@
   (`ChestDaemonVaal*`: Spark, Flameblast, Firestorm, Caustic Arrow, Blade Vortex, Thrown Weapon, Volcanic Fissure).
 - **Done:** Vaal Temple Map vessels and the Exquisite Vessel implicit are placed, and their Vaal side-area boss is
   summoned ([status](../status/hideouts-and-maps.md)).
-- **Done:** the Vaalsmithed Firestorm, Caustic Arrow, Flameblast, Thrown Weapon and Spark daemons and the Of the Vaal
-  suffix's Blade Vortex daemon act ([status](../status/world.md), "Strongboxes").
-- **Start:** the one left -- Volcanic Fissure -- as the strongbox spell daemons are
-  (`StrongboxDaemonSpells.cs`).
-- **Done when:** the Vaalsmithed prefixes act.
+- **Done:** the Vaalsmithed Firestorm, Caustic Arrow, Flameblast, Thrown Weapon, Spark and Volcanic Fissure daemons and
+  the Of the Vaal suffix's Blade Vortex daemon act ([status](../status/world.md), "Strongboxes").
+- **Start:** check their look and timing against the game's (`StrongboxDaemonSpells.cs`).
+- **Done when:** the Vaalsmithed prefixes act as the client shows them.
 
 ### The Labyrinth
 
