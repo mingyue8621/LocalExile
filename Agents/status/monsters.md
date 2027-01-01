@@ -415,10 +415,21 @@
 - The Primal Viper's (Harvest devourer snake) spit trails chilled ground along its flight and leaves it where it
   ends, at an assumed 10% chill. On 3.29.3d the ground where a shot ended chilled the player; the trail along a
   shot's flight was not checked in the client.
+- The Burning Man heals itself, else a hurt ally within 45 cells (our range, not the client's; headless checks only).
+- Necromancers revive fallen monsters that they can raise (3.29.3d: four revived seen).
+  Docs: [11](../docs/protocol/11-skills.md) §6.
+- Monster Melee Splash hits the players and minions around the struck target (not checked in the client).
+- Berserking monsters grow faster, tougher, bigger and stronger as they lose Life
+  (3.29.3d: rare charge and body size seen; toughness and damage were not observed).
 - Nassar is targetable on spawn and re-entry in Reef. The Act 6 Brine King still has to emerge first.
 - Kaom: each wave lets one skull out of each of 10 spawners at his level 38 (the skill's rows give 13 from level 56
   and 16 from 68), the shut ones first, plus an archer and a fire add. The first wave was seen in the client
   (3.29.3d); the later waves were not run.
+- Hybrid Widow webs give spiders movement speed and phasing. On 3.29.3d the web art appeared and faded;
+  the speed and the phasing were checked headless only.
+- Soul Eater monsters eat dying allies' souls and summon Shackled Phantasms
+  (3.29.3d: grows and shrinks with souls, phantasm seen):
+  [14](../docs/protocol/14-monster-packs.md).
 - Mods can customize monster kits, queue actions, stagger monsters and apply timed or indefinite stats. Up to 64 mod
   stat sources can coexist per monster. Mod updates and clears preserve direct stat sources. All buff writers snapshot
   mod lists, reject inconsistent counts and respect the visual pool limit, and timed refreshes periodically discard
@@ -453,6 +464,9 @@
 - Map boss scaling covers multi-phase and barless bosses without double-dipping, plus T17 and Uber tier curves.
   Hostile monsters apply Monster.ot ailment penalties, 75% PDR cap, 2000%/min ES recharge, and phys-to-ele scaling.
   Minion attacks always hit, use ailment thresholds, keep +30% crit DoT multi, and carry across combat areas.
+- A web spider's web attach ropes the player with Webbed: 3 web ropes at most, 10 s, and walking away breaks them.
+  On 3.29.3d the attach line and the `spider_web_tether` debuff (1, then 2, 10 s) were seen; the lasting rope beam,
+  the ground decal, breaking it by walking and the slow were not seen.
 - League encounters: each area rolls every CoreLeagues mechanic at its WorldAreaLeagueChances chance as the client does
   (the HardMode rows in Ruthless, flagged in 0x1d), and modules place theirs after the packs.
   Anarchy: wild Rogue Exiles (5% in campaign and map areas), unique, with their
@@ -560,6 +574,8 @@
   Docs: [league encounters](../docs/game/league-encounters.md).
 - Mercenary ally-target buffs (Bastion Prismplate, Impenetrable Bastion, Steelskin Ally's guard) reach the owner and
   allies, and hostile duel Mercenaries get their gear defences (not checked live; `MercenaryCompanion.cs`).
+- Abberath's goat shamans give their damage reduction and added fire buff to a nearby monster, not to themselves, and
+  cast it only when one is near (headless checks only).
 - Ritual: maps and Act 2 campaign altars, waves, Tribute, Favour window, Vessels, Scarabs, Atlas, and Omens.
   Empty arenas and stranded survivors no longer hold the next altar locked (offline checks, live retest pending).
   Ritual excludes managed Harbinger and Betrayal actors/structures from capture and revival.
@@ -783,18 +799,22 @@
   `StatueFingerMageSpawner` statues awaken into Twisted Effigies on approach (`1_5_3`, `1_5_3b`, `1_5_8`, `2_10_2`).
   Utula (`5770`) plays `NPCTextAudio` 1435/1436, throws `SpectralThrowUtula`, and uses `UtulaRemoteSlam` (6781).
   Risen Matriarch (`5318`) uses `MatriachFireMortarZombie` (6660); Dishonoured Queen leaves burning ground arrows.
-  Tukohama keeps chasing and attacking at half life until the last Protection totem falls, then loses his shield.
+  Tukohama activates on entry with doors, marker-driven Rage, Sunder and Slam totems, and his half-life shield phase.
+  Abberath carries 49% remaining life to Phase 2 with exterior doors, retreat daemon, gauntlet and meteor AI targets.
+  Ryslatha spawns submerged beside her three parasite nests with caustic and egg daemons, emerging when all nests die.
+  The Beacon binds both TimerGears, MonsterTotemBeacon, campaign stone statues and up to three pirate captains.
   In the Reef, Nessa speaks while Tsoagoth is disguised. His emergence hits before the life bar opens. The
   fight includes both claw sweeps, moving warnings for cold cascades, a slowing Tidal Rush and three floods with a
   damaging tide.
   On the Act 6 rooftop, Shavronne channels over Brutus, supports him with a beam, lightning and tomes, then
   leaves her shield to cast volleys, pulses and marked teleports before possessing him. Brutus uses his
   empowered aura, melee, wall hooks, three tracking slam waves and a locked levitation landing.
-  Greust waits for both beasts, charges in a fixed line with Maim on hit and throws a spear that causes Bleeding.
+  Greust waits for both beasts and intro bandit waves, transitions via ChangeToStance1, and targets the Ralakesh actor.
   Below 75% life, his five-second Blessing reduces damage taken by 75% and enables a 12-spear barrage.
+  Gruthkul selects orb waves (6774-6777) and states by life band, casts orb daemons, and clears BearCracks on death.
 - Act 5 Kitava uses hand contacts for slams, swipes and debris, shows a gold bar during immunity, exposes the heart
   twice and destroys the Sign before [Sin's rescue](../docs/game/campaign/act5.md).
-- In [Act 7](../docs/game/campaign/act7.md), Maligaro's life bar returns after both Black Death and Fidelitas.
+- In [Act 7](../docs/game/campaign/act7.md), Maligaro seals doors, vanishes at 75/50% to emerge sub-bosses and returns.
 - Doedre: cauldron and effluent modes; Harvest curse zones centre on `DoedreArenaMiddle`; AI tuning provisional
   ([Act 8](../docs/game/campaign/act8.md)).
 - Erythrophagia (Phantasmagoria map boss) lays out her Vulnerability, Temporal Chains and Enfeeble curse zones

@@ -67,7 +67,9 @@ public static partial class Game
                 ? IncomingResourceDefences.AttributeLessTakenPct(e[Stat.Strength], e[Stat.Dexterity], e[Stat.Intelligence], strPer, dexPer, intPer)
                 : 0;
             double lessFactor = Math.Max(0, 1 - less / 100d);
-            double commonFinal = More(e, Stat.DamageTakenPlusPctFinal) * More(e, IncomingResourceDefences.TakenStat) * lessFactor;
+            double commonFinal = More(e, Stat.DamageTakenPlusPctFinal) * More(e, IncomingResourceDefences.TakenStat) *
+                lessFactor
+                * More(e, Stat.DamageTakenPlusPctFinalFromSoulEaterIfNotPlayer);
             double sane = Math.Max(0, 1 + e[IncomingResourceDefences.UnhingedSaneDamageFinal] / 100d);
             for (int i = 0; i < 5; i++)
             {
@@ -496,7 +498,8 @@ public static partial class Game
         int lowLife = MonsterOnLowLife(m) ? e[Stat.DamagePlusPctWhenOnLowLife] : 0;
         if (executioner > 0 || spiderDamage != 0 || lowLife != 0)
         {
-            int increased = e[Stat.DamagePlusPct] + e[Stat.PhysicalDamagePlusPct];
+            int increased = e[Stat.DamagePlusPct] + e[MonsterModEffects.FightDamagePlusPct] +
+                e[Stat.PhysicalDamagePlusPct];
             factor *= 100d + increased > 0 ? Math.Max(0, 100d + increased + executioner + spiderDamage + lowLife) / (100d + increased) : 0;
         }
         return factor == 1 ? rolled : rolled.Scale(factor);
@@ -1793,9 +1796,15 @@ public static partial class Game
             MercenaryRelicRegeneration.Remove(m);
             relicRecovery = null;
         }
+        MonsterSkills.LanternHeals.TryGetValue(m, out var lantern);
+        if (lantern is not null && lantern.Until <= now - seconds)
+        {
+            MonsterSkills.LanternHeals.Remove(m);
+            lantern = null;
+        }
         double recovery = 0, periodicRecovery = 0;
         if (seconds > 0 && (perMinute > 0 || flatPerMinute > 0 || Quantities.HasOverrides
-            || periodic > 0 || rejuvenation is not null || relicRecovery is not null))
+            || periodic > 0 || rejuvenation is not null || relicRecovery is not null || lantern is not null))
         {
             double from = now - seconds;
             FrostBombDebuffs.TryGetValue(m, out var frostBomb);
@@ -1817,6 +1826,10 @@ public static partial class Game
             if (!zealot && relicRecovery is { } relic)
                 recovery += relic.PerSecond * Math.Max(0, 1 + effects[Stat.LifeRegenerationRatePlusPct] / 100d)
                     * Integrate((first, last) => Math.Max(0, Math.Min(last, relic.Until) - Math.Max(first, relic.Since)));
+            if (!zealot && lantern is { } heal)
+                recovery += (double)m.MaxLife * heal.PerMinute / 6000
+                    * Math.Max(0, 1 + effects[Stat.LifeRegenerationRatePlusPct] / 100d)
+                    * Integrate((first, last) => Math.Max(0, Math.Min(last, heal.Until) - Math.Max(first, heal.Since)));
             if (m.PeriodicLifeRegenStarted is double start)
                 periodicRecovery = (double)m.MaxLife * periodic / 6000
                     * Integrate((first, last) => last > first

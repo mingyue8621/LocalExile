@@ -995,6 +995,8 @@ public static partial class Game
                 if (monsterBlocked)
                 {
                     blockedStun = OwnerStun(player, m, damage, mitigated, weapon.Melee, spell: false, critical, playerStats, ownPenetration,
+                        localStunReduction: weapon.LocalSources?.GetValueOrDefault(
+                            Stat.LocalStunThresholdReductionPlusPct) ?? 0,
                         weaponClass: weapon.ItemClass ?? "") with { Blocked = true };
                     if (MonsterBlockedDamagePct(m) is > 0 and var blockedPct)
                         ApplyMonsterBlockedDamageLocked(player, m, blockedPct, damage,
@@ -1045,7 +1047,10 @@ public static partial class Game
                 bool fortifiedThisHit = !fortified && (fortified = FortificationOnHitLocked(player, m, fortificationDamage,
                     weapon.Melee, playerStats, fortifySkill, random: null, movement: false, extraFortifyMs: overlordFortifyMs));
                 if (fortifiedThisHit) AfterFortificationGainLocked(player, playerStats);
-                stun = OwnerStun(player, m, damage, mitigated, weapon.Melee, spell: false, critical, playerStats, ownPenetration,
+                stun = OwnerStun(player, m, damage, mitigated, weapon.Melee,
+                    spell: false, critical, playerStats, ownPenetration,
+                    localStunReduction: weapon.LocalSources?.GetValueOrDefault(
+                        Stat.LocalStunThresholdReductionPlusPct) ?? 0,
                     weaponClass: weapon.ItemClass ?? "")
                     with { FortificationDamage = fortificationDamage, Fortified = fortifiedThisHit };
                 {
@@ -4389,9 +4394,9 @@ public static partial class Game
     public static int SkillRadius(Player player, IReadOnlyDictionary<uint, int> skillStats, bool spell, int effect,
         IReadOnlyDictionary<uint, int>? playerStats = null)
     {
-        var areaStats = SkillAreaStats(player, skillStats, effect, playerStats);
-        int Get(uint k) => areaStats.GetValueOrDefault(k);
-        return SkillArea.Radius(SkillArea.BaseRadius(SkillsFor(player).EffectId(effect), Get), Get, spell);
+        var areaStats = SkillAreaStatOverlay(player, skillStats, effect, playerStats);
+        Func<uint, int> get = areaStats.GetValueOrDefault;
+        return SkillArea.Radius(SkillArea.BaseRadius(SkillsFor(player).EffectId(effect), get), get, spell);
     }
 
     // A gem skill's secondary radius in cells (active_skill_base_secondary_area_of_effect_radius: Holy Sweep's hammers'

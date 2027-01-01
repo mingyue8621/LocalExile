@@ -234,6 +234,7 @@ public sealed class GameModule : IModule, IDisposable
         module.Lifetime.Own(Rules.CleanupGrantsOnUnload());
         module.Lifetime.Own(Rules.CleanupRuleActionsOnUnload());
         module.Lifetime.Own(global::Game.CleanupIntervalRulesOnUnload());
+        module.Lifetime.Own(MonsterModCatalog.HandOverHeld(global::Game.BerserkingModId));
         module.Lifetime.Own(ArenaBarriers.CleanupOnUnload());
         module.Lifetime.Own(Rules.CleanupMonsterRulesOnUnload());
         module.Lifetime.Own(Rules.CleanupGrantedSkillAurasOnUnload());
@@ -657,6 +658,9 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.PlayerEntered.Add(id, global::MaoKun.Enter);
         GameEvents.ObjectUse.Add(id, global::MaoKun.Use);
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::MaoKun.Area, global::MaoKun.Tick));
+        GameEvents.PlayerEntered.Add(id, global::WhakawairuaTuahu.Enter);
+        GameEvents.ObjectUse.Add(id, global::WhakawairuaTuahu.Use);
+        GameEvents.PlayerLeaving.Add(id, (player, _) => global::WhakawairuaTuahu.Leaving(player));
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::TwilightTemple.Area, global::TwilightTemple.Tick));
         // Act 6-10 dedicated campaign boss encounter controllers.
         global::Act6To8Encounters.Register(module);

@@ -391,6 +391,12 @@
   Essences, Voltaxic Sulphite deposits and Act 6–10 Smuggler's Caches spawn across Acts 1–10 (not checked live);
   `CampaignDoors` also spawns ordinary supported doors (such as `thinwall_door.ao`) in `MapWorldsDungeon`
   (checked live) and `MapAtlasDungeon` (not checked live).
+- Campaign league visuals, town props and Act 6–8 zone hazards: Breach Act 6 Coast barrier extras and Monastery
+  props (`OutdoorBrazierOff`, `AcolyteMeditateGather01..03`), Expedition Part 2 town doodads and `TownStash`,
+  Fellshrine Sanctum entrance blocker/markers, Act 7 Causeway dart traps, Act 8 pus bubbles and Act 6/8 secret
+  doors spawn across Acts 6–8 and Epilogue towns (checked live); Act 7+ Breach Hive wave count, Magic campaign
+  Abyss chests, indoor Smuggler's Caches and Bestiary wild beast-mod daemons are wired from 3.29 data (not checked
+  live).
 - HUD mission timers (S→C 0x163) and countdown timers (S→C 0x162): protocol encoders implemented and wired into
   Allflame lantern collapse (`Deepwater`) and Survivors stage countdowns (`Generic`); not yet checked live.
 - Life-0 `0x2bb` dead-pose bytes and `0x2bc` updates for shrines, ground effects and beams (not checked live).
@@ -750,7 +756,7 @@
   Map Hives: burnable wall rings and rifts within reach of the arrival, a burning aura and zone sound, hunting waves,
   loot held to the end; the defence HUD (Ailith, waves) and dissolving corpses in Hives and the Fortress.
   Unstable Breach wave counts and pack rarity are calibrated from official runs. Waves move outward as the ring grows,
-  and kills advance the bar by experience and rarity. Stabilising always releases its final rares (2, or 4 with Clawed
+  and kills advance the bar by experience and rarity. Stabilising always releases its final rares (4, or 6 with Clawed
   Open), and the Breach closes after them; killing them can summon Vruun and three Flesh Bells.
   The hand stays after the ring closes and stacked loot falls around the player. Ring, boss and payout timings
   are estimates for 3.29 based on 3.30 captures.

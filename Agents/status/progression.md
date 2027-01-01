@@ -775,6 +775,7 @@
   unlock in the save; switching is free.
   All 13 Bloodlines' combat notables work (including Chaos, Olroth, Saresh, Velka, Farrul's Will beast-spectre
   presences/modifiers and Breachlord's Cryogenesis); Velka crab-arm/bar UI and Delirious insanity visuals remain.
+  Descendancy nodes keep their stats under alternate primary ascendancy families (Chaos checked live under Phrecia).
   Docs: [ascendancies](../docs/game/ascendancies.md).
 
 ## 尚未实现

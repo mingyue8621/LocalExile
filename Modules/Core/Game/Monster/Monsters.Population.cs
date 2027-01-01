@@ -158,7 +158,6 @@ public static partial class Game
         bool maoKunEncounter = layout.Id == MaoKun.Area && MaoKun.FindRoom(layout.Level?.RoomObjects) is not null;
         bool twilightTemple = layout.Id == TwilightTemple.Area && TwilightTemple.Plan(layout.Level?.RoomObjects).Length > 0;
         var quests = QuestsOf(player);
-        bool useWetlandsFallback = false;
         // A boss a quest brings (an NPC that turns into it, a second form, an object's use: Quests.QuestSpawned) is not
         // placed with the area.
         var vinktar = layout.Id == VinktarSquare.Area ? VinktarSquare.Plan(layout.Level) : null;
@@ -175,7 +174,7 @@ public static partial class Game
             && !(taxEncounter && DeathAndTaxes.IsAvatar(v.Id))
             && !(maoKunEncounter && v.Id == MaoKun.Boss)
             && !(twilightTemple && TwilightTemple.IsBoss(v.Row))
-            && (!quests.QuestSpawned(layout.Id, v.Id) || useWetlandsFallback && v.Id == RyslathaEncounter.Boss);
+            && !quests.QuestSpawned(layout.Id, v.Id);
         // A boss's later form (Abberath2, Shakari2, Malachai's second form, The Depraved Trinity) comes with its fight.
         area = AreaPopulation.LaterForms(area, row => Monsters.Find(row.ToString()) is { } v ? (v.Id, v.Name) : null);
         // Device-recipe phases hold the last WorldAreas boss (Maven's Nucleus, Sirus, Atziri) until the first wave is dead.
@@ -285,13 +284,8 @@ public static partial class Game
                 && Monsters.Find(form.Next) is { } formVariety)
                 laterForms[formVariety.Row] = cell;
         var nests = new List<AreaPopulation.Spawn>();
-        if (layout.Id == RyslathaEncounter.Area && quests.FormsAfter(layout.Id, RyslathaEncounter.Nest).Count > 0)
-        {
-            if (RyslathaEncounter.Place(points, walkable, nests) is { } arena)
-                laterForms[Monsters.Find(RyslathaEncounter.Boss)!.Row] = arena;
-            else
-                useWetlandsFallback = true;
-        }
+        if (layout.Id == RyslathaEncounter.Area)
+            RyslathaEncounter.Place(points, walkable, nests);
         var mapMods = MapModsOf(player);
         var scale = mapMods?.Packs ?? new AreaPopulation.PackScale(Size: 1);
         // Alluring side areas promote normal packs without demoting rare packs or the boss.
@@ -460,6 +454,10 @@ public static partial class Game
                 }
             }
         }
+        // The area's own bosses, taken before the map mod passes below. Uniques that map mods add are not twinned,
+        // whether a mod's extra pack brought them (AdditionalSource) or MapStatMonsters.Apply adds them later.
+        List<AreaPopulation.Spawn> ownBosses = mapMods?.Get(Stat.MapSpawnTwoBosses) > 0
+            ? spawns.Where(s => s.Rarity == MonsterRarity.Unique && s.AdditionalSource is null).ToList() : [];
         if (isMapArea) spawns = MapAllflame.ReplacePacks(spawns, mapMods, player.Seed,
             (x, y) => x >= 0 && y >= 0 && x < layout.GridW && y < layout.GridH && layout.WalkableFor(x, y, 0) && !layout.InFeatureArea(x, y), notes);
         // "Area is inhabited by …" and "Area contains …" map stats (MapInhabitants, AdditionalMonstersFromMapStats).
@@ -469,7 +467,7 @@ public static partial class Game
         if (isMapArea) spawns = MapSynthesisPacks(spawns, mapMods, player.Seed,
             (x, y) => x >= 0 && y >= 0 && x < layout.GridW && y < layout.GridH && layout.WalkableFor(x, y, 0) && !layout.InFeatureArea(x, y));
         // Twinned doubles the area's own bosses, not the shrines' Atlas guards.
-        spawns = WithTwinBosses(spawns, mapMods).ToList();
+        spawns = WithTwinBosses(spawns, mapMods, ownBosses).ToList();
         if (AreaTransitionCatalog.IsVaalSideArea(layout.Hash) && mapMods != null)
             global::VaalSideAreas.Populate(spawns, mapMods, area.Bosses, MapRunOf(player)?.Area.Level ?? 1,
                 player.Seed, layout);

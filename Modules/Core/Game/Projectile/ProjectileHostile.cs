@@ -795,8 +795,11 @@ public static partial class Game
             if (ice.ContactArea is { } cone)
                 profile = profile with { ContactArea = cone with { RequiresEnemyHit = true,
                     Radius = cone.Radius * (effects.AreaScaleFactor > 0 ? effects.AreaScaleFactor : 1) } };
-            coneDamage = a.Damage.Convert(new DamageConversion().AddSkill(DamageType.Physical, DamageType.Cold, 100));
-            a = a with { Damage = a.Damage.Convert(new DamageConversion().AddSkill(DamageType.Physical, DamageType.Cold,
+            coneDamage = MonsterModEffects.ConvertHit(a.Damage, new DamageConversion().AddSkill(DamageType.Physical,
+                DamageType.Cold, 100));
+            a = a with { Damage = MonsterModEffects.ConvertHit(a.Damage,
+                new DamageConversion().AddSkill(DamageType.Physical,
+                DamageType.Cold,
                     Own(Stat.SkillPhysicalDamagePctToConvertToCold))) };
         }
         if (nativeEffect == IncursionWaterVortex)
@@ -1906,7 +1909,7 @@ public static partial class Game
         return shot.Attack with
         {
             Damage = damage.Scale(multiplier),
-            Debuffs = shot.Attack.Effect == ExileEnsnaringArrow
+            Debuffs = TethersThePlayer(shot.Attack.Effect)
                 ? shot.Attack.Debuffs.Where(debuff => debuff.Row != BuffRows.Find("tethered_debuff")).ToArray() : shot.Attack.Debuffs,
             AreaRadius = isArea ? areaRadius : shot.Attack.AreaRadius,
             ProjectileFormCriticalIncreasePct = projectile.Form == 0 ? 0 : shot.SecondFormCriticalIncreasePct,
@@ -1921,7 +1924,7 @@ public static partial class Game
         return shot.Attack with
         {
             Damage = damage.Scale(multiplier),
-            Debuffs = shot.Attack.Effect == ExileEnsnaringArrow
+            Debuffs = TethersThePlayer(shot.Attack.Effect)
                 ? shot.Attack.Debuffs.Where(debuff => debuff.Row != BuffRows.Find("tethered_debuff")).ToArray() : shot.Attack.Debuffs,
             AreaRadius = radius,
             ProjectileFormCriticalIncreasePct = 0,
