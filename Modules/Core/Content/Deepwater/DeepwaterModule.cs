@@ -147,6 +147,7 @@ public sealed partial class DeepwaterModule : IModule
         DeepwaterClientCalls.Log = module.Log;
         string id = module.Manifest.Id;
         GameEvents.ItemEnchantingQuery.Add(id, DeepwaterDucats.Enchantings);
+        GameHooks.MonsterSpawned.Add(id, DeepwaterMonsters.ShieldPhantasm);
         module.Lifetime.Own(Quests.Register(id, [new DeepwaterQuests()]));
         // The league monsters' more life (DeepwaterLifeScalingPerLevel) and Cursed Ducat toughness more life, as Harvest's grove monsters.
         module.Lifetime.Own(MonsterModEffects.HandOverMore([DeepwaterMonsters.LevelMoreLife, DeepwaterCursedDucats.CursedMoreLife], []));
@@ -210,12 +211,12 @@ public sealed partial class DeepwaterModule : IModule
                         {
                             isEnded = existing.Phase == DeepwaterRun.RunPhase.Ended;
                             isController = !isEnded && existing.ControlsLanterns(modPlayer.Character);
-                            isOwner = !isEnded && modPlayer.Character.Equals(existing.Owner, StringComparison.OrdinalIgnoreCase);
+                            isOwner = !isEnded && Saves.SaveNames.Equals(modPlayer.Character, existing.Owner);
                         }
                         else
                         {
                             string expectedOwner = PlanOf(instance.Map)?.Owner ?? modPlayer.Character;
-                            isController = isOwner = modPlayer.Character.Equals(expectedOwner, StringComparison.OrdinalIgnoreCase);
+                            isController = isOwner = Saves.SaveNames.Equals(modPlayer.Character, expectedOwner);
                         }
                     }
                 }
@@ -314,6 +315,7 @@ public sealed partial class DeepwaterModule : IModule
         });
         GameEvents.AreaTick.Add(id, GameEvents.Always(async (player, _) =>
         {
+            DeepwaterAltars.State(player);
             await DeepwaterBuffs.Tick(module, player);
             await DeepwaterUpgrades.TickAdrenaline(module, player);
             await DeepwaterProgression.TickQuestPickups(player);
@@ -337,6 +339,7 @@ public sealed partial class DeepwaterModule : IModule
             await DeepwaterExtraction.Tick(module, player, run, failRun);
             await DeepwaterVelka.Tick(module, player, run);
             await DeepwaterSpawners.Tick(module, player, run);
+            await DeepwaterTraps.Tick(module, player, run);
             await TickAutoLantern(module, player, run);
         }));
         // Flag loot before inventory insertion so it cannot merge into a secured stack.
@@ -425,7 +428,7 @@ public sealed partial class DeepwaterModule : IModule
         // The Blessings of the Deep: modifiers like passives', and right-click removable.
         GameEvents.PlayerModifiers.Add(id, DeepwaterAltars.Modifiers);
         GameEvents.BuffCancel.Add(id, (player, buff) => DeepwaterAltars.Cancel(module, player, buff));
-        // A refused move leaves the player here: an icon an altar changed meanwhile is sent again.
+        // A refused move leaves the player here: the icons and stats of what an altar changed meanwhile are sent again.
         GameEvents.TransferFailed.Add(id, player => DeepwaterAltars.Show(module, player));
         // The Blessings of the Deep turn common currency into rarer as it drops.
         GameEvents.GroundItemPreparing.Add(id, DeepwaterAltars.Convert);

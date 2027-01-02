@@ -979,6 +979,7 @@
   flags (`0x04`/`0x08`/`0x20`/`0x40`) + `0x00bf` Map Device blocked-rect, Unique `FlavourText` HASH16, `SkillGem`
   `+0x40`, `WorldItem` `InteractionAction = 1`, and Mageblood `0x0263` `0x04b3`.
 - Harvest `0x0276`, `0x0072` source cell, Tainted full sockets, Runegraft refund. [13](../docs/protocol/13-items.md)
+- A spent Shift-used currency cell rolls over: backpack, or a usable stash tab. [13](../docs/protocol/13-items.md)
 
 ## Not working yet
 

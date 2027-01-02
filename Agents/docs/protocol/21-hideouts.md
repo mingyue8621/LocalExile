@@ -170,8 +170,9 @@ instance + 8, so its +0xd068 is +0xd070:
 The Atlas Skill Points panel (`0x1409938b0`) and Kirac's shop (`0x140755a00`) count every +0xd070 node as an Atlas
 Objective (size at +0xd080, out of the `AtlasNode.__col29` rows), so the server puts only `__col29` nodes (the 100
 regular maps) in +0xd070; a unique or Nightmare map there showed "107/100". Unique and Nightmare Maps lines count
-+0xd030 instead (`IsUniqueMap`, `__col36`). The Vault Pass count (0x012a `mapCompletionCount`) sends the same
-`__col29` count, out of `BattlePasses.MapCompletionCount` (100).
++0xd030 instead (`IsUniqueMap`, `__col36`), so the server's unique map points count the completed unique nodes. The
+Vault Pass count (0x012a `mapCompletionCount`) sends the same `__col29` count, out of
+`BattlePasses.MapCompletionCount` (100).
 
 The Atlas module (`AtlasProgress.cs`) saves completed, bonus-completed, Maven-witnessed, Memory Line, and Shaped Region
 state per character. Area entry sends one filled 0x1a3 with the 0x3d presets, before 0x21, followed by 0x1a4 replays
@@ -1121,8 +1122,10 @@ the exported SulphiteEnrage rows do not disclose the official daemon's radius or
   joined north/south by bits 0x10/0x40 of each cell's biome/connections byte.
   This block was accepted by the real client's parser and generated Delve_Main seed 1 successfully.
   The native level includes a hub subarea as well as the mine rooms.
-  Arrival must use the mine's `delvemine_areatransition_v01_01_area_transition.ao`, not the copied hub gate.
-  That mine-side gate leads back to Delve_Hub; normal arrival places the character beside the matching return gate.
+  In the Mine biome, arrival must use the mine's `delvemine_areatransition_v01_01_area_transition.ao`, not the
+  copied hub gate. Outside that biome a gate the server has to add uses the hub entrance model.
+  It also does so outside the start cell, or when the start cell has no node or cannot be read.
+  The mine-side gate leads back to Delve_Hub; normal arrival places the character beside the matching return gate.
   Real-client checks covered hub entry, walking inside the mine and returning to the hub.
   Geometry still comes from the client's capture (`live.ps1 -Walkmaps`), not the server level generator.
   This is a fixed initial terrain block; chart-driven route selection, Crawler movement, darkness, encounters,
@@ -1204,7 +1207,9 @@ the exported SulphiteEnrage rows do not disclose the official daemon's radius or
   - `C→S 0x0075` (12 bytes: `u32 BE inventoryId`, `u32 BE itemId`, `u16 BE nodeHash16`) and `C→S 0x0076` (17 bytes: `u32 BE typeHash`, `u32 BE inventoryId`, `u16 BE tabIndex`, `u16 BE subIndex`, `u8 flags`, `u16 BE nodeHash16`) apply currency items to Atlas nodes.
     The 3.29.3d client sends `0x0075` for a carried Scrying Orb and for consecutive applications from a carried Orb of Scouring stack while Shift is held. The type-based form has no individual Scrying Orb origin.
     The ScryingOrb item component carries its source WorldAreas HASH16 as a little-endian u16 (reader `0x14250a320`). The destination comes from the Atlas click. An Orb of Scouring removes the connection from either endpoint.
-  - `Rulesets.dat` row `99` (`AtlasPrimordialBossInfluenceRules`, `0x141750170` / `0x141e4c7e0`): `S→C 0x001f` + `S→C 0x02c9` sub-id `0` carries 6 lists of `(u8 count, count × (u16 LE Mods.HASH16, compact-int stat values))` for the Primordial Altar HUD tracker.
+  - `Rulesets.dat` row `99` (`AtlasPrimordialBossInfluenceRules`, `0x141750170` / `0x141e4c7e0`):
+    `S→C 0x001d` header + pre-`0x0021` `S→C 0x02c9` sub-id `0` carries 6 lists of
+    `(u8 count, count × (u16 LE Mods.HASH16, compact-int stat values))` for the Primordial Altar HUD tracker.
   - Eldritch Altars (`TangleAltar` / `CleansingFireAltar`): area stat `0x2a03` (`map_atlas_primordial_boss_influence`: `1` Tangle, `2` Cleansing Fire, `0x140c78279`) chooses frame art; altar choices sit in `0x02bb` `BaseData` (`0x140c78140`: 12 `int32[]` keys, `values[0] = Mods.HASH32`, `values[1..] = statValues`); clicking the altar from any distance opens its choice UI (`0x140cafac0` → `0x140c7b170`, no range test) and clicking an option sends `C→S 0x028e` (7 bytes, `0x141f96e50`: `u32 BE altarEntityId`, `u8 choice` `1|2`), which the server accepts from any distance. The Memory Altar (`Memories_of_Zana/MemoryAltar`) has its own UI (`0x140c9c500`) that reads only `0xa65b6ae2` (top, choice 1) and `0xde45464e` (bottom, choice 2), with the same values; with other keys both halves show no text.
   - `S→C 0x007b` Atlas/device screens (`0x142169dd0`): kind `0x42` (`MemoryLinesMapDeviceScreen`, `0x140dcba80`, `C→S 0x0297`), kind `0x52` (`MavenInvitationMapDeviceScreen`, `0x140dcbb20`, `u8 invSlot 0..10`, `C→S 0x0298`), and kind `0x1e` (`KiracMissionUI`, no-op in 3.29 — Kirac missions are replaced by Astrolabe Shaped Regions via `0x01a3` `0x10`, while `KiracLevels` drives Kirac's shop level/reroll at `0x140755a00`).
   - In 3.29, `S→C 0x02c9` row 112 (`MavenBossFightRules`, `0x141731a60`) sub-id 0 carries a state byte

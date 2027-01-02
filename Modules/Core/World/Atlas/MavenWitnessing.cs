@@ -259,7 +259,7 @@ public static class MavenWitnessing
         public volatile bool DeviceCreated;
         public (int X, int Y) LootAt;
         // Who has had the completion's flags or the claim's: locked on itself (the completion and the claim both add).
-        public readonly HashSet<string> CompletedPeers = new(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> CompletedPeers = new(Saves.SaveNames);
         public byte AreaLevel = 73;
         // When the last wipe was announced: the last two deaths of a party can both see nobody alive.
         public double WipeAnnouncedAt = double.NegativeInfinity;
@@ -803,7 +803,7 @@ public static class MavenWitnessing
         if (player.Layout.Id == MavenHubAreaId)
         {
             var run = global::Game.MapRunOf(player);
-            bool owner = run is null || string.Equals(run.Owner, CharacterName(player), StringComparison.OrdinalIgnoreCase);
+            bool owner = run is null || Saves.SaveNames.Equals(run.Owner, CharacterName(player));
             // A state whose first entry has not decided the fight yet counts as none.
             bool isVoid = CrucibleStates.TryGetValue(player.Instance, out var st) && st.Initialized
                 ? st.Fight?.IsVoid == true
@@ -830,6 +830,20 @@ public static class MavenWitnessing
 
     // ---- Kirac open_maven_invitation → 0x7b 0x52 + MavenInvitations slot 0..10 ---------------------------------------
 
+    const string InvitationWindow = "maven-invitation";
+
+    internal static void RegisterInvitationSlots(string owner)
+    {
+        const byte row = PlayerInventories.MavenInvitations;
+        // Kirac supplies the whole row. Allow crafting in the invitation window, but never a pickup or swap.
+        GameEvents.InventoryPick.Add(owner, (_, pick) =>
+            Task.FromResult(PlayerInventories.Row(pick.InventoryId) == row));
+        GameEvents.InventoryPlacementRefusal.Add(owner, placement => placement.Row == row
+            ? "Kirac supplies the invitation" : null);
+        GameEvents.RowHoldsItems.Add(owner, (player, source) => source == row
+            && (player.ModuleWindow != InvitationWindow || player.Trade is not null || player.Sale is not null));
+    }
+
     /// <summary>Handles Kirac's <c>DispatchRulesetEvent("open_maven_invitation &lt;FightId&gt;")</c>:
     /// ensures the invitation item sits in <c>PlayerInventories.MavenInvitations</c> slot <c>0..10</c> and opens the
     /// native Maven Invitation Map Device screen (<c>S→C 0x007b</c> kind <c>0x52</c>, <c>u8 invSlot</c>) so Activate
@@ -851,16 +865,21 @@ public static class MavenWitnessing
 
         byte slot = (byte)Math.Clamp(fight.Slot, 0, 10);
         var items = ItemsOf(player);
-        var existing = items.Items(PlayerInventories.MavenInvitations).FirstOrDefault(i => i.X == slot);
-        if (existing is null)
+        var (talkingTo, window) = (player.TalkingTo, player.ModuleWindow);
+        const byte row = PlayerInventories.MavenInvitations;
+        var created = Saves.Atomically(() => items.Items(row).Any(i => i.X == slot)
+            ? null : items.Add(row, slot, 0, ItemCatalog.Create(type)));
+        if (created is not null)
         {
-            var created = items.Put(PlayerInventories.MavenInvitations,
-                new InventoryItem(items.NewItemId(), slot, 0, ItemCatalog.Create(type)));
             await Send(player, InstanceItems.InventoryChange(
-                PlayerInventories.InventoryId(PlayerInventories.MavenInvitations),
-                items.NextRevision(PlayerInventories.MavenInvitations), [], [created]),
+                PlayerInventories.InventoryId(row),
+                items.NextRevision(row), [], [created]),
                 $"0x00bf MavenInvitations slot {slot}: placed {type.Name} ({fight.Id})");
         }
+        if (player.Closed || player.LeavingArea || player.TalkingTo != talkingTo || player.ModuleWindow != window)
+            return true;
+        player.ModuleWindow = InvitationWindow;
+        player.ModuleWindowAnchor = null;
         await Send(player, InstanceWaypoints.OpenUi(MavenInvitationUiKind, slot),
             $"0x007b open MavenInvitationMapDeviceScreen (kind 0x52, slot {slot} {fight.Id})");
         return true;
@@ -1604,7 +1623,7 @@ public static class MavenWitnessing
             await global::Game.SpawnNpc(player, observer, at.X, at.Y, 0f);
         }
 
-        if (!state.Started && (run is null || string.Equals(run.Owner, CharacterName(player), StringComparison.OrdinalIgnoreCase)))
+        if (!state.Started && (run is null || Saves.SaveNames.Equals(run.Owner, CharacterName(player))))
             await PrepareCrucibleBosses(player, state);
         else if (!state.Completed)
             await RestoreStasisPods(player, state);
@@ -1622,7 +1641,7 @@ public static class MavenWitnessing
         if (!state.Completed && state.Started) return true;
 
         var run = global::Game.MapRunOf(player);
-        if (run is not null && !string.Equals(run.Owner, CharacterName(player), StringComparison.OrdinalIgnoreCase))
+        if (run is not null && !Saves.SaveNames.Equals(run.Owner, CharacterName(player)))
         {
             await PlayerOf(player).Tell(state.Completed
                 ? "Only the map owner can claim the Maven's Crucible rewards."
@@ -2727,6 +2746,11 @@ public static class MavenWitnessing
     internal static async Task ConsumeInvitationWitnesses(Player player, MapDevice.OpenMap map)
     {
         if (map.Area.Id != MavenHubAreaId || PlannedFightOf(map.ContentData) is not { } plan) return;
+        if (player.ModuleWindow == InvitationWindow)
+        {
+            player.ModuleWindow = null;
+            player.ModuleWindowAnchor = null;
+        }
         var (fight, bosses) = plan;
         Console.WriteLine($"[maven] {player.Connection.Remote} opened {fight?.Id ?? "Atlas"}: "
             + $"arena bosses {string.Join(", ", bosses)}");
@@ -2819,7 +2843,7 @@ public static class MavenWitnessing
                 try
                 {
                     string peerName = CharacterName(peer);
-                    if (!string.IsNullOrEmpty(owner) && string.Equals(owner, peerName, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(owner) && Saves.SaveNames.Equals(owner, peerName))
                         ownerPresent = true;
                     var lqfs = peer.Character.LeagueQuestFlags;
                     bool firstClear = fight is { CompleteLeagueFlag: > 0 } && !lqfs.Contains(fight.CompleteLeagueFlag);

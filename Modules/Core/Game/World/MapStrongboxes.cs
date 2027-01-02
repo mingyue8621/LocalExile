@@ -90,6 +90,22 @@ public static partial class MapStrongboxes
         public readonly Dictionary<int, (int Cycle, CorpseExplosion Spell)> Explosions = [];
     }
     static readonly Store<InstanceState, Area> Areas = new();
+
+    /// <summary>True while any strongbox in the instance is active (Phase 1) or has pending corpse explosions, so
+    /// shared corpse cleanup leaves nearby bodies for Revive and StrongboxCorpseExplode.</summary>
+    internal static bool HasActiveEncounter(Player player)
+    {
+        if (player.Instance is not { } instance || !Areas.TryGetValue(instance, out var area)) return false;
+        if (!area.Gate.Wait(0)) return true;
+        try
+        {
+            return area.Explosions.Count > 0 || (area.Boxes is { } boxes && boxes.Any(b => b.Phase == 1));
+        }
+        finally
+        {
+            area.Gate.Release();
+        }
+    }
     static readonly Store<Player, HashSet<uint>> Presented = new();
 
     // Must be called while holding area.Gate: deserializes saved boxes and seeds Shown from live area objects so
@@ -1037,7 +1053,7 @@ public static partial class MapStrongboxes
     // authority against the original instance even after a walk-up or a module reload.
     static bool CanUse(Player player, Area area, Box box) => !box.MapOwnerOnly ||
         MapRunOf(player)?.Owner is { Length: > 0 } owner && Areas.TryGetValue(player.Instance, out var current)
-        && current == area && string.Equals(owner, CharacterName(player), StringComparison.OrdinalIgnoreCase);
+        && current == area && Saves.SaveNames.Equals(owner, CharacterName(player));
 
     static Task OwnerRequired(Player player) => Send(player, InstanceChat.ChatLine("You must be the map owner to do this."),
         "0x0017 strongbox requires owner");
@@ -1506,11 +1522,13 @@ public static partial class MapStrongboxes
     {
         if (player.Closed || player.LeavingArea || await EnsureAreaAsync(player) is not { Boxes: { } boxes } area) return;
         if (area.Zones.Count > 0 || ZoneShare.TryGetValue(player, out var share) && share.Dps > 0
-            || Game.HasGroundContact(player, Game.GroundContactSource.Strongbox)) TickZones(player, area);
+            || Game.HasGroundContact(player, Game.GroundContactSource.Strongbox)) await TickZones(player, area);
+        if (retired || player.Closed || player.LeavingArea) return;
         if (!boxes.Any(b => b.Phase == 1)) return;
         await area.Gate.WaitAsync();
         try
         {
+            if (retired || player.Closed || player.LeavingArea) return;
             foreach (var waiting in area.Boxes!.Where(b => b.Phase == 1).ToArray())
             {
                 bool weylamCleared = waiting.WeylamGuards is { } pirates && !pirates.Any(id =>

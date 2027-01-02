@@ -386,6 +386,9 @@
 - The map's Consuming Phantasm chases, bursts and leaves shocking lightning ground (in-game: only the ground seen).
 - Monsters with `monster_ground_tar_on_death_base_area_of_effect_radius` (and its slow and duration stats) leave
   Tarred Ground on death, even when the killing blow destroys the corpse; no-reward types do not.
+- Shield Charges of monsters, spectres and mercenaries lower the stun threshold by distance; a monster's can also
+  deny the stun (headless checks only: the distance rule, spectre and mercenary charge hits, Lucius's queued charge,
+  and an attack's reduction on hits by and on minions, its denial on hits by minions).
 - Monster skills repeat, leave ground, spring traps at timeout, cast on hits and cyclone contact, and apply Enrage buffs
   (headless checks only).
   Docs: [11](../docs/protocol/11-skills.md) §6, [14](../docs/protocol/14-monster-packs.md).
@@ -430,6 +433,8 @@
 - Soul Eater monsters eat dying allies' souls and summon Shackled Phantasms
   (3.29.3d: grows and shrinks with souls, phantasm seen):
   [14](../docs/protocol/14-monster-packs.md).
+- Ancient Sculptor (the four Bazaar areas) wakes its two large statues at half life; they stand on their spawners until
+  then (3.29.3d: no stone statue left on a pedestal once its monster stands; their walk and attacks not checked).
 - Mods can customize monster kits, queue actions, stagger monsters and apply timed or indefinite stats. Up to 64 mod
   stat sources can coexist per monster. Mod updates and clears preserve direct stat sources. All buff writers snapshot
   mod lists, reject inconsistent counts and respect the visual pool limit, and timed refreshes periodically discard
@@ -800,6 +805,7 @@
   Utula (`5770`) plays `NPCTextAudio` 1435/1436, throws `SpectralThrowUtula`, and uses `UtulaRemoteSlam` (6781).
   Risen Matriarch (`5318`) uses `MatriachFireMortarZombie` (6660); Dishonoured Queen leaves burning ground arrows.
   Tukohama activates on entry with doors, marker-driven Rage, Sunder and Slam totems, and his half-life shield phase.
+  Both Abberath arena entrances land players beyond the doors that close on engagement.
   Abberath carries 49% remaining life to Phase 2 with exterior doors, retreat daemon, gauntlet and meteor AI targets.
   Ryslatha spawns submerged beside her three parasite nests with caustic and egg daemons, emerging when all nests die.
   The Beacon binds both TimerGears, MonsterTotemBeacon, campaign stone statues and up to three pirate captains.
@@ -809,6 +815,7 @@
   On the Act 6 rooftop, Shavronne channels over Brutus, supports him with a beam, lightning and tomes, then
   leaves her shield to cast volleys, pulses and marked teleports before possessing him. Brutus uses his
   empowered aura, melee, wall hooks, three tracking slam waves and a locked levitation landing.
+  The avatars of Ralakesh only chase players inside the Fortress Encampment.
   Greust waits for both beasts and intro bandit waves, transitions via ChangeToStance1, and targets the Ralakesh actor.
   Below 75% life, his five-second Blessing reduces damage taken by 75% and enables a 12-spear barrage.
   Gruthkul selects orb waves (6774-6777) and states by life band, casts orb daemons, and clears BearCracks on death.

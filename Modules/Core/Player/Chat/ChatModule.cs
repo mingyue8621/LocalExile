@@ -40,7 +40,7 @@ public sealed class ChatModule : IModule
 sealed class ChatService : IDisposable
 {
     readonly ChatServer _local = new(IPAddress.Loopback, 0);
-    readonly ConcurrentDictionary<string, ChatSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, ChatSession> _sessions = new(Saves.SaveNames);
     readonly ConcurrentDictionary<Player, ConcurrentDictionary<byte, Item>> _linked = new();
     // The remote chat server has no headcount query. Count distinct speakers heard on the global channel in a rolling
     // window instead: that is the currently active crowd, shown in chat with an honest label.
@@ -278,9 +278,9 @@ sealed class ChatService : IDisposable
                 if (space <= 0 || text[(space + 1)..].Trim() is not { Length: > 0 } whisper) break;
                 int start = text.Length - text[(space + 1)..].TrimStart().Length;
                 var (finalWhisper, finalLinks) = ChatWire.ExpandNamedLinks(whisper, chat.Links, prefix + start, namedLinks);
-                string targetName = text[..space];
+                string targetName = OnlineName(text[..space]);
                 if (InGame.Keys.FirstOrDefault(c => c.Listed && !c.Closed && !c.LeavingArea
-                    && string.Equals(CharacterName(c), targetName, StringComparison.OrdinalIgnoreCase)) is { } target)
+                    && Saves.SaveNames.Equals(CharacterName(c), targetName)) is { } target)
                 {
                     var ownItems = OwnLine(finalLinks, linked, finalWhisper, prefix + start);
                     string targetLabel = CharacterName(target);
@@ -324,7 +324,7 @@ sealed class ChatService : IDisposable
             ?? (_sessions.TryGetValue(toCharacter, out var session) && session.Player is { Closed: false, LeavingArea: false }
                 ? session.Player
                 : InGame.Keys.FirstOrDefault(c => c.Listed && !c.Closed && !c.LeavingArea
-                    && string.Equals(CharacterName(c), toCharacter, StringComparison.OrdinalIgnoreCase)));
+                    && Saves.SaveNames.Equals(CharacterName(c), toCharacter)));
         if (target is not { Closed: false, LeavingArea: false, Connection.Outbox: { } outbox }) return;
         if (IsIgnored(target, responder.Character.Account ?? fromCharacter)) return;
         try

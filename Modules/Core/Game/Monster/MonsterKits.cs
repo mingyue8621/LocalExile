@@ -88,7 +88,8 @@ public static class MonsterKits
             // Its rig has no clip for the row the client asks for, and it has something else to fight with: the action
             // class then dereferences the null clip and the client goes down with it (live 2026-12-03, the Solaris
             // Champion's Spark and the Harbour Bridge guardian's trigger cascade).
-            || BossKits.DropsUnplayableAnimationRow(catalog, variety, effect))
+            || BossKits.DropsUnplayableAnimationRow(catalog, variety, effect)
+            || BossKits.IsMissingTransitionable(variety, effect))
             return true;
         if ((effect != EyeSpawnerFleshCall && catalog.HasType(effect, "Triggered")) || catalog.HasType(effect, "RemoteMined"))
             return true;

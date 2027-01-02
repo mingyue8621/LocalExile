@@ -148,6 +148,7 @@ public static partial class Game
             // A row its .act has no clip for: the client dereferences the null clip (BossKits
             // .IsUnplayableAnimationRow). A spectre is a player minion, so it takes the player's game down with it.
             || (variety is not null && BossKits.IsUnplayableAnimationRow(catalog, variety, effect))
+            || (variety is not null && BossKits.IsMissingTransitionable(variety, effect))
             || catalog.HasType(effect, "Triggered") || catalog.HasType(effect, "RemoteMined"))
             return false;
         foreach (var stat in catalog.EffectStats(effect, 1))

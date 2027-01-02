@@ -3156,7 +3156,11 @@
 - Native keystone damage shifts, charge replacement and Ward rules have server consumers.
 - Hostile ground debuffs shift damage over time before the destination resistance. Elemental ground uses the ordinary
   Energy Shield and Mana-before-Life rules, including Eldritch Battery, Divine Flesh and Lightning-specific mana
-  mitigation. Legacy chaos ground uses the chaos resource path.
+  mitigation. Legacy chaos ground uses the chaos resource path. Map/monster, Essence, Strongbox, and Shrine hostile
+  grounds emit single-winner `ground_fire_burn` (166), `ground_ice_chill` (168), and `ground_lightning_shock` (232)
+  buffs with `*_ground_effect_on_self_+%` scaling, non-stacking ground chill/shock, and no duplicate generic icons
+  (live-verified on 3.29.3d DX12 at `2dfacb5a84` for `ground_fire_burn` 166, `ground_ice_chill` 168 + immunity, and
+  `ground_lightning_shock` 232).
 
 - Limit-exempt hexes keep their own expiry and source when the same caster applies a regular hex.
 - Cursed and ignited kill effects use the accepted hit and corpse state. Retained hexes support Asenath's corpse effects.
@@ -3828,8 +3832,8 @@
 - Blade Blast of Unloading consumes up to ten orbiting blades in a sequence of expanding blasts.
 - Blade Blast of Dagger Detonation adds eligible weapon damage to its nova, including on spell totems.
 - Blade Vortex stacks individually timed blades on the caster, scales its pulse with the blade count, and supports
-  repeats, triggered casts, spell totems and a held key; one blade buff draws the ring with the blade count and a
-  counter icon, and its pulse reaches monster bodies and stops at walls.
+  repeats, triggered casts, spell totems and a held key; one blade buff per active blade draws the ring alongside a
+  single counter icon, and its pulse reaches monster bodies and stops at walls.
   Its panel counts no final repeat critical bonus.
 - Vaal Blade Vortex pursues nearby enemies and hits periodically from direct casts and paid spell totems.
 - Ball Lightning of Static places a finite stationary orb for self-casts, damage triggers and mines.
@@ -4150,6 +4154,12 @@
   Leap Slam checks both walk and sight barriers.
   Code: `Messages.cs`, `GolemCombat.cs`, `MercenaryCompanion.cs`, `CooldownTriggers.cs`, `CraftedAspects.cs`,
   `LeapSlam.cs`.
+- Projectile supports and Iron Will also link to Summon Skeletons whose mage stat turns some of the
+  skeletons into Skeletal Mages (the link holds for the whole cast).
+  Code: `GemSupports.Rules.cs`, `GemSupports.cs`.
+- A random support that an item modifier grants also finds its companion skill; when several grants share that
+  modifier, the one at the support's level is taken first.
+  Code: `GemSupports.cs`, `GemSupports.Rules.cs`, `WornGrantedSkills.cs`.
 - Cyclone LoS, Echoing Shrine, Flameblast stage-1 tap, Orb of Storms suppression, totem MTX, and Skeletal Mages:
   Cyclone/Tumult/Vaal Cyclone check `MeleeArcSight`; Echoing Shrine repeats Dash and eligible attacks (including
   default attacks) and multiplies `EchoingShrineAttackSpeedPlusPctFinal`; Flameblast starts at stage 1 so early

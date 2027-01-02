@@ -689,6 +689,7 @@ public static partial class Game
         PresentAvianPhaseLocked(player);
         PresentCrabLocked(player);
         PresentSelfVulnerabilityLocked(player);
+        PresentMapHexesLocked(player, rows);
         PresentFragileRegrowth(player);
         PresentKalisa(player);
         PresentMadnessLocked(player);

@@ -84,13 +84,16 @@ public sealed class GameModule : IModule, IDisposable
         global::ErebixDarkness.CleanupOnUnload();
         Rules.RetireSpectreSpecialAuras();
         global::MonsterKitHooks.Clear();
+        global::Game.ClearCorpseCleanupGuards();
         global::MtxStatisticTracking.Unload();
         global::Game.ClearAllLockstepPreFramesOnUnload();
         global::Game.FlushEnergyBladeIntentsOnUnload();
         global::MapStrongboxes.RetireWaves();
+        global::MapEssences.RetireGroundZones();
         global::Game.RemoveArcaneNovaEffectsOnUnload();
         Rules.ReleaseUnshownSwingsOnUnload();
         global::Game.BugReports.RegisterHandlers(null, null);
+        Rules.ClearAllHostileGroundsOnUnload();
         RuleTables.Empty();
     }
 
@@ -246,6 +249,7 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.PlayerEntered.Add(module.Manifest.Id, global::Game.RestoreEnergyBlade);
         GameEvents.TransferFailed.Add(module.Manifest.Id, Rules.RefreshReturnedWeapon);
         GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.Always(global::Game.StepIntervalRulesTick));
+        GameEvents.AreaTick.Add(module.Manifest.Id, GameEvents.Always(Rules.TrimAreaCorpses));
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => { global::Game.ForgetIntervalRules(player); return Task.CompletedTask; });
         GameEvents.PlayerLeaving.Add(module.Manifest.Id, (player, _) => { global::Game.ClearLockstepPreFrames(player); return Task.CompletedTask; });
         GameEvents.TransientClosing.Add(module.Manifest.Id, global::Game.ForgetIntervalRules);
@@ -270,6 +274,7 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.ItemVolatileCorruptionAccepted.Add(module.Manifest.Id, global::VaalCorruption.CanVolatileCorrupt);
         global::Game.LoadStats(module);
         module.Lifetime.Own(Rules.CleanupTemporaryAuras());
+        module.Lifetime.Own(Rules.CleanupMapHexes());
         module.Lifetime.Own(Rules.CleanupEssenceAuras());
         module.Lifetime.Own(Rules.CleanupNearbyChills());
         module.Lifetime.Own(Rules.CleanupMalignantMadness());
@@ -616,6 +621,9 @@ public sealed class GameModule : IModule, IDisposable
         GameEvents.AreaTick.Add(id, GameEvents.InArea(global::DaressoKaomEncounters.AtlasColosseum, global::DaressoKaomEncounters.TickColosseum));
         module.Lifetime.Own(global::DaressoKaomEncounters.CleanupOnUnload());
         GameEvents.PlayerLeaving.Add(id, (player, _) => global::DaressoKaomEncounters.Leaving(player));
+        foreach (string sculptorArea in global::AncientSculptorStatues.Areas)
+            GameEvents.AreaTick.Add(id, GameEvents.InArea(sculptorArea, global::AncientSculptorStatues.Tick));
+        GameHooks.MonsterSpawned.Add(id, global::AncientSculptorStatues.Spawned);
         foreach (string earlyArea in global::EarlyActBossPolish.Areas)
             GameEvents.AreaTick.Add(id, GameEvents.InArea(earlyArea, global::EarlyActBossPolish.Tick));
         GameEvents.MonsterKilled.Add(id, global::EarlyActBossPolish.OnMonsterKilled);

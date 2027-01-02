@@ -114,9 +114,9 @@
   Atlas passive tree foundation (2026-10-30): the three saved presets are sent with their node lists and point budget
   (S→C 0x3d); C→S 0x3e/0x3f allocate/refund nodes and save them; `/atlas_tree` opens the tree and
   `/atlas_points <n>` sets the dev budget. Live: with 30 points, three "Map Drop Chance" nodes allocated and the
-  client updated the tree; the presets are saved. The budget now comes from the Atlas's completed maps: one point per
-  map first completed, up to 100 (#382), derived at login/area entry from the saved completed set and awarded on a real
-  completion. A fresh save earns its first map point on its first completion. The server
+  client updated the tree; the presets are saved. The budget now comes from the Atlas's maps: one point per normal
+  map's bonus objective, up to 100 (#382), derived at login/area entry from the saved bonus set and awarded on the
+  completion that meets it. A fresh save earns its first normal map point with its first bonus objective. The server
   holds the Atlas graph (client.db `passive_graph*`, graph `atlas`) and refuses an allocation off the graph, of an
   icon-only node (the masteries), or not touching the start or an allocated node, and a refund that cuts allocated nodes
   off from the start (`AtlasPassives.CanAllocate/CanRefund`; not yet tried live). A save's old nodes are kept
@@ -152,8 +152,9 @@
   Scrying Orbs carry their source map into the Atlas. Applying one changes the destination map’s divination-card pool. An Orb of Scouring clears the link.
   Scrying Orbs drop only from the final map boss on completing a Tier 14+ normal map with Altered Prophecy
   allocated (4%, none in Ruthless); they are not global drops.
-  Incremental Voidstone deltas (0x1a5),
-  Primordial Altar HUD ruleset 99 (0x1f/0x2c9), and 0x18/0x1d5 Atlas notifications are wired (live check pending).
+  Incremental Voidstone deltas (0x1a5), Primordial Altar HUD ruleset 99 (0x1d header + pre-0x21 0x2c9 sub-id 0
+  snapshot; fresh-entry empty snapshot verified live in 3.29.3d; non-empty altar re-entry pending), and 0x18/0x1d5
+  Atlas notifications (live check pending) are wired.
   Map device activations forward eligible primordial boss options (C→S 0xd8 index) to `map_atlas_primordial_boss_influence`
   and handle Memory Line (C→S 0x297) and Maven Invitation (C→S 0x298) receptacles.
   `/atlas_complete <map | all>` and `/atlas_reset` (dev).
@@ -264,7 +265,9 @@
 
 - Delve_Main embeds Hub/Azurite1_Q and real nodes. Dormant defenders still count. The Blood Altar uses native gates,
   sealing and species-gated recipes. Closing it clears manual beast choices. Full live verification is pending.
-- World/hideout hydration, 0x008f header/shuffle, HideoutRules 17, wake keys, Brequel 0x2eb4 (live check pending).
+- World/hideout hydration, 0x008f header/shuffle, wake keys, Brequel 0x2eb4 (live check pending).
+- Enter sync sends 0x02c9 HideoutRules 17 (hideouts), 0x0228 DelveData (Delve/hideouts),
+  and 0x027c HeistState (Rogue Harbour/towns/hideouts).
 - Legion alert, Betrayal board and Ultimatum HUD state sync ([encounters](../docs/game/league-encounters.md)).
 - Abyssal Depths uses interactive ladders in both directions. A live return to Park showed one entrance on re-entry.
   Dedicated boss arenas filter guaranteed Atlas strongboxes and spirits. Mirage projectile kills now
@@ -298,7 +301,8 @@
   over the whole radius, and the 3.29 round rewards by wave.
   Monster loot is held during each fighting round and dropped stacked around the altar on successful completion;
   failed rounds forfeit it.
-  Checked live: trial corpses sink fully, then are removed; the standalone Trialmaster arena is not swept.
+  Checked live: trial corpses sink fully, then are removed. Shared cleanup skips trial-managed corpses and pending
+  final loot, and sweeps non-trial corpses and the standalone Trialmaster arena.
   Live combat covered both time stops, the shrine phase, accelerated spear throws and a Stormcaller charge
   through a reload. Probes covered all ten reward categories of 3.29. With forced rolls the client showed
   two identical rings, separate catalyst stacks and a single Glimpse of Chaos in the Tower.
@@ -319,6 +323,11 @@
   met its own bonus, announced node by node ([maps](../docs/game/maps.md#in-this-server-today)). In 3.29.3d, picking
   up a stone without socketing it and carrying one from an older save both qualified. A corrupted rare Strand with
   the stone removed granted 16 catch-up points. Repeating the same grant and relogging did not duplicate points.
+  Separately, the 10 unique map points count the completed unique maps, capped at 10
+  ([PoEwiki 3.28.0](https://www.poewiki.net/wiki/Version_3.28.0)). In 3.29.3d (build 328228), a unique map completed
+  without a bonus added one point, and a catch-up gave 10 points at 10/10 Unique Maps. A save at 10/10 with no points
+  got 10 on relog, and an Altered Distant Memory at 10/10 added none. Not checked: the completion notice lines and
+  any comparison with retail.
 
 - **Settlers of Kalguur / Kingsmarch (`Modules/Core/Content/Settlers`, verified live in 3.29.3d):** Karui Shores
   Johan/Faustus intro & tutorial quests, native `kingsmarch.arm` `0x02bb` hub (349 objects, zero client patches),
@@ -344,6 +353,7 @@
   Sirus, Maven, Cortex, Shaper and Uber Elder kills save the league flag for their Unleashed recipe.
   Entry also restores it from prior completions. Shaper and Uber Elder need matching kill evidence on their shared node.
   Eldritch and Memory bosses retain their existing quest unlocks.
+  Kirac keeps each ready invitation in its slot for crafting and activation across repeated visits.
   Completing a Maven invitation or carrying The Maven's Writ unlocks her boss encounter in the Map Device.
   Maven invitations stand the witnessed bosses' arena copies in waves (Atlas invitation run checked live); she heals
   and guards witnessed map bosses (party carrier, Elder guardian, multi-form: agent client runs only, not live).
@@ -408,6 +418,7 @@
 - Rogue Harbour supports rogue recruitment, equipment, blueprint reveals and crew planning. Adiyah charges
   once on entry. A taken target falls beside its case as contraband to pick up (not checked live). Faustus buys
   secured targets. The Catch unlocks the trinket slot in a Grand Heist.
+  Rogue perks scale with the job level (Huck: his highest job) and double on "Rogue Perks are doubled" contracts.
   Rogue gear drops from mission monsters at an ESTIMATED 5% of the currency drop rate (no published figure).
   Whakano sells ten regular contracts and nothing else, at the character's level up to 83, refreshed on level-up.
   Ctrl + click (C→S `0x00fa`) moves a contract into Adiyah's empty contract slot and back (not checked live).
@@ -452,7 +463,7 @@
 - Fog monsters' less damage taken = deliriousness x0.8 unique, x0.9 rare, x0.96 normal, x1 magic up to 96% (poewiki).
 - The mirror's living fog monsters leave the area when the encounter ends (robot-checked).
 - Campaign Delirium Mirrors from act 5, not for level 72+ below area level 65; no cluster jewels or Splinters there.
-- Nightmare maps apply their levelled hexes while the player is in the map.
+- Nightmare maps apply their levelled hexes and present active map hexes as HUD buffs while in the map.
 - Some Nightmare-only mods apply ([maps](../docs/game/maps.md#nightmare-map-mechanics)).
 - Monster hits use the player's Marks ([maps](../docs/game/maps.md#monster-hit-modifiers)).
 - Labyrinth Hazards: pop-up totems with Temporal Chains, +50% damage taken and movement-skill damage auras; they
@@ -538,7 +549,10 @@
   Terrors' boss kit skills inherit map damage, speed, projectile and area modifiers alongside their default attacks.
   Bestiary, Betrayal and Incursion reuse the shared terrain reachability check for encounter sites.
   Bestiary captures and species persist per account and league; itemising a beast is free and restored orbs
-  record species; mission identities and claims survive module reload, and Einhar
+  record species; Bestiary zones push progress (`S→C 0x0220`) on entry and the first map capture pushes the prior
+  `S→C 0x021b` list before appending the new beast(s) (entry `0x0220` and capture `0x021b` verified live);
+  mission identities and claims survive
+  module reload, and Einhar
   missions drive the native HUD tracker (`S→C 0x015f` `NonQuestTrackerRecord`, entry and capture count verified live).
   Mission beasts cannot die: their life stops at 1, they are held, and 1.8 s later the capture, harpoon and loot come
   together; the beast is removed 6.8 s after the net (official capture). The netted beast carries the trapped, captured
@@ -575,6 +589,8 @@
   A released monster left alive returns on re-entry with its essence spells and drops (not checked in the client).
   Not right yet: crystal/statue visuals (`rig.ao` state-1 shards).
 - Twist of Fate rerolls eligible map openings. Paths Not Taken and Plenty use the map's resolved card sources.
+- Strongbox, memory petal, vault pile and Beyond demon area cards are rolled from the same sources as monster kills'
+  cards, including a Scrying Orb's source map.
 - A monster's Massive Shrine aura now updates the life pool, retained maximum life and actor size for new
   observers. If a spirit has marked the monster, its saved stat update is refreshed too. Checked with two
   3.29.3d clients joining the same instance after possession and aura removal.
@@ -751,6 +767,10 @@
   Starting a wave destroys every item on the ground, as the client warns.
   Its arenas use their encounter rules independently of the owner's Atlas preset.
   Scheduled bosses spawn before a scaled wave can award its rewards.
+- Shared area corpse cleanup (`CorpseCleanup.cs`) sweeps every running area every 0.5 s: unusable corpses after
+  2.5 s, usable (and unresolved-metadata) corpses after 12 s (no corpse is evicted mid-sink), and
+  Simulacrum waves clear settled unusable corpses at wave boundaries. The 12 s tier was verified live in `1_1_2` on
+  PoE 3.29.3d DX12; the 2.5 s tier and encounter guards are pending re-verification.
 - Simulacrum waves apply their rolled hit and defence modifiers.
   Wave mods act when a monster effect is behind them (ailments, penetration, area, sap); the rest stay out.
   See [map hits](../docs/game/maps.md#monster-hit-modifiers).
@@ -986,6 +1006,8 @@
   entry capsule, the Bathysphere's staged descent, extraction to the deck's CollectionChest, Dredge) are in
   `Modules/Core/Content/Deepwater`, with its guesses marked G there ([03](../docs/protocol/03-area-and-world.md) §8,
   [12](../docs/protocol/12-quests.md) §5).
+  Hazardous Depths' sea mines explode and barnacles bite (`DeepwaterTraps.cs`). In the client a mine's hit lowered
+  the stepper's energy shield (life not read); earlier, one mine of four took no life, cause unknown.
   In co-op, a lantern dropped in darkness moves near a light when possible. Chat explains how to take control.
   Blessings of the Deep from the five Offerings and the Altar of the Deep
   ([league encounters](../docs/game/league-encounters.md)).
@@ -1011,6 +1033,9 @@
   Planned Voyage essence monoliths keep cell effects, wisp stats and Pantheon touch; Treasure Anchor and monster
   currency drops share the Stacked Deck conversion (not checked live).
   Treasure Clams can drop Rotmother's Mutiny alongside their gold, using an estimated container roll.
+  Unspeakable Flesh drops a Ukatoa's Ducat (`DeepwaterLoot.cs`) and Consuming Phantasms burst
+  (`DeepwaterMonsters.cs`, `EssenceDeathEffects.cs`). Seen live: the drop and the burst. Not checked live: a
+  phantasm's chase, an attack on one, its burst's damage, and that the room's rares drop no Ducat.
   Cursed Ducats (inventories 115/116, C→S `0x0115`, area stats on Charts and Voyages, all six drops including Velka's
   `Ducat of Tsoatha's Gift` and Valerie's reclaimable "TAKE ALL" offer via C→S `0x008b`) and Messages in a Bottle
   (`0x0058` → `Cursor1` + `0x7b` kind `0x6d`) work ([05](../docs/protocol/05-inventories-and-ui.md) §3).
@@ -1037,6 +1062,8 @@
   Fairgraves' and Velka's lines play from their triggers, the lantern callouts as client Functions (S→C 0x285,
   [17](../docs/protocol/17-npcs.md)). `OpenCurrentVoyage` (`0x7b` `0x72`) is gated off `DeepwaterHub` (prevents client
   crash at `0x140d8a900`), and party broadcasts/owner-leave continuations use `SendToAreaMembers` / `LiveAreaPlayer`.
+  A change common to all goes to each member's own copy of an object (`DeepwaterLoot.SendAbout`; seen live with two
+  clients on the clone vats, its other callers not checked on screen).
   Upgrade pieces wait until Vesper is awake (league flag 1859), as he takes no turn-in before.
   Verified live (3.29.3d, 2026-11-30, one client, sound off): the hub, a Chart and a Voyage, the three encounters,
   Fairgraves and Kishara's Rest; not seen: Cressie's pool leap, the party cases, Fairgraves' waves 2–3, "Keep
@@ -1108,6 +1135,8 @@
     Completion keeps a permanent endpoint light and plays the native checkpoint activation animation with its success sound.
     The Crawler's own forward axis leads each rail segment; rounded cells do not change its heading, and only clear
     sleeve connections are smoothed; each generated route stays on player-walkable cells. Lamps cover the exact start and finish.
+    The added mine-side gate uses the hub model outside the Mine biome or the start cell, and when the start cell
+    has no node or cannot be read.
     Wheels, engine, torch, checkpoint pads, 30-cell lamps and cables remain in place.
     Supported Weta/Spider packs
     scale with depth (up to 100 per authored pack); levels rise from 34 at depth 1 to 86 at depth 150, then stay 86.

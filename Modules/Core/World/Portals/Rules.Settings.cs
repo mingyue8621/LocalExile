@@ -29,7 +29,8 @@ static partial class PortalsRules
 
     /// <summary>Each character's open town portal (Portal Scroll or the Portal skill): where it stands (area, instance,
     /// cell) and where it leads (a town's HASH16, or the hideout's). While the server runs.</summary>
-    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OpenPortal> OpenPortals = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OpenPortal> OpenPortals =
+        new(Saves.SaveNames);
 
     /// <summary>那道「回野外」的门在城镇里立在哪个格子（城镇的 HASH16 与实例）。第一次进城时定下，之后用传送点
     /// 离开再回城它仍在原处 —— 否则每次进城的出生点不同（传送点回城会把出生点改成传送点旁），门会跟着角色跑。
@@ -43,7 +44,8 @@ static partial class PortalsRules
 
     /// <summary>Each character's town portal standing in a map instance (it leads to the hideout, with no portal back
     /// there): an entry through that map's device portals arrives at it. While the server runs.</summary>
-    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OpenPortal> MapTownPortals = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OpenPortal> MapTownPortals =
+        new(Saves.SaveNames);
 
     // WorldAreas' own mods (AreaModCatalog); loaded with the first Portal Scroll.
     internal static AreaModCatalog AreaMods = default!;

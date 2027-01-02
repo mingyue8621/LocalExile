@@ -319,6 +319,9 @@ public sealed record MonsterAttack(ushort SkillId, double Seconds, double Range,
     /// <summary>A ranged skill whose use needs no line of sight to its target (blast_rain_no_los_required).</summary>
     public bool NoSightRequired { get; init; }
     public double StunDurationIncrease { get; init; }
+    /// <summary>This hit's own reduction of the target's stun threshold, added to its user's
+    /// (a charge's, by distance).</summary>
+    public int StunThresholdReductionPct { get; init; }
     /// <summary>When and from where a projectile skill releases its shot; null: half the attack time, 1.5 cells ahead at
     /// the default height (no rig data for the variety).</summary>
     public MonsterRelease? Release { get; init; }
@@ -3014,7 +3017,8 @@ public sealed partial class Player(AreaLayout layout, uint ticket, uint seed) : 
     public readonly List<BladefallTrarthusState> LingeringBladeSources = [];
     /// <summary>The hands' part of the player model last sent (Program.HandsKey): null until the area's first model.</summary>
     public string? ModelHands;
-    /// <summary>Equipment changed during departure. Survives a rules reload until the area resumes.</summary>
+    /// <summary>Equipment, or the stats of an unloaded module, changed during departure. Survives a rules reload until
+    /// the area resumes.</summary>
     public int PendingEquipmentRefresh;
     /// <summary>The flasks recovering life and mana (C→S 0x70), applied by the player tick.</summary>
     public Flasks.Effects FlaskEffects => flaskEffects ??= new() { AnyChanged = () => MarkStatsDirty(StatInput.FlaskEffects) };
